@@ -1,3 +1,4 @@
+import type { IntelligenceRequest } from "@bigfish/contracts";
 import { AgentExecutionEngine, LocalModelRuntimeAdapter } from "@bigfish/intelligence";
 import { D1TaskStore } from "./task-store.js";
 
@@ -121,7 +122,7 @@ export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
   const models = {
     async execute(
       workspaceId: string,
-      request: { messages: RuntimeInput["messages"] },
+      request: IntelligenceRequest,
       _maxInputTokens: number,
       maxOutputTokens: number,
     ) {
