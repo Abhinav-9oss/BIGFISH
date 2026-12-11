@@ -34,6 +34,7 @@ export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: 
   const [startOpen, setStartOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [wallpaper, setWallpaper] = useState<Wallpaper>("aurora");
+  const [preferenceStatus, setPreferenceStatus] = useState<"loading" | "synced" | "saving" | "local-only">("loading");
   const [clock, setClock] = useState(() => new Date());
   const desktopRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ id: AppId; pointerId: number; x: number; y: number; left: number; top: number } | null>(null);
@@ -43,6 +44,42 @@ export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: 
     const timer = window.setInterval(() => setClock(new Date()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(apiBase + "/v1/nexus/settings", {
+      headers: { Authorization: "Bearer " + token, Accept: "application/json" },
+      signal: controller.signal,
+    }).then(async response => {
+      if (!response.ok) throw new Error("Cloud preferences are not available.");
+      return response.json() as Promise<{ wallpaper?: unknown }>;
+    }).then(data => {
+      if (controller.signal.aborted) return;
+      if (data.wallpaper === "aurora" || data.wallpaper === "violet" || data.wallpaper === "ocean" || data.wallpaper === "sunset") {
+        setWallpaper(data.wallpaper);
+      }
+      setPreferenceStatus("synced");
+    }).catch(() => {
+      if (!controller.signal.aborted) setPreferenceStatus("local-only");
+    });
+    return () => controller.abort();
+  }, [apiBase, token]);
+
+  const changeWallpaper = async (value: Wallpaper) => {
+    setWallpaper(value);
+    setPreferenceStatus("saving");
+    try {
+      const response = await fetch(apiBase + "/v1/nexus/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ wallpaper: value }),
+      });
+      if (!response.ok) throw new Error("Cloud preference save failed.");
+      setPreferenceStatus("synced");
+    } catch {
+      setPreferenceStatus("local-only");
+    }
+  };
 
   const focusWindow = (id: AppId) => {
     const zIndex = ++zIndexRef.current;
@@ -176,7 +213,7 @@ export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: 
           <div className="nexus-app-window-content">
             {item.id === "code" && <NexusBrowserPage apiBase={apiBase} token={token}/>}
             {item.id === "files" && <CloudFilesApp apiBase={apiBase} token={token} onOpenCode={() => openApp("code")}/>}
-            {item.id === "settings" && <SettingsApp wallpaper={wallpaper} onWallpaperChange={setWallpaper}/>}
+            {item.id === "settings" && <SettingsApp wallpaper={wallpaper} preferenceStatus={preferenceStatus} onWallpaperChange={changeWallpaper}/>}
             {item.id === "system" && <SystemInfoApp/>}
           </div>
         </section>;
@@ -250,7 +287,7 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
   </div>;
 }
 
-function SettingsApp({ wallpaper, onWallpaperChange }: { wallpaper: Wallpaper; onWallpaperChange: (value: Wallpaper) => void }) {
+function SettingsApp({ wallpaper, preferenceStatus, onWallpaperChange }: { wallpaper: Wallpaper; preferenceStatus: "loading" | "synced" | "saving" | "local-only"; onWallpaperChange: (value: Wallpaper) => void }) {
   const options: Array<{ id: Wallpaper; label: string; description: string }> = [
     { id: "aurora", label: "Aurora", description: "Deep blue and teal" },
     { id: "violet", label: "Violet", description: "Purple glow" },
@@ -265,7 +302,7 @@ function SettingsApp({ wallpaper, onWallpaperChange }: { wallpaper: Wallpaper; o
         <span className={"nexus-wallpaper-preview nexus-wallpaper-" + option.id}/><b>{option.label}</b><small>{option.description}</small>
       </button>)}
     </div>
-    <div className="nexus-settings-note"><Cloud size={15}/> Appearance changes apply to this desktop session. Cloud-synced settings will be added separately.</div>
+    <div className="nexus-settings-note"><Cloud size={15}/> {preferenceStatus === "loading" ? "Loading your cloud preferences…" : preferenceStatus === "saving" ? "Saving wallpaper to your BIGFISH account…" : preferenceStatus === "synced" ? "Wallpaper synced to your BIGFISH account. It will follow you to other devices." : "Cloud sync is unavailable. This wallpaper is only applied in this browser session."}</div>
   </div>;
 }
 
