@@ -40,6 +40,12 @@ npm run build
 
 Set `VITE_API_BASE_URL` to the API origin when running the web app. Never place provider secrets in `VITE_*` variables.
 
+## Identity and workspace API
+
+BIGFISH uses AUTHCORE for sign-in. The API verifies short-lived EdDSA JWTs against the AUTHCORE JWKS before initializing a personal workspace or accessing projects, agents and tasks. Passwords remain with AUTHCORE. Browser sessions keep the short-lived token in tab-scoped session storage; the API does not trust a token merely because it was returned by the browser.
+
+The API currently supports workspace bootstrap, project create/list, agent create/list and task create/list. Tasks are persisted as queued records; a worker queue and actual agent execution runtime are still future work. The intelligence request route remains disabled until provider policy, quotas and spend controls are implemented.
+
 ## Status
 
-The platform shell, API Worker, D1 schema and CI foundation are in place. Authentication, provider integrations, local inference, agent execution, persistent memory APIs and training workflows remain staged work. See `docs/architecture/roadmap.md`.
+The platform shell, API Worker, EU D1 schema, AUTHCORE JWT verification, workspace bootstrap, project/agent/task persistence, Pages deployment and CI smoke checks are in place. Provider integrations, local inference, task execution, persistent memory APIs and training workflows remain staged work. See `docs/architecture/roadmap.md`.
