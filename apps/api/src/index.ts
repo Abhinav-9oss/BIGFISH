@@ -19,9 +19,9 @@ interface AuthClaims {
   email_verified?: boolean;
   [key: string]: unknown;
 }
-interface JwksDocument { keys?: JsonWebKey[]; }
+interface AuthJwk extends JsonWebKey { kid?: string; kty?: string; crv?: string; }\ninterface JwksDocument { keys?: AuthJwk[]; }
 
-let jwksCache: { keys: JsonWebKey[]; expiresAt: number } | null = null;
+let jwksCache: { keys: AuthJwk[]; expiresAt: number } | null = null;
 
 const allowedOrigins = (env: Env) =>
   (env.ALLOWED_ORIGINS ?? "http://localhost:5173").split(",").map((value) => value.trim()).filter(Boolean);
@@ -56,7 +56,7 @@ function decodeJwtPart<T>(value: string): T {
   return JSON.parse(new TextDecoder().decode(decodeBase64Url(value))) as T;
 }
 
-async function loadJwks(env: Env, force = false): Promise<JsonWebKey[]> {
+async function loadJwks(env: Env, force = false): Promise<AuthJwk[]> {
   if (!env.AUTHCORE_JWKS_URL) throw new Error("AUTHCORE_JWKS_URL is not configured");
   if (!force && jwksCache && jwksCache.expiresAt > Date.now()) return jwksCache.keys;
   const response = await fetch(env.AUTHCORE_JWKS_URL, {
