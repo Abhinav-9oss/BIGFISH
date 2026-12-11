@@ -48,9 +48,11 @@ The health response must include `{ "ready": true, "modelIds": ["..."] }`. The c
 
 No external or paid model provider is used as a fallback. Until a self-hosted runtime is available and configured, tasks remain safely queued. BIGFISH's Cloudflare infrastructure still has plan-specific usage limits; this design does not promise unlimited compute or hosting.
 
-## NEXUS Browser and runtimes
+## NEXUS Cloud Desktop and runtimes
 
-BIGFISH includes a browser-based NEXUS workspace. Its first local execution prototype runs JavaScript in a short-lived, isolated browser frame and stores files in the current browser. It is not a Linux shell and does not provide background processes or cross-device sync. A future authorized device connector and an isolated cloud Linux provider will use the same runtime boundary. Cloud Linux hosting is not enabled by default; Cloudflare Sandbox/Containers currently requires a paid Workers plan, so it is excluded from the free-first baseline unless the platform owner approves a budget. See `docs/architecture/nexus-browser-runtime.md`.
+BIGFISH includes NEXUS, a desktop-style environment that runs inside the browser on devices such as Chromebooks. The shell includes a Start menu, taskbar, desktop icons, movable app windows, Code Studio, Cloud Files, Settings and System Info. Workspace files and desktop wallpaper preferences are stored in authenticated, per-user Cloudflare D1 records and can follow the account across browser sessions and devices. Window positions and currently open apps remain session-only.
+
+Code Studio's first execution prototype runs JavaScript in a short-lived, isolated browser frame and worker. It is not a Linux shell, cannot access the Chromebook host filesystem, and does not provide background processes or unrestricted network access. A future authorized device connector and an isolated cloud Linux provider will use the same runtime boundary. Cloud Linux hosting is not enabled by default; Cloudflare Sandbox/Containers currently requires a paid Workers plan, so it is excluded from the free-first baseline unless the platform owner approves a budget. See `docs/architecture/nexus-browser-runtime.md`.
 
 ## Development
 
@@ -69,4 +71,4 @@ Set `VITE_API_BASE_URL` to the API origin when running the web app. Never place 
 
 ## Delivery status
 
-The platform shell, AUTHCORE verification, workspace APIs, D1 persistence, Global Chat and provider-neutral agent engine are implemented. The scheduled local-only dispatcher is implemented in the repository but requires deployment and a separately operated local runtime before it can execute model-backed tasks. Semantic memory retrieval, model evaluation/training governance, end-to-end browser tests, export/deletion workflows and production operations remain roadmap work. See `docs/architecture/roadmap.md`.
+The platform shell, AUTHCORE verification, workspace APIs, D1 persistence, Global Chat and provider-neutral agent engine are implemented. The scheduled local-only dispatcher is implemented in the repository but requires deployment and a separately operated local runtime before it can execute model-backed tasks. Semantic memory retrieval, model evaluation/training governance, broader platform-wide browser coverage, export/deletion workflows and production operations remain roadmap work. See `docs/architecture/roadmap.md`.
