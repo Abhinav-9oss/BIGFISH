@@ -81,7 +81,7 @@ async function verifyBearer(request: Request, env: Env): Promise<AuthClaims | nu
   try {
     const header = decodeJwtPart<{ alg?: string; kid?: string; typ?: string }>(parts[0]);
     const claims = decodeJwtPart<AuthClaims>(parts[1]);
-    if (header.alg !== "EdDSA" || !header.kid || header.typ !== "JWT") return null;
+    if (header.alg !== "EdDSA" || !header.kid || (header.typ !== undefined && header.typ !== "JWT" && header.typ !== "at+jwt")) return null;
     if (claims.iss !== env.AUTHCORE_ISSUER || typeof claims.sub !== "string" || !claims.sub) return null;
     if (typeof claims.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) return null;
     if (claims.role !== "authenticated") return null;
