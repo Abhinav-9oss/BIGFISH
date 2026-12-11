@@ -9,6 +9,9 @@ interface AgentWorkerEnv {
   LOCAL_MODEL_ID?: string;
   LOCAL_RUNTIME_KIND?: string;
   LOCAL_RUNTIME_MAX_CONCURRENCY?: string;
+  LOCAL_RUNTIME_MAX_DAILY_TASKS?: string;
+  LOCAL_RUNTIME_MAX_INPUT_CHARS?: string;
+  LOCAL_RUNTIME_MAX_OUTPUT_TOKENS?: string;
 }
 
 interface RuntimeHealth {
@@ -249,6 +252,18 @@ export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
   const nodeConcurrency = Number.isFinite(configuredConcurrency)
     ? Math.max(1, Math.min(4, Math.floor(configuredConcurrency)))
     : 1;
+  const configuredDailyLimit = Number(env.LOCAL_RUNTIME_MAX_DAILY_TASKS ?? "50");
+  const dailyTaskLimit = Number.isFinite(configuredDailyLimit)
+    ? Math.max(1, Math.min(500, Math.floor(configuredDailyLimit)))
+    : 50;
+  const configuredInputLimit = Number(env.LOCAL_RUNTIME_MAX_INPUT_CHARS ?? "8000");
+  const maxInputChars = Number.isFinite(configuredInputLimit)
+    ? Math.max(1000, Math.min(8000, Math.floor(configuredInputLimit)))
+    : 8000;
+  const configuredOutputLimit = Number(env.LOCAL_RUNTIME_MAX_OUTPUT_TOKENS ?? "1200");
+  const maxOutputTokens = Number.isFinite(configuredOutputLimit)
+    ? Math.max(128, Math.min(1200, Math.floor(configuredOutputLimit)))
+    : 1200;
   const tasks = new D1TaskStore(env.DB);
   const agents = {
     async get(workspaceId: string, agentId: string) {
@@ -368,8 +383,25 @@ export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
       "SELECT COUNT(*) AS total FROM tasks WHERE workspace_id=? AND status='running' AND worker_id LIKE ? AND locked_until>datetime('now')",
     ).bind(workspaceId, "native:" + nodeId + ":%").first<{ total: number }>();
     if (!hasNodeCapacity(selected, Number(active?.total ?? 0))) continue;
-    const outcome = await engine.executeNext(workspaceId, "native:" + nodeId);
-    if (outcome.status !== "idle") processed += 1;
+    const usageDate = new Date().toISOString().slice(0, 10);
+    const reservation = await env.DB.prepare(
+      "INSERT INTO compute_usage_daily (workspace_id,usage_date,tasks_started) VALUES (?,?,1) " +
+      "ON CONFLICT(workspace_id,usage_date) DO UPDATE SET tasks_started=tasks_started+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
+      "WHERE tasks_started < ?",
+    ).bind(workspaceId, usageDate, dailyTaskLimit).run();
+    if (reservation.meta.changes !== 1) continue;
+    const outcome = await engine.executeNext(
+      workspaceId,
+      "native:" + nodeId,
+      { maxInputChars, maxInputTokens: 6000, maxOutputTokens },
+    );
+    if (outcome.status === "idle") {
+      await env.DB.prepare(
+        "UPDATE compute_usage_daily SET tasks_started=MAX(0,tasks_started-1),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE workspace_id=? AND usage_date=?",
+      ).bind(workspaceId, usageDate).run();
+    } else {
+      processed += 1;
+    }
   }
   return { status: processed > 0 ? "processed" : "idle", processed, schedulesEnqueued };
 }
