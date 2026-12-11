@@ -340,7 +340,7 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
       return;
     }
     const marker = name + "/.keep";
-    if (files.some(file => file.path === marker || file.path.startsWith(name + "/"))) {
+    if (files.some(file => file.path === name || file.path === marker || file.path.startsWith(name + "/"))) {
       setError("A folder with that name already exists.");
       return;
     }
@@ -365,7 +365,7 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
     const parent = parts.slice(0, -1).join("/");
     const nextFolder = parent ? parent + "/" + name : name;
     if (nextFolder === folder) return;
-    if (files.some(file => file.path.startsWith(nextFolder + "/") && !file.path.startsWith(folder + "/"))) {
+    if (files.some(file => (file.path === nextFolder || file.path.startsWith(nextFolder + "/")) && !file.path.startsWith(folder + "/"))) {
       setError("A file or folder already uses that path.");
       return;
     }
