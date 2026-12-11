@@ -60,7 +60,14 @@ export class AgentExecutionEngine {
     private readonly models: AgentModelExecutor,
   ) {}
 
-  async executeNext(workspaceId: string, workerId: string): Promise<AgentExecutionOutcome> {
+  async executeNext(
+    workspaceId: string,
+    workerId: string,
+    limits: { maxInputChars?: number; maxInputTokens?: number; maxOutputTokens?: number } = {},
+  ): Promise<AgentExecutionOutcome> {
+    const maxInputChars = Math.max(1000, Math.min(8000, Math.floor(limits.maxInputChars ?? 8000)));
+    const maxInputTokens = Math.max(1000, Math.min(6000, Math.floor(limits.maxInputTokens ?? 6000)));
+    const maxOutputTokens = Math.max(128, Math.min(1200, Math.floor(limits.maxOutputTokens ?? 1200)));
     const task = await this.tasks.claimNext(workspaceId, workerId);
     if (!task) return { status: "idle" };
 
@@ -77,7 +84,7 @@ export class AgentExecutionEngine {
       return this.fail(task, "TASK_INPUT_INVALID");
     }
     const instructions = typeof input.instructions === "string" ? input.instructions : JSON.stringify(input);
-    if (instructions.length > 8000) return this.fail(task, "TASK_INPUT_TOO_LARGE");
+    if (instructions.length > maxInputChars) return this.fail(task, "TASK_INPUT_TOO_LARGE");
 
     const messages: IntelligenceMessage[] = [
       {
@@ -110,7 +117,7 @@ export class AgentExecutionEngine {
         messages,
         taskType: "agent",
         preferredMode: "automatic",
-      }, 6000, 1200);
+      }, maxInputTokens, maxOutputTokens);
       let content = result.content;
       let delegationRequests: Array<{agentId?:unknown;title?:unknown;instructions?:unknown}> = [];
       try {
