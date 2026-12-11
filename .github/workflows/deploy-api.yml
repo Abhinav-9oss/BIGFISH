@@ -56,6 +56,9 @@ jobs:
           nexus_status=$(curl --silent --show-error --output /tmp/nexus-files-status.json --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/nexus/files)
           test "$nexus_status" = "401"
           echo "NEXUS cloud-file endpoint correctly rejects unauthenticated requests"
+          nexus_settings_status=$(curl --silent --show-error --output /tmp/nexus-settings-status.json --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/nexus/settings)
+          test "$nexus_settings_status" = "401"
+          echo "NEXUS cloud-settings endpoint correctly rejects unauthenticated requests"
           curl --silent --show-error --request OPTIONS --dump-header /tmp/nexus-cors-headers.txt --output /dev/null \
             --header "Origin: https://feature-nexus-browser-founda.bigfish-web.pages.dev" \
             --header "Access-Control-Request-Method: PUT" \
