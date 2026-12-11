@@ -43,7 +43,7 @@ useEffect(()=>{
  if(!authToken)return;
  const controller=new AbortController();
  fetch(API_BASE+"/v1/session",{method:"POST",headers:{Authorization:"Bearer "+authToken},signal:controller.signal})
- .then(async response=>{if(!response.ok)throw new Error(response.status===401?"Your sign-in expired. Please sign in again.":"BIGFISH could not initialize your workspace.");return response.json();})
+ .then(async response=>{const data=await response.json().catch(()=>({}));if(!response.ok){const reason=typeof data.auth_reason==="string"?` (${data.auth_reason})`:"";throw new Error(response.status===401?`Your sign-in was rejected${reason}. Please sign in again.`:"BIGFISH could not initialize your workspace.");}return data;})
  .then(data=>{if(controller.signal.aborted)return;setUser(data.user);setAuthReady(true);setAuthError("");})
  .catch(error=>{if(controller.signal.aborted)return;sessionStorage.removeItem("bigfish.token");setAuthToken("");setUser(null);setAuthReady(true);setAuthError(error instanceof Error?error.message:"Could not verify your session.");});
  return()=>controller.abort();
