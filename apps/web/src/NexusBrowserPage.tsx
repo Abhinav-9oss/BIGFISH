@@ -42,7 +42,9 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   const [selectedPath, setSelectedPath] = useState("hello.js");
   const [output, setOutput] = useState<string[]>(["NEXUS browser sandbox ready.", "Select hello.js and press Run to test local JavaScript."]);
   const [running, setRunning] = useState(false);
-  const [saved, setSaved] = useState(true);\n  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatusResponse["runtimes"]>({ browserJavaScript: { status: "available" }, cloudLinux: { status: "loading" }, deviceRuntime: { status: "loading" } });\n  const [runtimeStatusMessage, setRuntimeStatusMessage] = useState("Checking connected runtime capabilities…");
+  const [saved, setSaved] = useState(true);
+  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatusResponse["runtimes"]>({ browserJavaScript: { status: "available" }, cloudLinux: { status: "loading" }, deviceRuntime: { status: "loading" } });
+  const [runtimeStatusMessage, setRuntimeStatusMessage] = useState("Checking connected runtime capabilities…");
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const messageHandlerRef = useRef<((event: MessageEvent) => void) | null>(null);
   const timerRef = useRef<number | null>(null);
