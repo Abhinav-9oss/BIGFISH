@@ -2,9 +2,31 @@ interface Env {
   DB: D1Database;
   APP_ENV?: string;
   ALLOWED_ORIGINS?: string;
+  AUTHCORE_ISSUER?: string;
+  AUTHCORE_JWKS_URL?: string;
 }
 
-const json = (body: unknown, status = 200, origin?: string | null) => {
+interface AuthClaims {
+  sub: string;
+  email: string;
+  name?: string;
+  role?: string;
+  iss?: string;
+  exp: number;
+  iat?: number;
+  nbf?: number;
+  emailVerified?: boolean;
+  email_verified?: boolean;
+  [key: string]: unknown;
+}
+interface JwksDocument { keys?: JsonWebKey[]; }
+
+let jwksCache: { keys: JsonWebKey[]; expiresAt: number } | null = null;
+
+const allowedOrigins = (env: Env) =>
+  (env.ALLOWED_ORIGINS ?? "http://localhost:5173").split(",").map((value) => value.trim()).filter(Boolean);
+
+const responseHeaders = (origin?: string | null) => {
   const headers = new Headers({
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
@@ -17,19 +39,126 @@ const json = (body: unknown, status = 200, origin?: string | null) => {
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Vary", "Origin");
   }
-  return new Response(JSON.stringify(body), { status, headers });
+  return headers;
 };
+
+const json = (body: unknown, status = 200, origin?: string | null) =>
+  new Response(JSON.stringify(body), { status, headers: responseHeaders(origin) });
+
+function decodeBase64Url(value: string): Uint8Array {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function decodeJwtPart<T>(value: string): T {
+  return JSON.parse(new TextDecoder().decode(decodeBase64Url(value))) as T;
+}
+
+async function loadJwks(env: Env, force = false): Promise<JsonWebKey[]> {
+  if (!env.AUTHCORE_JWKS_URL) throw new Error("AUTHCORE_JWKS_URL is not configured");
+  if (!force && jwksCache && jwksCache.expiresAt > Date.now()) return jwksCache.keys;
+  const response = await fetch(env.AUTHCORE_JWKS_URL, {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error("AUTHCORE JWKS endpoint unavailable");
+  const document = await response.json() as JwksDocument;
+  if (!Array.isArray(document.keys) || document.keys.length === 0) throw new Error("AUTHCORE JWKS document has no keys");
+  jwksCache = { keys: document.keys, expiresAt: Date.now() + 5 * 60 * 1000 };
+  return jwksCache.keys;
+}
+
+async function verifyBearer(request: Request, env: Env): Promise<AuthClaims | null> {
+  const authorization = request.headers.get("Authorization") ?? "";
+  if (!authorization.toLowerCase().startsWith("bearer ")) return null;
+  const token = authorization.slice(7).trim();
+  const parts = token.split(".");
+  if (parts.length !== 3 || !env.AUTHCORE_ISSUER || !env.AUTHCORE_JWKS_URL) return null;
+
+  try {
+    const header = decodeJwtPart<{ alg?: string; kid?: string; typ?: string }>(parts[0]);
+    const claims = decodeJwtPart<AuthClaims>(parts[1]);
+    if (header.alg !== "EdDSA" || !header.kid || header.typ !== "JWT") return null;
+    if (claims.iss !== env.AUTHCORE_ISSUER || typeof claims.sub !== "string" || !claims.sub) return null;
+    if (typeof claims.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) return null;
+    if (claims.role !== "authenticated") return null;
+    if (claims.emailVerified === false || claims.email_verified === false) return null;
+
+    const now = Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(claims.exp) || claims.exp <= now || claims.exp > now + 60 * 60) return null;
+    if (typeof claims.nbf === "number" && claims.nbf > now + 60) return null;
+    if (typeof claims.iat === "number" && claims.iat > now + 60) return null;
+
+    let keys = await loadJwks(env);
+    let jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
+    if (!jwk) {
+      keys = await loadJwks(env, true);
+      jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
+    }
+    if (!jwk) return null;
+
+    const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
+    const valid = await crypto.subtle.verify(
+      { name: "Ed25519" },
+      publicKey,
+      decodeBase64Url(parts[2]),
+      new TextEncoder().encode(parts[0] + "." + parts[1]),
+    );
+    return valid ? claims : null;
+  } catch {
+    return null;
+  }
+}
+
+function workspaceIdFor(userId: string): string {
+  return "personal_" + userId;
+}
+
+async function ensureWorkspace(env: Env, claims: AuthClaims) {
+  const userId = claims.sub;
+  const email = claims.email.toLowerCase();
+  const displayName = typeof claims.name === "string" ? claims.name.slice(0, 100) : null;
+  const workspaceId = workspaceIdFor(userId);
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO users (id,email,display_name) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET email=excluded.email, display_name=COALESCE(excluded.display_name,users.display_name)",
+    ).bind(userId, email, displayName),
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO workspaces (id,name) VALUES (?,?)",
+    ).bind(workspaceId, displayName ? displayName + "'s workspace" : "Personal workspace"),
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO workspace_members (workspace_id,user_id,role) VALUES (?,?, 'owner')",
+    ).bind(workspaceId, userId),
+  ]);
+  const [user, workspace] = await Promise.all([
+    env.DB.prepare("SELECT id,email,display_name FROM users WHERE id = ?").bind(userId).first<{ id: string; email: string; display_name: string | null }>(),
+    env.DB.prepare("SELECT id,name FROM workspaces WHERE id = ?").bind(workspaceId).first<{ id: string; name: string }>(),
+  ]);
+  if (!user || !workspace) throw new Error("Could not initialize the user's workspace");
+  return { user, workspace };
+}
+
+async function requireSession(request: Request, env: Env) {
+  const claims = await verifyBearer(request, env);
+  if (!claims) return null;
+  const membership = await env.DB.prepare(
+    "SELECT wm.workspace_id, wm.role, u.id, u.email, u.display_name FROM workspace_members wm JOIN users u ON u.id = wm.user_id WHERE wm.user_id = ? AND wm.workspace_id = ?",
+  ).bind(claims.sub, workspaceIdFor(claims.sub)).first<{
+    workspace_id: string; role: string; id: string; email: string; display_name: string | null;
+  }>();
+  if (!membership) return null;
+  return { claims, membership };
+}
 
 async function fetchHandler(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const requestOrigin = request.headers.get("Origin");
-  const allowedOrigins = (env.ALLOWED_ORIGINS ?? "http://localhost:5173").split(",").map((value) => value.trim()).filter(Boolean);
-  const corsOrigin = requestOrigin && allowedOrigins.includes(requestOrigin) ? requestOrigin : null;
+  const allowed = allowedOrigins(env);
+  const corsOrigin = requestOrigin && allowed.includes(requestOrigin) ? requestOrigin : null;
 
-  if (requestOrigin && !corsOrigin) {
-    return json({ error: "ORIGIN_NOT_ALLOWED" }, 403);
-  }
-
+  if (requestOrigin && !corsOrigin) return json({ error: "ORIGIN_NOT_ALLOWED" }, 403);
   if (request.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
@@ -51,6 +180,15 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
   }
 
+  if (request.method === "GET" && url.pathname === "/health/auth") {
+    try {
+      const keys = await loadJwks(env);
+      return json({ ok: true, service: "authcore-verifier", jwks: "available", keys: keys.length }, 200, corsOrigin);
+    } catch {
+      return json({ ok: false, service: "authcore-verifier", jwks: "unavailable" }, 503, corsOrigin);
+    }
+  }
+
   if (request.method === "GET" && url.pathname === "/v1/status") {
     try {
       const tables = await env.DB.prepare(
@@ -59,7 +197,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       const tableNames = new Set((tables.results ?? []).map((row) => row.name));
       const count = async (table: string): Promise<number> => {
         if (!tableNames.has(table)) return 0;
-        const row = await env.DB.prepare(`SELECT COUNT(*) AS total FROM ${table}`).first<{ total: number }>();
+        const row = await env.DB.prepare("SELECT COUNT(*) AS total FROM " + table).first<{ total: number }>();
         return Number(row?.total ?? 0);
       };
       const [workspaces, projects, agents, tasks, memories] = await Promise.all([
@@ -69,14 +207,9 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         platform: "BIGFISH",
         stage: "foundation",
         services: {
-          api: "online",
-          persistence: "online",
-          authentication: "not_configured",
-          intelligence: "planned",
-          providers: "not_configured",
-          localModels: "planned",
-          agents: "planned",
-          memory: "schema_ready",
+          api: "online", persistence: "online", authentication: "authcore_pending",
+          intelligence: "planned", providers: "not_configured", localModels: "planned",
+          agents: "schema_ready", memory: "schema_ready",
         },
         metrics: { workspaces, projects, agents, tasks, memories },
         database: { connected: true, tables: tableNames.size },
@@ -86,8 +219,124 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
   }
 
-  // This route deliberately remains disabled until authentication, workspace
-  // authorization, provider secrets, quotas and spend controls are implemented.
+  if (request.method === "POST" && url.pathname === "/v1/session") {
+    const claims = await verifyBearer(request, env);
+    if (!claims) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    try {
+      const { user, workspace } = await ensureWorkspace(env, claims);
+      return json({
+        user: { id: user.id, email: user.email, displayName: user.display_name },
+        workspace: { id: workspace.id, name: workspace.name },
+      }, 200, corsOrigin);
+    } catch {
+      return json({ error: "SESSION_INITIALIZATION_FAILED" }, 503, corsOrigin);
+    }
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/session") {
+    const session = await requireSession(request, env);
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    return json({
+      user: { id: session.membership.id, email: session.membership.email, displayName: session.membership.display_name },
+      workspace: { id: session.membership.workspace_id, role: session.membership.role },
+    }, 200, corsOrigin);
+  }
+
+  if (url.pathname === "/v1/projects" && request.method === "GET") {
+    const session = await requireSession(request, env);
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    const rows = await env.DB.prepare(
+      "SELECT id,name,description,status,created_at,updated_at FROM projects WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 100",
+    ).bind(session.membership.workspace_id).all();
+    return json({ projects: rows.results ?? [] }, 200, corsOrigin);
+  }
+
+  if (url.pathname === "/v1/projects" && request.method === "POST") {
+    const session = await requireSession(request, env);
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    let body: { name?: unknown; description?: unknown };
+    try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const description = typeof body.description === "string" ? body.description.trim() : "";
+    if (!name || name.length > 80 || description.length > 500) return json({ error: "INVALID_PROJECT" }, 400, corsOrigin);
+    const id = crypto.randomUUID();
+    try {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO projects (id,workspace_id,name,description,created_by) VALUES (?,?,?,?,?)")
+          .bind(id, session.membership.workspace_id, name, description, session.membership.id),
+        env.DB.prepare("INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)")
+          .bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "project.created", "project", id),
+      ]);
+      return json({ project: { id, name, description, status: "active" } }, 201, corsOrigin);
+    } catch {
+      return json({ error: "PROJECT_CREATE_FAILED" }, 503, corsOrigin);
+    }
+  }
+
+  if (url.pathname === "/v1/agents" && request.method === "GET") {
+    const session = await requireSession(request, env);
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    const rows = await env.DB.prepare(
+      "SELECT id,name,description,role,status,created_at FROM agents WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100",
+    ).bind(session.membership.workspace_id).all();
+    return json({ agents: rows.results ?? [] }, 200, corsOrigin);
+  }
+
+  if (url.pathname === "/v1/agents" && request.method === "POST") {
+    const session = await requireSession(request, env);
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    let body: { name?: unknown; description?: unknown; role?: unknown };
+    try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const description = typeof body.description === "string" ? body.description.trim() : "";
+    const role = typeof body.role === "string" ? body.role.trim() : "general";
+    if (!name || name.length > 60 || description.length > 500 || !/^[a-z0-9_-]{2,30}$/i.test(role)) return json({ error: "INVALID_AGENT" }, 400, corsOrigin);
+    const id = crypto.randomUUID();
+    try {
+      await env.DB.prepare("INSERT INTO agents (id,workspace_id,name,description,role,status) VALUES (?,?,?,?,?,'draft')")
+        .bind(id, session.membership.workspace_id, name, description, role).run();
+      return json({ agent: { id, name, description, role, status: "draft" } }, 201, corsOrigin);
+    } catch {
+      return json({ error: "AGENT_CREATE_FAILED" }, 503, corsOrigin);
+    }
+  }
+
+  if (url.pathname === "/v1/tasks" && request.method === "GET") {
+    const session = await requireSession(request, env);
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    const rows = await env.DB.prepare(
+      "SELECT id,agent_id,title,status,priority,created_at,updated_at FROM tasks WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100",
+    ).bind(session.membership.workspace_id).all();
+    return json({ tasks: rows.results ?? [] }, 200, corsOrigin);
+  }
+
+  if (url.pathname === "/v1/tasks" && request.method === "POST") {
+    const session = await requireSession(request, env);
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    let body: { title?: unknown; input?: unknown; agentId?: unknown; priority?: unknown };
+    try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (!title || title.length > 160) return json({ error: "INVALID_TASK" }, 400, corsOrigin);
+    const input = body.input === undefined ? {} : body.input;
+    const inputJson = JSON.stringify(input);
+    if (inputJson.length > 12000) return json({ error: "TASK_INPUT_TOO_LARGE" }, 413, corsOrigin);
+    const agentId = typeof body.agentId === "string" ? body.agentId : null;
+    if (agentId) {
+      const agent = await env.DB.prepare("SELECT id FROM agents WHERE id = ? AND workspace_id = ?")
+        .bind(agentId, session.membership.workspace_id).first();
+      if (!agent) return json({ error: "AGENT_NOT_FOUND" }, 404, corsOrigin);
+    }
+    const priority = Number.isInteger(body.priority) && Number(body.priority) >= 1 && Number(body.priority) <= 5 ? Number(body.priority) : 3;
+    const id = crypto.randomUUID();
+    try {
+      await env.DB.prepare("INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority) VALUES (?,?,?,?,?,?)")
+        .bind(id, session.membership.workspace_id, agentId, title, inputJson, priority).run();
+      return json({ task: { id, title, agentId, status: "queued", priority } }, 202, corsOrigin);
+    } catch {
+      return json({ error: "TASK_CREATE_FAILED" }, 503, corsOrigin);
+    }
+  }
+
   if (request.method === "POST" && url.pathname === "/v1/intelligence/requests") {
     return json({
       error: "INTELLIGENCE_NOT_CONFIGURED",
