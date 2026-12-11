@@ -185,3 +185,76 @@ test("local runtime adapter refuses models that are not loaded", async () => {
   });
   await assert.rejects(adapter.invoke("missing-model", [], 64), /not ready/);
 });
+
+
+test("agent engine delegates only to an active direct report and records child task IDs", async () => {
+  const claimed = {
+    id: "parent-1", workspace_id: "workspace-1", agent_id: "manager-1", title: "Research project",
+    input_json: JSON.stringify({ instructions: "Research and summarize." }), attempt_count: 1, max_attempts: 3,
+    worker_id: "worker-1:lease", delegation_depth: 0, parent_task_id: null
+  };
+  const created = [];
+  let saved = null;
+  const engine = new AgentExecutionEngine(
+    {
+      claimNext: async () => claimed,
+      createDelegated: async (_parent, agentId, title, instructions, key) => {
+        created.push({ agentId, title, instructions, key });
+        return "child-task-1";
+      },
+      complete: async (_task, result) => { saved = result; return true; },
+      fail: async () => "failed"
+    },
+    {
+      get: async (_workspace, id) => id === "manager-1"
+        ? { id, workspaceId: "workspace-1", name: "Manager", description: "", role: "planning", status: "active", managerAgentId: null, allowDelegation: true }
+        : { id, workspaceId: "workspace-1", name: "Researcher", description: "", role: "research", status: "active", managerAgentId: "manager-1", allowDelegation: false },
+      listDirectReports: async () => [{ id: "researcher-1", name: "Researcher" }]
+    },
+    {
+      execute: async () => ({
+        content: JSON.stringify({
+          content: "I delegated the research work.",
+          delegations: [{ agentId: "researcher-1", title: "Research sources", instructions: "Find reliable sources." }]
+        }),
+        providerId: "local", modelId: "qwen2.5:3b", inputTokens: 20, outputTokens: 15,
+        estimatedCostUsd: 0, fallbackUsed: false
+      })
+    }
+  );
+  const result = await engine.executeNext("workspace-1", "worker-1");
+  assert.equal(result.status, "completed");
+  assert.deepEqual(result.delegatedTaskIds, ["child-task-1"]);
+  assert.equal(created.length, 1);
+  assert.equal(created[0].agentId, "researcher-1");
+  assert.deepEqual(saved.delegatedTaskIds, ["child-task-1"]);
+  assert.equal(saved.content, "I delegated the research work.");
+});
+
+test("agent engine refuses delegation beyond direct reports", async () => {
+  const claimed = {
+    id: "parent-2", workspace_id: "workspace-1", agent_id: "manager-1", title: "Task",
+    input_json: "{}", attempt_count: 1, max_attempts: 3, worker_id: "worker-2:lease",
+    delegation_depth: 0, parent_task_id: null
+  };
+  let created = 0;
+  const engine = new AgentExecutionEngine(
+    {
+      claimNext: async () => claimed,
+      createDelegated: async () => { created += 1; return "unexpected"; },
+      complete: async () => true,
+      fail: async () => "failed"
+    },
+    {
+      get: async () => ({ id: "manager-1", workspaceId: "workspace-1", name: "Manager", description: "", role: "planning", status: "active", managerAgentId: null, allowDelegation: true }),
+      listDirectReports: async () => [{ id: "real-report", name: "Real report" }]
+    },
+    { execute: async () => ({
+      content: JSON.stringify({ content: "Done.", delegations: [{ agentId: "other-workspace-agent", title: "Try", instructions: "No." }] }),
+      providerId: "local", modelId: "local", inputTokens: 1, outputTokens: 1, estimatedCostUsd: 0, fallbackUsed: false
+    }) }
+  );
+  const result = await engine.executeNext("workspace-1", "worker-2");
+  assert.equal(result.status, "completed");
+  assert.equal(created, 0);
+});
