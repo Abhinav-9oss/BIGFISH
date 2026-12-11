@@ -17,6 +17,8 @@ jobs:
       - run: npm run test
       - name: Validate local runtime bridge syntax
         run: node --check apps/runtime/server.mjs
+      - name: Test local runtime request validation and concurrency
+        run: node --test apps/runtime/server.test.mjs
       - name: Validate Agent OS D1 migrations
         run: |
           python3 - <<'PY'
