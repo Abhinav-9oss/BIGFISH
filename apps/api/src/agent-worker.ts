@@ -217,13 +217,13 @@ export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
     return { status: "disabled", schedulesEnqueued };
   }
 
-  let runtime: HttpLocalRuntime;
+  let runtime: HttpLocalRuntime | HttpOllamaRuntime;
   let adapter: LocalModelRuntimeAdapter;
   let health: Awaited<ReturnType<LocalModelRuntimeAdapter["healthCheck"]>>;
   try {
-    runtime = (runtimeKind === "ollama"
+    runtime = runtimeKind === "ollama"
       ? new HttpOllamaRuntime(runtimeUrl, runtimeToken)
-      : new HttpLocalRuntime(runtimeUrl, runtimeToken)) as HttpLocalRuntime;
+      : new HttpLocalRuntime(runtimeUrl, runtimeToken);
     adapter = new LocalModelRuntimeAdapter(runtime);
     health = await adapter.healthCheck();
   } catch {
