@@ -555,7 +555,7 @@ function BrowserApp() {
     event.preventDefault();
     let candidate = address.trim();
     if (!candidate) return;
-    if (!/^https?:\\/\\//i.test(candidate)) candidate = "https://" + candidate;
+    if (!candidate.toLowerCase().startsWith("http://") && !candidate.toLowerCase().startsWith("https://")) candidate = "https://" + candidate;
     try {
       const parsed = new URL(candidate);
       if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Only HTTP and HTTPS addresses are supported.");
