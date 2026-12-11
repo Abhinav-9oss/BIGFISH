@@ -71,3 +71,8 @@ export function selectComputeNode(
     .sort((a, b) => priority[a.type] - priority[b.type] ||
       Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt))[0] ?? null;
 }
+
+export function hasNodeCapacity(node: ComputeNode, activeLeases: number): boolean {
+  if (!Number.isFinite(activeLeases) || activeLeases < 0) return false;
+  return activeLeases < Math.max(1, Math.min(4, Math.floor(node.capabilities.concurrency)));
+}
