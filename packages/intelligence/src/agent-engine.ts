@@ -9,6 +9,8 @@ export interface ExecutableTask {
   attempt_count: number;
   max_attempts: number;
   worker_id: string;
+  delegation_depth: number;
+  parent_task_id: string | null;
 }
 
 export interface ExecutableAgent {
@@ -18,16 +20,20 @@ export interface ExecutableAgent {
   description: string;
   role: string;
   status: "draft" | "active" | "paused";
+  managerAgentId: string | null;
+  allowDelegation: boolean;
 }
 
 export interface AgentRepository {
   get(workspaceId: string, agentId: string): Promise<ExecutableAgent | null>;
+  listDirectReports(workspaceId: string, managerAgentId: string): Promise<Array<{id:string;name:string}>>;
 }
 
 export interface TaskExecutionStore {
   claimNext(workspaceId: string, workerId: string, leaseSeconds?: number): Promise<ExecutableTask | null>;
   complete(task: ExecutableTask, result: unknown): Promise<boolean>;
   fail(task: ExecutableTask, errorCode: string): Promise<"retry_scheduled" | "failed" | "lease_lost">;
+  createDelegated(parent: ExecutableTask, agentId: string, title: string, instructions: string, delegationKey: string): Promise<string | null>;
 }
 
 export interface AgentModelExecutor {
@@ -44,7 +50,7 @@ export interface AgentModelExecutor {
 
 export type AgentExecutionOutcome =
   | { status: "idle" }
-  | { status: "completed"; taskId: string; providerId: string; modelId: string }
+  | { status: "completed"; taskId: string; providerId: string; modelId: string; delegatedTaskIds: string[] }
   | { status: "retry_scheduled" | "failed" | "lease_lost"; taskId: string; code: string };
 
 export class AgentExecutionEngine {
@@ -84,6 +90,13 @@ export class AgentExecutionEngine {
           "Complete the assigned task using only the capabilities actually available.",
           "Do not claim to have used tools, accessed files, or performed external actions unless those actions were actually provided and executed.",
           "If information is missing, state the limitation clearly.",
+          ...(agent.allowDelegation && task.delegation_depth < 3 ? [
+            "You may delegate bounded subtasks only to the direct reports listed below.",
+            "When delegation is genuinely useful, respond as JSON with keys content (a concise status string) and delegations (an array of at most 3 objects with agentId, title, instructions).",
+            "Do not invent agent IDs. Do not include secrets or request external side effects.",
+            "Direct reports: " + JSON.stringify(await this.agents.listDirectReports(workspaceId, agent.id)),
+            "If delegation is not needed, respond normally without a delegations field.",
+          ] : ["Delegation is disabled for this agent or the maximum delegation depth has been reached."]),
         ].join("\n"),
       },
       {
@@ -98,8 +111,37 @@ export class AgentExecutionEngine {
         taskType: "agent",
         preferredMode: "automatic",
       }, 6000, 1200);
+      let content = result.content;
+      let delegationRequests: Array<{agentId?:unknown;title?:unknown;instructions?:unknown}> = [];
+      try {
+        const envelope = JSON.parse(result.content) as {content?:unknown;delegations?:unknown};
+        if (envelope && typeof envelope === "object" && Array.isArray(envelope.delegations)) {
+          if (typeof envelope.content === "string") content = envelope.content.slice(0, 12000);
+          delegationRequests = envelope.delegations.slice(0, 3) as typeof delegationRequests;
+        }
+      } catch {
+        // Plain-text responses remain valid; delegation requires the explicit JSON envelope.
+      }
+      const delegatedTaskIds: string[] = [];
+      if (agent.allowDelegation && task.delegation_depth < 3 && delegationRequests.length > 0) {
+        const reports = await this.agents.listDirectReports(workspaceId, agent.id);
+        const allowed = new Set(reports.map((report) => report.id));
+        for (let index = 0; index < delegationRequests.length; index += 1) {
+          const item = delegationRequests[index];
+          if (typeof item.agentId !== "string" || !allowed.has(item.agentId) ||
+              typeof item.title !== "string" || typeof item.instructions !== "string") continue;
+          const title = item.title.trim().slice(0, 160);
+          const instructions = item.instructions.trim().slice(0, 8000);
+          if (!title || !instructions) continue;
+          const childId = await this.tasks.createDelegated(
+            task, item.agentId, title, instructions, String(index) + ":" + item.agentId + ":" + title.toLowerCase(),
+          );
+          if (childId) delegatedTaskIds.push(childId);
+        }
+      }
       const saved = await this.tasks.complete(task, {
-        content: result.content,
+        content,
+        delegatedTaskIds,
         providerId: result.providerId,
         modelId: result.modelId,
         inputTokens: result.inputTokens,
@@ -108,7 +150,7 @@ export class AgentExecutionEngine {
         fallbackUsed: result.fallbackUsed,
       });
       if (!saved) return { status: "lease_lost", taskId: task.id, code: "TASK_LEASE_LOST" };
-      return { status: "completed", taskId: task.id, providerId: result.providerId, modelId: result.modelId };
+      return { status: "completed", taskId: task.id, providerId: result.providerId, modelId: result.modelId, delegatedTaskIds };
     } catch {
       return this.fail(task, "AGENT_EXECUTION_FAILED");
     }
