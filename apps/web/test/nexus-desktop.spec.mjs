@@ -113,12 +113,18 @@ test("Settings syncs the desktop wallpaper across browser sessions", async ({ pa
 });
 
 test("desktop window layout is restored from the authenticated cloud settings", async ({ page }) => {
+  const savedState = page.waitForResponse(response => {
+    const request = response.request();
+    if (!request.url().includes("/v1/nexus/settings") || request.method() !== "PUT") return false;
+    try {
+      return request.postDataJSON().desktopState?.windows?.some(window => window.id === "code") === true;
+    } catch {
+      return false;
+    }
+  });
   await page.getByRole("button", { name: "Open Code Studio" }).click();
   await expect(page.getByRole("dialog", { name: "Code Studio window" })).toBeVisible();
-  await expect.poll(async () => {
-    return await page.evaluate(() => JSON.parse(window.localStorage.getItem("unused") || "null"));
-  }).toBeNull();
-  await page.waitForTimeout(850);
+  await savedState;
   await page.reload();
   await expect(page.getByRole("dialog", { name: "Code Studio window" })).toBeVisible();
 });
