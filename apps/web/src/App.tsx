@@ -1,6 +1,7 @@
 import {useEffect,useState,type FormEvent} from "react";
 import {Activity,ArrowUpRight,Bot,BrainCircuit,ChevronDown,CircleHelp,Clock3,Cpu,Database,LayoutDashboard,LockKeyhole,LogOut,Menu,MessageCircle,MoreHorizontal,Network,Plus,Settings2,ShieldCheck,Sparkles,Workflow,X,Zap} from "lucide-react";
-import {AgentsPage,TasksPage,SchedulesPage,MemoryPage,AIStudioPage,ModelsPage,ConnectionsPage,SecurityPage,SettingsPage} from "./WorkspacePages";
+import {AgentsPage,TasksPage,SchedulesPage,MemoryPage,ModelsPage,ConnectionsPage,SecurityPage,SettingsPage} from "./WorkspacePages";
+import {AIStudioPage} from "./AIStudioPage";
 import {AgentOSPage} from "./AgentOSPage";
 import {GlobalChatPage} from "./GlobalChatPage";
 

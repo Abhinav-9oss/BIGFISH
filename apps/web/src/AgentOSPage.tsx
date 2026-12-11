@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useState} from "react";
 import {Activity,AlertTriangle,Bot,CheckCircle2,Clock3,RefreshCw,ShieldCheck,Workflow} from "lucide-react";
+import {BrowserAgentRuntime} from "./BrowserAgentRuntime";
 
 type Agent={id:string;name:string;description:string;role:string;status:string;created_at:string;manager_agent_id?:string|null};
 type Event={id:string;event_type:string;created_at:string;title:string};
@@ -37,6 +38,7 @@ export function AgentOSPage({apiBase,token}:Props){
    <button className="secondary" onClick={refresh} disabled={loading||refreshing}><RefreshCw size={15}/>{refreshing?"Refreshing…":"Refresh"}</button>
   </div>
   <div className="agent-os-intro"><div className="metric-icon"><Bot size={19}/></div><div><b>Built inside BIGFISH — no Paperclip dependency.</b><p className="agent-os-muted">The control plane is native. It uses BIGFISH authentication, workspace isolation, D1 task records and the local-only intelligence policy.</p></div></div>
+  <BrowserAgentRuntime apiBase={apiBase} token={token}/>
   {error&&<div className="notice error-notice"><AlertTriangle size={15}/><span>{error}</span></div>}
   {loading?<div className="panel loading-panel">Loading Agent OS…</div>:data&&<>
    <div className="resource-grid agent-os-section">
