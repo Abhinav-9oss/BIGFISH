@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { selectModelRoute, canExecuteTool, mayUseForTraining } from "../dist/index.js";
+import { selectModelRoute, canExecuteTool, mayUseForTraining, CloudflareWorkersAIAdapter, OpenAICompatibleAdapter, IntelligenceOrchestrator } from "../dist/index.js";
 
 const capabilities = { streaming: true, tools: true, vision: false, embeddings: false };
 const request = { messages: [], taskType: "chat", preferredMode: "automatic" };
@@ -57,4 +57,52 @@ test("training requires both explicit consent and approved provenance", () => {
   assert.equal(mayUseForTraining(record, true), true);
   assert.equal(mayUseForTraining(record, false), false);
   assert.equal(mayUseForTraining({ ...record, source: "user_created" }, true), false);
+});
+
+
+test("Workers AI adapter normalizes provider response and usage", async () => {
+  const adapter = new CloudflareWorkersAIAdapter({
+    run: async () => ({ response: "hello from model", usage: { input_tokens: 7, output_tokens: 4 } })
+  });
+  const result = await adapter.invoke("test-model", [], 128);
+  assert.equal(result.content, "hello from model");
+  assert.equal(result.inputTokens, 7);
+  assert.equal(result.outputTokens, 4);
+});
+
+test("OpenAI-compatible adapters reject insecure provider endpoints", () => {
+  assert.throws(() => new OpenAICompatibleAdapter("provider", "server-secret", "http://provider.invalid/v1"), /HTTPS/);
+  assert.throws(() => new OpenAICompatibleAdapter("provider", "", "https://provider.invalid/v1"), /credential/);
+});
+
+test("orchestrator reserves spend and releases failed routes before fallback", async () => {
+  const models = [
+    model("primary-model", "managed", { providerId: "primary-provider", priority: 1 }),
+    model("backup-model", "managed", { providerId: "backup-provider", priority: 2 })
+  ];
+  const calls = { reserved: [], released: [], settled: [] };
+  const ledger = {
+    getWorkspaceUsage: async () => ({ spendTodayUsd: 0 }),
+    reserve: async (_workspaceId, id, amount) => { calls.reserved.push({ id, amount }); return true; },
+    release: async (_workspaceId, id) => { calls.released.push(id); },
+    settle: async (_workspaceId, id, selected, inputTokens, outputTokens, cost) => { calls.settled.push({ id, providerId: selected.providerId, inputTokens, outputTokens, cost }); }
+  };
+  const adapters = new Map([
+    ["primary-provider", { providerId: "primary-provider", invoke: async () => { throw new Error("temporary provider failure"); } }],
+    ["backup-provider", { providerId: "backup-provider", invoke: async () => ({ content: "fallback response", inputTokens: 100, outputTokens: 50 }) }]
+  ]);
+  const orchestrator = new IntelligenceOrchestrator(
+    { list: async () => models },
+    adapters,
+    ledger,
+    policy
+  );
+  const result = await orchestrator.execute("workspace-1", request, 1000, 1000);
+  assert.equal(result.content, "fallback response");
+  assert.equal(result.providerId, "backup-provider");
+  assert.equal(result.fallbackUsed, true);
+  assert.equal(calls.reserved.length, 2);
+  assert.equal(calls.released.length, 1);
+  assert.equal(calls.settled.length, 1);
+  assert.equal(calls.settled[0].providerId, "backup-provider");
 });
