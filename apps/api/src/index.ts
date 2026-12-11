@@ -132,6 +132,9 @@ async function ensureWorkspace(env: Env, claims: AuthClaims) {
     env.DB.prepare(
       "INSERT OR IGNORE INTO workspace_members (workspace_id,user_id,role) VALUES (?,?, 'owner')",
     ).bind(workspaceId, userId),
+    env.DB.prepare(
+      "INSERT OR IGNORE INTO usage_budgets (workspace_id,enabled,daily_limit_usd,per_request_limit_usd) VALUES (?,0,0,0)",
+    ).bind(workspaceId),
   ]);
   const [user, workspace] = await Promise.all([
     env.DB.prepare("SELECT id,email,display_name FROM users WHERE id = ?").bind(userId).first<{ id: string; email: string; display_name: string | null }>(),
@@ -336,6 +339,26 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     } catch {
       return json({ error: "TASK_CREATE_FAILED" }, 503, corsOrigin);
     }
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/usage") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    const [budget, totals] = await Promise.all([
+      env.DB.prepare("SELECT enabled,daily_limit_usd,per_request_limit_usd FROM usage_budgets WHERE workspace_id = ?")
+        .bind(session.membership.workspace_id).first<{ enabled: number; daily_limit_usd: number; per_request_limit_usd: number }>(),
+      env.DB.prepare(
+        "SELECT COALESCE((SELECT SUM(actual_cost_usd) FROM usage_records WHERE workspace_id = ? AND date(created_at) = date('now')),0) AS spent, COALESCE((SELECT SUM(reserved_usd) FROM usage_reservations WHERE workspace_id = ? AND status = 'reserved' AND date(created_at) = date('now')),0) AS reserved",
+      ).bind(session.membership.workspace_id, session.membership.workspace_id).first<{ spent: number; reserved: number }>(),
+    ]);
+    return json({
+      enabled: budget?.enabled === 1,
+      dailyLimitUsd: Number(budget?.daily_limit_usd ?? 0),
+      perRequestLimitUsd: Number(budget?.per_request_limit_usd ?? 0),
+      spendTodayUsd: Number(totals?.spent ?? 0),
+      reservedTodayUsd: Number(totals?.reserved ?? 0),
+    }, 200, corsOrigin);
   }
 
   if (request.method === "GET" && url.pathname === "/v1/memories") {
