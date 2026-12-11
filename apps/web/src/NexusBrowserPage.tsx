@@ -53,6 +53,9 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
 
   useEffect(() => {
     const controller = new AbortController();
+    setWorkspaceId(null);
+    setFiles(DEFAULT_FILES);
+    setSelectedPath(DEFAULT_FILES[0].path);
     fetch(apiBase + "/v1/runtime/status", {
       headers: { Authorization: "Bearer " + token, Accept: "application/json" },
       signal: controller.signal,
@@ -167,7 +170,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
       const workerSource = [
         "self.onmessage = ({ data }) => {",
         "  let outputCount = 0;",
-        "  const send = (type, value) => { if (type === 'log' || type === 'warn' || type === 'error') { if (outputCount >= 80) return; outputCount += 1; } self.postMessage({ type, value: String(value).slice(0, 2000) }); }",
+        "  const send = (type, value) => { if (type === 'log' || type === 'warn' || type === 'console_error' || type === 'fatal') { if (outputCount >= 80) return; outputCount += 1; } self.postMessage({ type, value: String(value).slice(0, 2000) }); }",
         "  const format = value => { if (typeof value === 'string') return value; try { return JSON.stringify(value); } catch { return String(value); } };",
         "  const safeConsole = { log: (...values) => send('log', values.map(format).join(' ')), info: (...values) => send('log', values.map(format).join(' ')), warn: (...values) => send('warn', values.map(format).join(' ')), error: (...values) => send('console_error', values.map(format).join(' ')) };",
         "  try {",
