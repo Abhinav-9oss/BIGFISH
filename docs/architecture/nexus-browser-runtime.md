@@ -30,6 +30,10 @@ Cloudflare Containers provides a real isolated Linux environment, but current Cl
 
 Cloudflare Workers are the control plane, not a general-purpose Linux host. Do not attempt to turn a normal Worker request into a persistent shell or long-running process.
 
+Cloudflare Containers is a genuine Linux option, but the current Cloudflare documentation lists it as Workers Paid only. The published minimum Workers Paid plan is $5/month, and container CPU, memory, disk and network usage can add charges. It is not a free-plan runtime. Keep it disabled until the account owner and a parent/guardian explicitly approve a budget. This branch does not enable a paid plan, create a container, or alter billing.
+
+The current browser execution control plane enforces one active run per workspace, 30 starts per rolling 24 hours, a three-second execution deadline, bounded output and one-minute stale-run expiry. It records browser execution metadata only; it does not make browser JavaScript a cloud Linux runtime. Workspace JSON export, restore and NEXUS-only deletion are available separately from BIGFISH account deletion.
+
 No architecture may promise unlimited compute. Apply per-workspace CPU, memory, storage, execution-time, concurrency, network and daily usage limits. Stop or reject work safely when a limit is reached.
 
 ## Runtime interface
