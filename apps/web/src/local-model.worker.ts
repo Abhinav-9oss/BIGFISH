@@ -2,6 +2,9 @@ import { env, pipeline } from "@huggingface/transformers";
 
 env.allowRemoteModels = true;
 env.useBrowserCache = true;
+// Fetch the matching ONNX Runtime WASM binaries from the pinned package CDN.
+// This keeps the 25+ MiB asyncify binary out of the Cloudflare Pages asset bundle.
+env.backends.onnx.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/";
 
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 type DeviceMode = "webgpu" | "wasm";
