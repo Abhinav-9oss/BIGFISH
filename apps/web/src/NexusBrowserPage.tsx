@@ -207,7 +207,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
       } catch (error) {
         parent.postMessage({ __bigfishNexus: true, type: 'fatal', value: error && error.message ? error.message : 'Browser worker is unavailable.' }, '*');
       }
-    <\/script>`;
+    </script>`;
     frame.src = "data:text/html;charset=utf-8," + encodeURIComponent(runnerHtml);
 
     const onMessage = (event: MessageEvent) => {
