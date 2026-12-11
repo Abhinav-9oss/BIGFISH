@@ -305,6 +305,23 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
   }
 
+  const agentActionMatch = url.pathname.match(/^\/v1\/agents\/([^/]+)\/(activate|pause)$/);
+  if (request.method === "POST" && agentActionMatch) {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    if (session.membership.role !== "owner" && session.membership.role !== "admin") return json({ error: "FORBIDDEN" }, 403, corsOrigin);
+    const agentId = decodeURIComponent(agentActionMatch[1]);
+    const action = agentActionMatch[2];
+    const status = action === "activate" ? "active" : "paused";
+    const updated = await env.DB.prepare("UPDATE agents SET status = ? WHERE id = ? AND workspace_id = ?")
+      .bind(status, agentId, session.membership.workspace_id).run();
+    if (updated.meta.changes !== 1) return json({ error: "AGENT_NOT_FOUND" }, 404, corsOrigin);
+    await env.DB.prepare("INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)")
+      .bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "agent." + action + "d", "agent", agentId).run();
+    return json({ agentId, status }, 200, corsOrigin);
+  }
+
   if (url.pathname === "/v1/tasks" && request.method === "GET") {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
