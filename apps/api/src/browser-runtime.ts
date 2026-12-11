@@ -42,10 +42,15 @@ export async function claimBrowserTask(
   db: D1Database,
   workspaceId: string,
   userId: string,
+  nodeId: string,
 ): Promise<BrowserTaskClaim | null> {
+  const node = await db.prepare(
+    "SELECT id FROM compute_nodes WHERE id=? AND workspace_id=? AND owner_id=? AND node_type='browser' AND status='online' AND last_seen_at>datetime('now','-120 seconds') LIMIT 1",
+  ).bind(nodeId,workspaceId,userId).first<{id:string}>();
+  if (!node) return null;
   const store = new D1TaskStore(db);
-  // A unique worker identity per claim prevents two tabs from sharing a lease.
-  const task = await store.claimNext(workspaceId, "browser:" + userId.slice(0, 24), 300);
+  // A unique worker identity per enrolled node prevents tabs from sharing a lease.
+  const task = await store.claimNext(workspaceId, "browser:" + nodeId.slice(0, 48), 300);
   if (!task) return null;
   if (!task.agent_id) {
     await store.fail(task, "AGENT_REQUIRED");
