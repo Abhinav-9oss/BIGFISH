@@ -78,7 +78,8 @@
 - [ ] Add authenticated execution records, quotas and cancellation
 - [ ] Build an authorized local device connector
 - [ ] Select a cloud Linux execution provider only after cost and isolation review
-- [x] Add authenticated cloud file sync for NEXUS workspace files\n- [ ] Add file version history and agent-to-runtime integration
+- [x] Add authenticated cloud file sync for NEXUS workspace files
+- [ ] Add file version history and agent-to-runtime integration
 
 ### NEXUS-6 — Browser desktop shell
 - [x] Add a browser-rendered desktop surface and app launcher.
