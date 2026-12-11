@@ -44,7 +44,7 @@ Set `VITE_API_BASE_URL` to the API origin when running the web app. Never place 
 
 BIGFISH uses AUTHCORE for sign-in. The API verifies short-lived EdDSA JWTs against the AUTHCORE JWKS before initializing a personal workspace or accessing projects, agents and tasks. Passwords remain with AUTHCORE. Browser sessions keep the short-lived token in tab-scoped session storage; the API does not trust a token merely because it was returned by the browser.
 
-The API currently supports workspace bootstrap, project create/list, agent create/list and task create/list. Tasks are persisted as queued records; a worker queue and actual agent execution runtime are still future work. The intelligence request route remains disabled until provider policy, quotas and spend controls are implemented.
+The API currently supports workspace bootstrap, project create/list, agent create/list/activate/pause, task create/list/cancel/retry/event history and private memory create/list/delete. D1 stores task leases, retry state and event history. A provider-neutral agent engine and D1 task store are implemented, but the queue consumer is not deployed yet. The intelligence request route remains disabled until a provider is configured and a workspace budget is explicitly enabled.
 
 ## Status
 
