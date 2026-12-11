@@ -119,3 +119,21 @@ test("Cloud Files displays files returned by the authenticated cloud API", async
   await expect(window).toContainText("notes.md");
   await expect(window).toContainText("Cloud storage");
 });
+
+test("Cloud Files creates a folder and syncs it to the authenticated workspace", async ({ page }) => {
+  let savedFiles = null;
+  await page.route("**/mock-api/v1/nexus/files", async route => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ files: [{ path: "notes.md", content: "# Notes" }] }) });
+      return;
+    }
+    savedFiles = route.request().postDataJSON().files;
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ saved: true, fileCount: savedFiles.length }) });
+  });
+  await page.getByRole("button", { name: "Open Cloud Files" }).click();
+  await page.getByRole("button", { name: "New folder" }).click();
+  await page.getByLabel("New folder name").fill("Projects");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page.locator(".nexus-cloud-file").filter({ hasText: "Projects/" })).toBeVisible();
+  expect(savedFiles).toContainEqual({ path: "Projects/.keep", content: "" });
+});
