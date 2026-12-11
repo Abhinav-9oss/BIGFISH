@@ -6,6 +6,9 @@ interface Env {
   ALLOWED_ORIGINS?: string;
   AUTHCORE_ISSUER?: string;
   AUTHCORE_JWKS_URL?: string;
+  LOCAL_RUNTIME_URL?: string;
+  LOCAL_RUNTIME_TOKEN?: string;
+  LOCAL_MODEL_ID?: string;
 }
 
 interface AuthClaims {
@@ -218,9 +221,9 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         platform: "BIGFISH",
         stage: "foundation",
         services: {
-          api: "online", persistence: "online", authentication: "authcore_pending",
-          intelligence: "planned", providers: "not_configured", localModels: "planned",
-          agents: "schema_ready", memory: "schema_ready",
+          api: "online", persistence: "online", authentication: "authcore_verified",
+          intelligence: "provider_neutral", providers: "disabled_by_default", localModels: "awaiting_operator_runtime",
+          agents: "scheduled_worker_ready", memory: "schema_ready",
         },
         metrics: { workspaces, projects, agents, tasks, memories },
         database: { connected: true, tables: tableNames.size },
