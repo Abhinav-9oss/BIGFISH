@@ -183,3 +183,26 @@ The hybrid architecture is not considered implemented until tests demonstrate:
 - Sending private prompts or memory to volunteer machines.
 - Running arbitrary user-supplied code on community nodes.
 - Treating a service worker, Cloudflare Worker or free database as an always-on GPU.
+
+## 13. Implementation status (PR #13)
+
+This PR adds the first implementation slice on top of existing BIGFISH Agent OS functionality:
+
+- Browser Agent Runtime and local Qwen3 inference worker already existed before this PR.
+- The worker now retries with CPU/WASM if WebGPU model initialization fails.
+- PWA manifest, SVG icon, service-worker registration and static-shell caching are added. Authenticated API routes and model files are deliberately excluded from the cache.
+- Browser execution checkpoints are stored in IndexedDB. A saved result is retried only while its server lease can still be renewed; otherwise the authoritative D1 queue/lease recovery remains responsible for retry.
+- A workspace-scoped D1 compute-node registry and authenticated register/list/heartbeat/pause/revoke endpoints are added.
+- Browser runtime registers a node and must present that registered node identity before claiming tasks.
+- Shared TypeScript contracts define node types, task classes, protocol messages and privacy-aware node selection. Unit tests cover private-task isolation, explicit volunteer consent, sandbox verification and node priority.
+- A second additive D1 migration creates the compute-node registry; CI validates the production migration chain.
+
+Not yet complete:
+
+- Native Ollama runtime registration and heartbeat integration with the shared node registry.
+- Production dispatch through the shared scheduler across browser and native nodes. Existing native scheduled execution remains a separate local-only path.
+- End-to-end browser execution tests against a real authenticated D1 environment and real Chromebook hardware.
+- Volunteer worker sandbox, independent verification, abuse controls and task-offer transport. Community compute remains disabled by default; the registry alone does not make volunteer execution operational.
+- Operational quota enforcement, UI controls for resource budgets and multi-node load testing.
+
+Do not mark all five roadmap phases complete until these items pass the acceptance criteria above.
