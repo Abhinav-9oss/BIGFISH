@@ -446,9 +446,10 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         await env.DB.prepare("INSERT INTO nexus_executions (id,workspace_id,user_id,runtime,status) VALUES (?,?,?,'browser_javascript','running')").bind(executionId, session.membership.workspace_id, session.membership.id).run();
         return json({ accepted: true, executionId, limits: { runsPer24Hours: 30, concurrentRuns: 1, timeoutMs: 3000, maxOutputBytes: 160000 } }, 202, corsOrigin);
       }
+      const terminalStatus = action as "completed" | "failed" | "cancelled" | "timed_out";
       const durationMs = typeof body.durationMs === "number" && Number.isFinite(body.durationMs) ? Math.max(0, Math.min(3000, Math.round(body.durationMs))) : 0;
       const outputBytes = typeof body.outputBytes === "number" && Number.isFinite(body.outputBytes) ? Math.max(0, Math.min(160000, Math.round(body.outputBytes))) : 0;
-      const updated = await env.DB.prepare("UPDATE nexus_executions SET status = ?,duration_ms = ?,output_bytes = ?,updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND user_id = ? AND status = 'running'").bind(action, durationMs, outputBytes, executionId, session.membership.workspace_id, session.membership.id).run();
+      const updated = await env.DB.prepare("UPDATE nexus_executions SET status = ?,duration_ms = ?,output_bytes = ?,updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND user_id = ? AND status = 'running'").bind(terminalStatus, durationMs, outputBytes, executionId, session.membership.workspace_id, session.membership.id).run();
       if (!updated.meta.changes) return json({ error: "EXECUTION_NOT_FOUND_OR_FINISHED" }, 404, corsOrigin);
       return json({ accepted: true, executionId, status: action }, 200, corsOrigin);
     } catch {
