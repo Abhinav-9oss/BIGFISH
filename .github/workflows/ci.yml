@@ -1,8 +1,9 @@
 name: BIGFISH CI
 on:
   push:
-    branches: ["main", "master"]
+    branches: ["main", "master", "feature/nexus-browser-foundation"]
   pull_request:
+  workflow_dispatch:
 jobs:
   verify:
     runs-on: ubuntu-latest
