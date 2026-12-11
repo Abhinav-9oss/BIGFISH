@@ -58,6 +58,24 @@ test("opens Code Studio and supports minimize, restore, maximize, and close", as
   await expect(window).toHaveCount(0);
 });
 
+test("app windows can be moved by dragging the title bar", async ({ page }) => {
+  await page.getByRole("button", { name: "Open System Info" }).click();
+  const window = page.getByRole("dialog", { name: "System Info window" });
+  await expect(window).toBeVisible();
+  const before = await window.boundingBox();
+  const titlebar = window.locator(".nexus-window-titlebar");
+  const box = await titlebar.boundingBox();
+  if (!before || !box) throw new Error("System Info window did not have a measurable position.");
+  await page.mouse.move(box.x + 120, box.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 205, box.y + 85, { steps: 6 });
+  await page.mouse.up();
+  const after = await window.boundingBox();
+  if (!after) throw new Error("System Info window disappeared after dragging.");
+  expect(after.x).toBeGreaterThan(before.x + 35);
+  expect(after.y).toBeGreaterThan(before.y + 35);
+});
+
 test("Start menu search filters and launches Settings", async ({ page }) => {
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByLabel("Search apps").fill("settings");
