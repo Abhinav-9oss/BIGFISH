@@ -1,4 +1,4 @@
-import { selectComputeNode, type ComputeNode } from "@bigfish/contracts";
+import { hasNodeCapacity, selectComputeNode, type ComputeNode } from "@bigfish/contracts";
 import { D1TaskStore, type ClaimedTask } from "./task-store.js";
 
 export interface BrowserAgentContext {
@@ -81,6 +81,10 @@ export async function claimBrowserTask(
     modelId: "onnx-community/Qwen3-0.6B-ONNX",
   });
   if (!selected || selected.id !== nodeId || selected.type !== "browser") return null;
+  const active = await db.prepare(
+    "SELECT COUNT(*) AS total FROM tasks WHERE workspace_id=? AND status='running' AND worker_id LIKE ? AND locked_until>datetime('now')",
+  ).bind(workspaceId,"browser:" + nodeId.slice(0,48) + ":%").first<{total:number}>();
+  if (!hasNodeCapacity(selected, Number(active?.total ?? 0))) return null;
   const store = new D1TaskStore(db);
   // A unique worker identity per enrolled node prevents tabs from sharing a lease.
   const task = await store.claimNext(workspaceId, "browser:" + nodeId.slice(0, 48), 300);
