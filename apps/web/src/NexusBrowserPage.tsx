@@ -19,7 +19,8 @@ function parseFiles(value: unknown): WorkspaceFile[] | null {
     const file = item as WorkspaceFile;
     const path = typeof file.path === "string" ? file.path.trim() : "";
     const segments = path.split("/");
-    const validPath = path.length <= 240 && segments.length <= 8 && segments.every(segment => segment === ".keep" || /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(segment));\n    if (!validPath || seenPaths.has(path) || typeof file.content !== "string" || file.content.length > 100000) continue;
+    const validPath = path.length <= 240 && segments.length <= 8 && segments.every(segment => segment === ".keep" || /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(segment));
+    if (!validPath || seenPaths.has(path) || typeof file.content !== "string" || file.content.length > 100000) continue;
     seenPaths.add(path);
     files.push({ path, content: file.content });
   }
