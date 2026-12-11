@@ -28,12 +28,21 @@ function readFiles(): WorkspaceFile[] {
 }
 
 
-export function NexusBrowserPage() {
+type RuntimeState = "loading" | "available" | "not_configured" | "not_connected" | "unavailable";
+type RuntimeStatusResponse = {
+  runtimes?: {
+    browserJavaScript?: { status?: RuntimeState };
+    cloudLinux?: { status?: RuntimeState; reason?: string };
+    deviceRuntime?: { status?: RuntimeState; reason?: string };
+  };
+};
+
+export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: string }) {
   const [files, setFiles] = useState<WorkspaceFile[]>(DEFAULT_FILES);
   const [selectedPath, setSelectedPath] = useState("hello.js");
   const [output, setOutput] = useState<string[]>(["NEXUS browser sandbox ready.", "Select hello.js and press Run to test local JavaScript."]);
   const [running, setRunning] = useState(false);
-  const [saved, setSaved] = useState(true);
+  const [saved, setSaved] = useState(true);\n  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatusResponse["runtimes"]>({ browserJavaScript: { status: "available" }, cloudLinux: { status: "loading" }, deviceRuntime: { status: "loading" } });\n  const [runtimeStatusMessage, setRuntimeStatusMessage] = useState("Checking connected runtime capabilities…");
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const messageHandlerRef = useRef<((event: MessageEvent) => void) | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -46,6 +55,33 @@ export function NexusBrowserPage() {
   // Restore once when the page opens.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(apiBase + "/v1/runtime/status", {
+      headers: { Authorization: "Bearer " + token, Accept: "application/json" },
+      signal: controller.signal,
+    })
+      .then(async response => {
+        if (!response.ok) throw new Error(response.status === 401 ? "Your session needs to be refreshed." : "Runtime status is temporarily unavailable.");
+        return response.json() as Promise<RuntimeStatusResponse>;
+      })
+      .then(data => {
+        if (controller.signal.aborted) return;
+        setRuntimeStatus(data.runtimes ?? {});
+        setRuntimeStatusMessage("Runtime capabilities are up to date.");
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        setRuntimeStatus({
+          browserJavaScript: { status: "available" },
+          cloudLinux: { status: "unavailable" },
+          deviceRuntime: { status: "unavailable" },
+        });
+        setRuntimeStatusMessage(error instanceof Error ? error.message : "Could not load runtime status.");
+      });
+    return () => controller.abort();
+  }, [apiBase, token]);
 
   useEffect(() => () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
@@ -130,12 +166,16 @@ export function NexusBrowserPage() {
         "  } catch (error) { send('error', error && error.message ? error.message : String(error)); }",
         "};"
       ].join(String.fromCharCode(10));
-      const workerUrl = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
-      const worker = new Worker(workerUrl);
-      URL.revokeObjectURL(workerUrl);
-      worker.onmessage = event => parent.postMessage({ __bigfishNexus: true, ...event.data }, '*');
-      worker.onerror = event => parent.postMessage({ __bigfishNexus: true, type: 'error', value: event.message || 'Worker execution failed.' }, '*');
-      worker.postMessage({ source });
+      try {
+        const workerUrl = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
+        const worker = new Worker(workerUrl);
+        URL.revokeObjectURL(workerUrl);
+        worker.onmessage = event => parent.postMessage({ __bigfishNexus: true, ...event.data }, '*');
+        worker.onerror = event => parent.postMessage({ __bigfishNexus: true, type: 'error', value: event.message || 'Worker execution failed.' }, '*');
+        worker.postMessage({ source });
+      } catch (error) {
+        parent.postMessage({ __bigfishNexus: true, type: 'error', value: error && error.message ? error.message : 'Browser worker is unavailable.' }, '*');
+      }
     <\/script>`;
     frame.src = "data:text/html;charset=utf-8," + encodeURIComponent(runnerHtml);
 
@@ -198,13 +238,13 @@ export function NexusBrowserPage() {
       </div>
       <aside className="nexus-runtime">
         <div className="nexus-pane-title"><span><ActivityIcon/> RUNTIMES</span></div>
-        <div className="nexus-runtime-card active"><div><Laptop size={17}/><b>Browser local</b></div><span className="nexus-pill good">AVAILABLE</span><p>JavaScript sandbox · current tab</p></div>
-        <div className="nexus-runtime-card"><div><Cloud size={17}/><b>Cloud Linux</b></div><span className="nexus-pill pending">NOT CONNECTED</span><p>Requires a separate isolated execution host. Not enabled on this project yet.</p></div>
-        <div className="nexus-runtime-card"><div><Terminal size={17}/><b>Chromebook agent</b></div><span className="nexus-pill pending">NOT INSTALLED</span><p>Needs an administrator-permitted local service. No school restrictions are bypassed.</p></div>
+        <div className="nexus-runtime-card active"><div><Laptop size={17}/><b>Browser local</b></div><span className="nexus-pill good">{runtimeStatus?.browserJavaScript?.status === "available" ? "AVAILABLE" : "CHECKING"}</span><p>JavaScript sandbox · current tab</p></div>
+        <div className="nexus-runtime-card"><div><Cloud size={17}/><b>Cloud Linux</b></div><span className="nexus-pill pending">{runtimeStatus?.cloudLinux?.status === "not_configured" ? "NOT CONFIGURED" : runtimeStatus?.cloudLinux?.status === "loading" ? "CHECKING" : "UNAVAILABLE"}</span><p>{runtimeStatus?.cloudLinux?.reason ?? "A separate isolated execution host is not enabled."}</p></div>
+        <div className="nexus-runtime-card"><div><Terminal size={17}/><b>Chromebook agent</b></div><span className="nexus-pill pending">{runtimeStatus?.deviceRuntime?.status === "not_connected" ? "NOT CONNECTED" : runtimeStatus?.deviceRuntime?.status === "loading" ? "CHECKING" : "UNAVAILABLE"}</span><p>{runtimeStatus?.deviceRuntime?.reason ?? "Requires an administrator-approved local service."}</p></div>
         <div className="nexus-storage"><b>Storage</b><span>Saved in this browser only</span><small>Cloud sync is not connected yet. Use Save before leaving this page.</small></div>
       </aside>
     </div>
-    <div className="nexus-footer"><span><ShieldCheck size={14}/> Isolated execution · No network access from the code frame</span><span>{running ? "RUNNING" : "READY"}</span></div>
+    <div className="nexus-footer"><span><ShieldCheck size={14}/> Isolated execution · No network access from the code frame · {runtimeStatusMessage}</span><span>{running ? "RUNNING" : "READY"}</span></div>
   </section>;
 }
 
