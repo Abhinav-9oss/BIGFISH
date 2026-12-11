@@ -413,7 +413,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
     try {
       const rows = await env.DB.prepare(
-        "SELECT path,content,revision,created_at,updated_at FROM nexus_files WHERE workspace_id = ? AND user_id = ? ORDER BY path LIMIT 30",
+        "SELECT path,content,revision,created_at,updated_at FROM nexus_files WHERE workspace_id = ? AND user_id = ? ORDER BY path LIMIT 100",
       ).bind(session.membership.workspace_id, session.membership.id).all();
       return json({ files: rows.results ?? [] }, 200, corsOrigin);
     } catch {
