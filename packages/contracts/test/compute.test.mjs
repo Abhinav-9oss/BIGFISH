@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isNodeEligible, selectComputeNode } from "../dist/compute.js";
+import { hasNodeCapacity, isNodeEligible, selectComputeNode } from "../dist/compute.js";
 
 const owner = "owner-a";
 const browser = {
@@ -44,4 +44,11 @@ test("offline and undersized nodes are never selected", () => {
   const task = { taskClass: "public_batch", ownerId: owner, minMemoryMb: 8192 };
   assert.equal(selectComputeNode([{ ...browser, state: "offline" }], task), null);
   assert.equal(selectComputeNode([browser], task), null);
+});
+
+test("node capacity respects its configured concurrency ceiling", () => {
+  assert.equal(hasNodeCapacity(browser, 0), true);
+  assert.equal(hasNodeCapacity(browser, 1), false);
+  assert.equal(hasNodeCapacity({ ...browser, capabilities: { ...browser.capabilities, concurrency: 2 } }, 1), true);
+  assert.equal(hasNodeCapacity(browser, -1), false);
 });
