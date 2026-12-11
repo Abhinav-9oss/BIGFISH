@@ -19,7 +19,7 @@ interface AuthClaims {
   email_verified?: boolean;
   [key: string]: unknown;
 }
-interface AuthJwk extends JsonWebKey { kid?: string; kty?: string; crv?: string; }
+type AuthJwk = JsonWebKey & { kid?: string; }
 interface JwksDocument { keys?: AuthJwk[]; }
 
 let jwksCache: { keys: AuthJwk[]; expiresAt: number } | null = null;
