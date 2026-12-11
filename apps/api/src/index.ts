@@ -1,5 +1,6 @@
 import { runAgentWorker } from "./agent-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
+import type { RuntimeStatusResponse } from "@bigfish/contracts";
 
 interface Env {
   DB: D1Database;
@@ -86,42 +87,63 @@ async function verifyBearer(request: Request, env: Env, onFailure?: (reason: str
   if (parts.length !== 3) return fail("malformed_jwt");
   if (!env.AUTHCORE_ISSUER || !env.AUTHCORE_JWKS_URL) return fail("auth_config_missing");
 
+  let header: { alg?: string; kid?: string; typ?: string };
+  let claims: AuthClaims;
+  let signature: Uint8Array;
   try {
-    const header = decodeJwtPart<{ alg?: string; kid?: string; typ?: string }>(parts[0]);
-    const claims = decodeJwtPart<AuthClaims>(parts[1]);
-    if (header.alg !== "EdDSA" || !header.kid || (header.typ !== undefined && header.typ !== "JWT" && header.typ !== "at+jwt")) return fail("unsupported_jwt_header");
-    if (claims.iss !== env.AUTHCORE_ISSUER) return fail("issuer_mismatch");
-    if (typeof claims.sub !== "string" || !claims.sub) return fail("subject_missing");
-    if (typeof claims.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) return fail("email_missing_or_invalid");
-    if (claims.role !== "authenticated") return fail("role_mismatch");
-    if (claims.emailVerified === false || claims.email_verified === false) return fail("email_unverified");
+    const decodedHeader: unknown = decodeJwtPart<unknown>(parts[0]);
+    const decodedClaims: unknown = decodeJwtPart<unknown>(parts[1]);
+    if (!decodedHeader || typeof decodedHeader !== "object" || Array.isArray(decodedHeader)) throw new Error("JWT header must be an object");
+    if (!decodedClaims || typeof decodedClaims !== "object" || Array.isArray(decodedClaims)) throw new Error("JWT claims must be an object");
+    header = decodedHeader as { alg?: string; kid?: string; typ?: string };
+    claims = decodedClaims as AuthClaims;
+    signature = decodeBase64Url(parts[2]);
+  } catch {
+    return fail("malformed_jwt");
+  }
 
-    const now = Math.floor(Date.now() / 1000);
-    if (!Number.isFinite(claims.exp) || claims.exp <= now || claims.exp > now + 60 * 60) return fail("token_expired_or_invalid_exp");
-    if (typeof claims.nbf === "number" && claims.nbf > now + 60) return fail("token_not_yet_valid");
-    if (typeof claims.iat === "number" && claims.iat > now + 60) return fail("token_issued_in_future");
+  if (header.alg !== "EdDSA" || !header.kid || (header.typ !== undefined && header.typ !== "JWT" && header.typ !== "at+jwt")) return fail("unsupported_jwt_header");
+  if (claims.iss !== env.AUTHCORE_ISSUER) return fail("issuer_mismatch");
+  if (typeof claims.sub !== "string" || !claims.sub) return fail("subject_missing");
+  if (typeof claims.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) return fail("email_missing_or_invalid");
+  if (claims.role !== "authenticated") return fail("role_mismatch");
+  if (claims.emailVerified === false || claims.email_verified === false) return fail("email_unverified");
 
-    let keys = await loadJwks(env);
-    let jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
-    if (!jwk) {
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(claims.exp) || claims.exp <= now || claims.exp > now + 60 * 60) return fail("token_expired_or_invalid_exp");
+  if (typeof claims.nbf === "number" && claims.nbf > now + 60) return fail("token_not_yet_valid");
+  if (typeof claims.iat === "number" && claims.iat > now + 60) return fail("token_issued_in_future");
+
+  let keys: AuthJwk[];
+  try {
+    keys = await loadJwks(env);
+  } catch {
+    return fail("jwks_unavailable");
+  }
+  let jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
+  if (!jwk) {
+    try {
       keys = await loadJwks(env, true);
-      jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
+    } catch {
+      return fail("jwks_unavailable");
     }
-    if (!jwk) return fail("signing_key_not_found");
+    jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
+  }
+  if (!jwk) return fail("signing_key_not_found");
 
+  try {
     const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
     const valid = await crypto.subtle.verify(
       { name: "Ed25519" },
       publicKey,
-      decodeBase64Url(parts[2]),
+      signature,
       new TextEncoder().encode(parts[0] + "." + parts[1]),
     );
     return valid ? claims : fail("signature_invalid");
   } catch {
-    return fail("verifier_exception");
+    return fail("signature_verifier_unavailable");
   }
 }
-
 function workspaceIdFor(userId: string): string {
   return "personal_" + userId;
 }
@@ -179,7 +201,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       status: 204,
       headers: {
         ...(corsOrigin ? { "Access-Control-Allow-Origin": corsOrigin, Vary: "Origin" } : {}),
-        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, Authorization",
         "Access-Control-Max-Age": "600",
       },
@@ -337,6 +359,110 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       }, 200, corsOrigin);
     } catch {
       return json({ error: "AGENT_OS_STATUS_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/runtime/status") {
+    let authReason = "unknown";
+    const claims = await verifyBearer(request, env, (reason) => { authReason = reason; });
+    if (!claims) {
+      const verifierUnavailable = ["auth_config_missing", "jwks_unavailable", "signature_verifier_unavailable"].includes(authReason);
+      return verifierUnavailable
+        ? json({ error: "AUTH_VERIFIER_UNAVAILABLE" }, 503, corsOrigin)
+        : json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    }
+
+    let membership;
+    try {
+      membership = await env.DB.prepare(
+        "SELECT workspace_id, role FROM workspace_members WHERE user_id = ? AND workspace_id = ?",
+      ).bind(claims.sub, workspaceIdFor(claims.sub)).first<{ workspace_id: string; role: string }>();
+    } catch {
+      return json({ error: "WORKSPACE_LOOKUP_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!membership) return json({ error: "WORKSPACE_ACCESS_DENIED" }, 403, corsOrigin);
+
+    const status: RuntimeStatusResponse = {
+      workspaceId: membership.workspace_id,
+      runtimes: {
+        browserJavaScript: {
+          status: "available",
+          scope: "current_browser_tab",
+          capabilities: ["javascript"],
+          limitations: ["no_shell", "no_background_processes", "no_host_filesystem", "no_network"],
+        },
+        cloudLinux: {
+          status: "not_configured",
+          capabilities: [],
+          reason: "No isolated cloud execution provider is configured.",
+        },
+        deviceRuntime: {
+          status: "not_connected",
+          capabilities: [],
+          reason: "No administrator-approved local device connector is paired.",
+        },
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    return json(status, 200, corsOrigin);
+  }
+
+  if (url.pathname === "/v1/nexus/files" && request.method === "GET") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    try {
+      const rows = await env.DB.prepare(
+        "SELECT path,content,revision,created_at,updated_at FROM nexus_files WHERE workspace_id = ? AND user_id = ? ORDER BY path LIMIT 30",
+      ).bind(session.membership.workspace_id, session.membership.id).all();
+      return json({ files: rows.results ?? [] }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_FILES_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
+  if (url.pathname === "/v1/nexus/files" && request.method === "PUT") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    let body: { files?: unknown };
+    try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    if (!Array.isArray(body.files) || body.files.length < 1 || body.files.length > 30) {
+      return json({ error: "INVALID_NEXUS_FILE_SET", message: "A workspace must contain between 1 and 30 files." }, 400, corsOrigin);
+    }
+
+    const files: Array<{ path: string; content: string }> = [];
+    const seenPaths = new Set<string>();
+    let totalBytes = 0;
+    for (const item of body.files) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return json({ error: "INVALID_NEXUS_FILE" }, 400, corsOrigin);
+      const record = item as Record<string, unknown>;
+      const path = typeof record.path === "string" ? record.path.trim() : "";
+      const content = typeof record.content === "string" ? record.content : "";
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(path) || seenPaths.has(path) || content.length > 50000) {
+        return json({ error: "INVALID_NEXUS_FILE", message: "File names must be unique, simple names, and each file must be at most 50,000 characters." }, 400, corsOrigin);
+      }
+      totalBytes += new TextEncoder().encode(content).byteLength;
+      if (totalBytes > 500000) return json({ error: "NEXUS_FILE_SET_TOO_LARGE", message: "The workspace file set is limited to 500 KB." }, 413, corsOrigin);
+      seenPaths.add(path);
+      files.push({ path, content });
+    }
+
+    try {
+      const statements = files.map((file) => env.DB.prepare(
+        "INSERT INTO nexus_files (workspace_id,user_id,path,content) VALUES (?,?,?,?) ON CONFLICT(workspace_id,user_id,path) DO UPDATE SET content=excluded.content,revision=nexus_files.revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+      ).bind(session.membership.workspace_id, session.membership.id, file.path, file.content));
+      const placeholders = files.map(() => "?").join(",");
+      statements.push(env.DB.prepare(
+        `DELETE FROM nexus_files WHERE workspace_id = ? AND user_id = ? AND path NOT IN (${placeholders})`,
+      ).bind(session.membership.workspace_id, session.membership.id, ...files.map((file) => file.path)));
+      statements.push(env.DB.prepare(
+        "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)",
+      ).bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "nexus.files.saved", "nexus_workspace", session.membership.workspace_id));
+      await env.DB.batch(statements);
+      return json({ saved: true, fileCount: files.length, updatedAt: new Date().toISOString() }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_FILES_SAVE_FAILED" }, 503, corsOrigin);
     }
   }
 

@@ -48,6 +48,10 @@ The health response must include `{ "ready": true, "modelIds": ["..."] }`. The c
 
 No external or paid model provider is used as a fallback. Until a self-hosted runtime is available and configured, tasks remain safely queued. BIGFISH's Cloudflare infrastructure still has plan-specific usage limits; this design does not promise unlimited compute or hosting.
 
+## NEXUS Browser and runtimes
+
+BIGFISH includes a browser-based NEXUS workspace. Its first local execution prototype runs JavaScript in a short-lived, isolated browser frame and stores files in the current browser. It is not a Linux shell and does not provide background processes or cross-device sync. A future authorized device connector and an isolated cloud Linux provider will use the same runtime boundary. Cloud Linux hosting is not enabled by default; Cloudflare Sandbox/Containers currently requires a paid Workers plan, so it is excluded from the free-first baseline unless the platform owner approves a budget. See `docs/architecture/nexus-browser-runtime.md`.
+
 ## Development
 
 Requirements: Node.js 20+ and npm 10+.
