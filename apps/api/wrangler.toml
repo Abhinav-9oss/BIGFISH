@@ -5,7 +5,9 @@ workers_dev = true
 
 [vars]
 APP_ENV = "production"
-# Allowed browser origins are configured as Worker vars in production.
+ALLOWED_ORIGINS = "https://bigfish-web.pages.dev,http://localhost:5173"
+AUTHCORE_ISSUER = "https://ep-wild-fog-bh9z3lmo.neonauth.c-10.eu-central-1.aws.neon.tech"
+AUTHCORE_JWKS_URL = "https://ep-wild-fog-bh9z3lmo.neonauth.c-10.eu-central-1.aws.neon.tech/authcore/auth/.well-known/jwks.json"
 
 [[d1_databases]]
 binding = "DB"
