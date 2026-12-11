@@ -15,6 +15,24 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm run test
+      - name: Validate local runtime bridge syntax
+        run: node --check apps/runtime/server.mjs
+      - name: Validate Agent OS D1 migrations
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          db = sqlite3.connect(":memory:")
+          db.execute("PRAGMA foreign_keys = ON")
+          for name in ["0001_initial.sql", "0004_task_execution_state.sql", "0005_agent_os_execution.sql"]:
+              db.executescript((Path("apps/api/migrations") / name).read_text())
+          tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+          assert "agent_schedules" in tables
+          assert "agent_runtime_heartbeats" in tables
+          columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
+          assert {"parent_task_id", "delegated_by_agent_id", "delegation_depth", "delegation_key", "schedule_id"} <= columns
+          print("Agent OS migration schema validated")
+          PY
       - name: Smoke test deployed API and AUTHCORE
         run: |
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/health
