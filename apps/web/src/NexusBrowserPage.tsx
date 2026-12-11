@@ -59,7 +59,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   const [runtimeStatusMessage, setRuntimeStatusMessage] = useState("Checking connected runtime capabilities…");
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<number | null>(null);
-  const activeExecutionRef = useRef<{ id: string; startedAt: number } | null>(null);
+  const activeExecutionRef = useRef<{ id: string; startedAt: number; serverTracked: boolean; localLockKey?: string } | null>(null);
   const activeFile = useMemo(() => files.find(file => file.path === selectedPath) ?? files.find(file => !file.path.endsWith("/.keep")) ?? files[0], [files, selectedPath]);
 
   useEffect(() => {
@@ -180,11 +180,19 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     if (!active) return;
     activeExecutionRef.current = null;
     const durationMs = Math.max(0, Math.min(3000, Math.round(performance.now() - active.startedAt)));
-    void fetch(apiBase + "/v1/nexus/executions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-      body: JSON.stringify({ executionId: active.id, action: status, durationMs, outputBytes: 0 }),
-    }).catch(() => undefined);
+    if (active.localLockKey) {
+      try {
+        const lock = JSON.parse(window.localStorage.getItem(active.localLockKey) ?? "null") as { id?: string } | null;
+        if (lock?.id === active.id) window.localStorage.removeItem(active.localLockKey);
+      } catch { /* Local fallback locks expire automatically. */ }
+    }
+    if (active.serverTracked) {
+      void fetch(apiBase + "/v1/nexus/executions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ executionId: active.id, action: status, durationMs, outputBytes: 0 }),
+      }).catch(() => undefined);
+    }
   };
   const stopRun = () => {
     if (!workerRef.current) return;
@@ -206,21 +214,46 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     setOutput(["Requesting a bounded browser execution slot…"]);
     setRunning(true);
     const executionId = crypto.randomUUID();
+    let serverTracked = false;
+    let localLockKey: string | undefined;
     try {
-      const reservation = await fetch(apiBase + "/v1/nexus/executions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-        body: JSON.stringify({ executionId, action: "start" }),
-      });
-      const reservationData = await reservation.json().catch(() => ({})) as { message?: string };
-      if (!reservation.ok) throw new Error(reservationData.message || "The runtime quota service rejected this execution.");
-      activeExecutionRef.current = { id: executionId, startedAt: performance.now() };
+      let reservation: Response | null = null;
+      try {
+        reservation = await fetch(apiBase + "/v1/nexus/executions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+          body: JSON.stringify({ executionId, action: "start" }),
+        });
+      } catch {
+        reservation = null;
+      }
+      if (reservation?.ok) {
+        serverTracked = true;
+      } else if (!reservation || reservation.status === 404 || reservation.status === 503) {
+        if (!workspaceId) throw new Error("Your cloud workspace is not ready.");
+        const now = Date.now();
+        const keyBase = "bigfish.nexus.localQuota.v1." + encodeURIComponent(workspaceId);
+        const runsKey = keyBase + ".runs";
+        localLockKey = keyBase + ".active";
+        const priorRuns = JSON.parse(window.localStorage.getItem(runsKey) ?? "[]") as unknown;
+        const recentRuns = Array.isArray(priorRuns) ? priorRuns.filter((value): value is number => typeof value === "number" && Number.isFinite(value) && value > now - 86400000) : [];
+        const priorLock = JSON.parse(window.localStorage.getItem(localLockKey) ?? "null") as { expiresAt?: number } | null;
+        if (recentRuns.length >= 30) throw new Error("Local preview limit reached: 30 browser runs per 24 hours.");
+        if (priorLock && typeof priorLock.expiresAt === "number" && priorLock.expiresAt > now) throw new Error("Another NEXUS browser execution is still active in this browser.");
+        recentRuns.push(now);
+        window.localStorage.setItem(runsKey, JSON.stringify(recentRuns));
+        window.localStorage.setItem(localLockKey, JSON.stringify({ id: executionId, expiresAt: now + 15000 }));
+      } else {
+        const reservationData = await reservation.json().catch(() => ({})) as { message?: string };
+        throw new Error(reservationData.message || "The runtime quota service rejected this execution.");
+      }
+      activeExecutionRef.current = { id: executionId, startedAt: performance.now(), serverTracked, localLockKey };
     } catch (error) {
       setRunning(false);
       setOutput([error instanceof Error ? error.message : "Could not reserve a runtime execution slot."]);
       return;
     }
-    setOutput(["Starting isolated browser execution…"]);
+    setOutput([serverTracked ? "Starting isolated browser execution…" : "Preview API quota ledger is not deployed; using a local 30-runs/day safety limit. Execution remains browser-local."]);
 
     let worker: Worker;
     try {
