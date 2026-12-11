@@ -32,6 +32,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   const [status, setStatus] = useState("Browser runtime stopped");
   const [error, setError] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
+  const [computeNodeId, setComputeNodeId] = useState("");
   const [webGpuAvailable] = useState(() => typeof navigator !== "undefined" && "gpu" in navigator);
 
   const apiPost = useCallback(async (path: string, body?: unknown) => {
@@ -56,6 +57,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
         return;
       }
       nodeId = registeredId;
+      setComputeNodeId(registeredId);
       setStatus("Browser compute node registered · local runtime active");
       timer = window.setInterval(() => {
         void sendComputeNodeAction(apiBase, token, registeredId, "heartbeat").catch(() => {
@@ -68,6 +70,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     return () => {
       cancelled = true;
       if (timer !== null) window.clearInterval(timer);
+      setComputeNodeId("");
       if (nodeId) void sendComputeNodeAction(apiBase, token, nodeId, "pause").catch(() => undefined);
     };
   }, [apiBase, token, running]);
@@ -191,13 +194,13 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   };
 
   useEffect(() => {
-    if (!ready || !running) return;
+    if (!ready || !running || !computeNodeId) return;
     let cancelled = false;
     const poll = async () => {
       if (cancelled || !runningRef.current || pollingRef.current || claimRef.current) return;
       pollingRef.current = true;
       try {
-        const data = await apiPost("/v1/agent-os/runtime/claim");
+        const data = await apiPost("/v1/agent-os/runtime/claim", { nodeId: computeNodeId });
         const claim = data.claim as BrowserClaim | null;
         if (!claim) return;
         claimRef.current = claim;
@@ -245,7 +248,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     const timer = window.setInterval(() => { void poll(); }, 2500);
     void poll();
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [apiPost, ready, running]);
+  }, [apiPost, ready, running, computeNodeId]);
 
   useEffect(() => {
     let cancelled = false;
