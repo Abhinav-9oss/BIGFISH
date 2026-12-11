@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useState} from "react";
 import {Activity,AlertTriangle,Bot,CheckCircle2,Clock3,RefreshCw,ShieldCheck,Workflow} from "lucide-react";
 
-type Agent={id:string;name:string;description:string;role:string;status:string;created_at:string};
+type Agent={id:string;name:string;description:string;role:string;status:string;created_at:string;manager_agent_id?:string|null};
 type Event={id:string;event_type:string;created_at:string;title:string};
 type Snapshot={
  agentOs:{name:string;version:number};
@@ -50,7 +50,7 @@ export function AgentOSPage({apiBase,token}:Props){
    </div>
    <div className="resource-grid agent-os-section">
     <article className="panel"><div className="panel-head"><div><label>WORKFORCE</label><h3>Registered agents</h3></div><span className="pill">{data.agents.items.length} SHOWN</span></div>
-     {data.agents.items.length===0?<div className="empty-projects"><b>No agents registered</b><p>Create agents in the Agents workspace to build your workforce.</p></div>:data.agents.items.map(agent=><div className="agent-os-agent" key={agent.id}><div className="metric-icon"><Bot size={16}/></div><div className="agent-os-agent-copy"><b>{agent.name}</b><small>{agent.role.toUpperCase()} · {agent.description||"No description"}</small></div><span className={"pill "+(agent.status==="active"?"pill-green":"")}>{agent.status.toUpperCase()}</span></div>)}
+     {data.agents.items.length===0?<div className="empty-projects"><b>No agents registered</b><p>Create agents in the Agents workspace to build your workforce.</p></div>:data.agents.items.map(agent=><div className="agent-os-agent" key={agent.id}><div className="metric-icon"><Bot size={16}/></div><div className="agent-os-agent-copy"><b>{agent.name}</b><small>{agent.role.toUpperCase()} · {agent.manager_agent_id?"REPORTS TO "+(data.agents.items.find(manager=>manager.id===agent.manager_agent_id)?.name||"UNKNOWN AGENT"):"TOP LEVEL"} · {agent.description||"No description"}</small></div><span className={"pill "+(agent.status==="active"?"pill-green":"")}>{agent.status.toUpperCase()}</span></div>)}
     </article>
     <article className="panel"><div className="panel-head"><div><label>EXECUTION HISTORY</label><h3>Recent task events</h3></div><Activity size={17}/></div>
      {data.recentEvents.length===0?<div className="empty-projects"><b>No execution events yet</b><p>Task activity will appear here as work is queued and processed.</p></div>:data.recentEvents.map(event=><div className="agent-os-event" key={event.id}><div><b>{event.event_type.replaceAll("."," ").toUpperCase()}</b><small>{event.title}</small></div><small>{new Date(event.created_at).toLocaleString()}</small></div>)}
