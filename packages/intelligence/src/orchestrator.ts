@@ -20,34 +20,45 @@ export class IntelligenceOrchestrator {
     private readonly policy: RoutingPolicy,
   ) {}
 
-  async execute(workspaceId: string, request: IntelligenceRequest, estimatedInputTokens: number, maxOutputTokens: number): Promise<OrchestrationResult> {
+  async execute(workspaceId: string, request: IntelligenceRequest, maxInputTokens: number, maxOutputTokens: number): Promise<OrchestrationResult> {
+    if (!Number.isInteger(maxInputTokens) || maxInputTokens < 1 || !Number.isInteger(maxOutputTokens) || maxOutputTokens < 1) {
+      throw new Error("Invalid request token budget");
+    }
     const [models, usage] = await Promise.all([
       this.registry.list(),
       this.ledger.getWorkspaceUsage(workspaceId),
     ]);
     const decision = selectModelRoute(request, models, this.policy, {
       spendTodayUsd: usage.spendTodayUsd,
-      estimatedInputTokens,
+      maxInputTokens,
       maxOutputTokens,
     });
     if (decision.status !== "selected") throw new Error(decision.code + ": " + decision.message);
 
-    const candidates = [decision.model, ...decision.fallbackModelIds.map((id) => models.find((model) => model.id === id)).filter((model): model is ModelDescriptor => Boolean(model))];
+    const candidates = [decision.model, ...decision.fallbackModelIds
+      .map((id) => models.find((model) => model.id === id))
+      .filter((model): model is ModelDescriptor => Boolean(model))];
     let lastError: unknown = new Error("No compatible model adapter is configured");
 
     for (let index = 0; index < candidates.length; index += 1) {
       const model = candidates[index];
       const adapter = this.adapters.get(model.providerId);
       if (!adapter) continue;
-      const estimatedCost = estimateCostUsd(model, estimatedInputTokens, maxOutputTokens);
-      if (estimatedCost === null || estimatedCost > this.policy.maxCostPerRequestUsd || usage.spendTodayUsd + estimatedCost > this.policy.maxDailySpendUsd) continue;
+      const maximumCost = estimateCostUsd(model, maxInputTokens, maxOutputTokens);
+      if (maximumCost === null || maximumCost > this.policy.maxCostPerRequestUsd) continue;
+
+      const reservationId = crypto.randomUUID();
+      const reserved = await this.ledger.reserve(workspaceId, reservationId, maximumCost);
+      if (!reserved) {
+        lastError = new Error("Workspace budget reservation was rejected");
+        continue;
+      }
+
       try {
         const response = await adapter.invoke(model.modelId, request.messages, maxOutputTokens);
         const actualCost = estimateCostUsd(model, response.inputTokens, response.outputTokens);
-        if (actualCost === null || usage.spendTodayUsd + actualCost > this.policy.maxDailySpendUsd) {
-          throw new Error("Actual usage exceeded the remaining workspace budget; response was not recorded as billable usage.");
-        }
-        await this.ledger.record(workspaceId, model, response.inputTokens, response.outputTokens, actualCost);
+        if (actualCost === null) throw new Error("Provider usage was missing verified pricing metadata");
+        await this.ledger.settle(workspaceId, reservationId, model, response.inputTokens, response.outputTokens, actualCost);
         return {
           ...response,
           providerId: model.providerId,
@@ -56,6 +67,7 @@ export class IntelligenceOrchestrator {
           fallbackUsed: index > 0,
         };
       } catch (error) {
+        await this.ledger.release(workspaceId, reservationId);
         lastError = error;
       }
     }
