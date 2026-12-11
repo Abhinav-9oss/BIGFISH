@@ -1,4 +1,5 @@
 import { runAgentWorker } from "./agent-worker.js";
+import type { RuntimeStatusResponse } from "@bigfish/contracts";
 
 interface Env {
   DB: D1Database;
@@ -265,7 +266,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
     }
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
-    return json({
+    const status: RuntimeStatusResponse = {
       workspaceId: session.membership.workspace_id,
       runtimes: {
         browserJavaScript: {
@@ -286,7 +287,8 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         },
       },
       updatedAt: new Date().toISOString(),
-    }, 200, corsOrigin);
+    };
+    return json(status, 200, corsOrigin);
   }
 
   if (url.pathname === "/v1/projects" && request.method === "GET") {
