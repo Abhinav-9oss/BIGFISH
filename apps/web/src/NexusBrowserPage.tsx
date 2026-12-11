@@ -177,7 +177,9 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     frameRef.current = frame;
 
     const encodedCode = JSON.stringify(activeFile.content).replace(/</g, "\\u003c");
+    const runId = crypto.randomUUID();
     const runnerHtml = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; connect-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-src 'none'; form-action 'none'; base-uri 'none'"><script>
+      parent.postMessage({ __bigfishNexusBootstrap: true, runId: "${runId}", stage: "iframe_script_started" }, "*");
       const source = ${encodedCode};
       let activeWorker = null;
       window.addEventListener("message", event => {
@@ -199,20 +201,26 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
       try {
         const workerUrl = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
         activeWorker = new Worker(workerUrl);
+        parent.postMessage({ __bigfishNexusBootstrap: true, runId: "${runId}", stage: "worker_created" }, "*");
         const revokeWorkerUrl = () => URL.revokeObjectURL(workerUrl);
         activeWorker.addEventListener("message", revokeWorkerUrl, { once: true });
         activeWorker.addEventListener("error", revokeWorkerUrl, { once: true });
-        activeWorker.onmessage = event => parent.postMessage({ __bigfishNexus: true, ...event.data }, '*');
-        activeWorker.onerror = event => parent.postMessage({ __bigfishNexus: true, type: 'fatal', value: event.message || 'Worker execution failed.' }, '*');
+        activeWorker.onmessage = event => parent.postMessage({ __bigfishNexus: true, runId: "${runId}", ...event.data }, '*');
+        activeWorker.onerror = event => parent.postMessage({ __bigfishNexus: true, runId: "${runId}", type: 'fatal', value: event.message || 'Worker execution failed.' }, '*');
         activeWorker.postMessage({ source });
       } catch (error) {
-        parent.postMessage({ __bigfishNexus: true, type: 'fatal', value: error && error.message ? error.message : 'Browser worker is unavailable.' }, '*');
+        parent.postMessage({ __bigfishNexus: true, runId: "${runId}", type: 'fatal', value: error && error.message ? error.message : 'Browser worker is unavailable.' }, '*');
       }
     </script>`;
     frame.src = "data:text/html;charset=utf-8," + encodeURIComponent(runnerHtml);
 
     const onMessage = (event: MessageEvent) => {
-      if (event.source !== frame.contentWindow || !event.data || event.data.__bigfishNexus !== true) return;
+      if (event.source !== frame.contentWindow || !event.data || event.data.runId !== runId) return;
+      if (event.data.__bigfishNexusBootstrap === true) {
+        setOutput(current => [...current, "Sandbox: " + String(event.data.stage ?? "initialized") + "."]);
+        return;
+      }
+      if (event.data.__bigfishNexus !== true) return;
       const line = String(event.data.value ?? "").slice(0, 2000);
       if (event.data.type === "ready") {
         if (timerRef.current !== null) window.clearTimeout(timerRef.current);
