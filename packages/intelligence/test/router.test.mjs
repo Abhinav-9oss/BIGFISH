@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { selectModelRoute, canExecuteTool, mayUseForTraining, CloudflareWorkersAIAdapter, OpenAICompatibleAdapter, IntelligenceOrchestrator, AgentExecutionEngine } from "../dist/index.js";
+import { selectModelRoute, canExecuteTool, mayUseForTraining, CloudflareWorkersAIAdapter, LocalModelRuntimeAdapter, OpenAICompatibleAdapter, IntelligenceOrchestrator, AgentExecutionEngine } from "../dist/index.js";
 
 const capabilities = { streaming: true, tools: true, vision: false, embeddings: false };
 const request = { messages: [], taskType: "chat", preferredMode: "automatic" };
@@ -161,4 +161,27 @@ test("agent engine returns idle when there is no queued task", async () => {
   );
   const result = await engine.executeNext("workspace-1", "worker-1");
   assert.deepEqual(result, { status: "idle" });
+});
+
+
+test("local runtime adapter checks model availability before inference", async () => {
+  let invoked = false;
+  const adapter = new LocalModelRuntimeAdapter({
+    health: async () => ({ ready: true, modelIds: ["small-local-model"], availableMemoryMb: 2048 }),
+    run: async () => { invoked = true; return { response: "local response", usage: { input_tokens: 12, output_tokens: 8 } }; }
+  });
+  const health = await adapter.healthCheck();
+  assert.equal(health.ready, true);
+  assert.deepEqual(health.modelIds, ["small-local-model"]);
+  const result = await adapter.invoke("small-local-model", [], 128);
+  assert.equal(result.content, "local response");
+  assert.equal(invoked, true);
+});
+
+test("local runtime adapter refuses models that are not loaded", async () => {
+  const adapter = new LocalModelRuntimeAdapter({
+    health: async () => ({ ready: true, modelIds: [] }),
+    run: async () => ({ response: "should not run", usage: { input_tokens: 1, output_tokens: 1 } })
+  });
+  await assert.rejects(adapter.invoke("missing-model", [], 64), /not ready/);
 });
