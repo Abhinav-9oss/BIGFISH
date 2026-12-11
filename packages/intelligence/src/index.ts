@@ -30,7 +30,7 @@ export interface RoutingPolicy {
 
 export interface UsageSnapshot {
   spendTodayUsd: number;
-  estimatedInputTokens: number;
+  maxInputTokens: number;
   maxOutputTokens: number;
 }
 
@@ -93,7 +93,7 @@ export function selectModelRoute(
   }
 
   const first = ranked[0];
-  const estimatedCostUsd = estimateCostUsd(first, usage.estimatedInputTokens, usage.maxOutputTokens);
+  const estimatedCostUsd = estimateCostUsd(first, usage.maxInputTokens, usage.maxOutputTokens);
   if (estimatedCostUsd === null) {
     return { status: "unavailable", code: "COST_UNKNOWN", message: "The selected model has no verified price metadata; BIGFISH will not route an unbounded request." };
   }
@@ -166,8 +166,13 @@ export interface ProviderRegistry {
 }
 export interface UsageLedger {
   getWorkspaceUsage(workspaceId: string): Promise<{ spendTodayUsd: number }>;
-  record(workspaceId: string, model: ModelDescriptor, inputTokens: number, outputTokens: number, costUsd: number): Promise<void>;
+  reserve(workspaceId: string, reservationId: string, maximumCostUsd: number): Promise<boolean>;
+  settle(workspaceId: string, reservationId: string, model: ModelDescriptor, inputTokens: number, outputTokens: number, actualCostUsd: number): Promise<void>;
+  release(workspaceId: string, reservationId: string): Promise<void>;
 }
+
+export * from "./adapters.js";
+export * from "./orchestrator.js";
 export interface MemoryRepository {
   search(workspaceId: string, userId: string, query: string, limit: number): Promise<MemoryRecord[]>;
   save(record: MemoryRecord): Promise<void>;
