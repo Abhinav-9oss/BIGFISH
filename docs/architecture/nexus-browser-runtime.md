@@ -63,6 +63,8 @@ The API must derive the workspace from the verified session, never trust a works
 - [x] Add file editor with authenticated cloud save/restore.
 - [x] Add isolated JavaScript execution with a deadline and stop control.
 - [x] Label limitations and show cloud/device runtime states honestly.
+- [x] Add nested cloud paths, folder management, text upload/download, rename and delete.
+- [x] Persist and restore desktop window state across authenticated sessions.
 - [ ] Verify TypeScript build and browser behavior in CI/preview.
 
 ### NEXUS-2 — Runtime control plane
@@ -102,4 +104,4 @@ The first shell provides:
 - A Cloud Files app that reads the signed-in user's workspace files through the authenticated cloud API.
 - Code Studio, which hosts the existing isolated browser JavaScript runner.
 
-The shell's windows and app state exist in the browser session. Workspace file content is persisted by BIGFISH in D1. Desktop wallpaper preferences are stored per authenticated user in BIGFISH D1 and load across browser sessions and devices. Window positions and open-window state remain session-only. No host OS controls, arbitrary Linux shell, or direct Chromebook filesystem access are provided.
+Workspace file content is persisted by BIGFISH in D1. Cloud Files supports nested folders represented by workspace paths, text-file upload/download, rename, and delete. The API enforces a 100-file cap, 100 KB per text file, a 2 MB workspace payload cap, and a maximum eight path segments. Desktop wallpaper and a validated snapshot of open app windows are stored per authenticated user in BIGFISH D1 and restored across browser sessions and devices. Binary uploads, arbitrary host filesystem access, and Linux execution are not provided. No host OS controls, arbitrary Linux shell, or direct Chromebook filesystem access are provided.
