@@ -22,16 +22,17 @@ export class D1TaskStore {
       "WHERE workspace_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until <= datetime('now')",
     ).bind(workspaceId).run();
 
+    const leaseId = workerId + ":" + crypto.randomUUID();
     const result = await this.db.prepare(
       "UPDATE tasks SET status = 'running', attempt_count = attempt_count + 1, worker_id = ?, locked_until = datetime('now', ?), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
       "WHERE workspace_id = ? AND status = 'queued' AND (scheduled_at IS NULL OR scheduled_at <= datetime('now')) " +
       "AND id = (SELECT id FROM tasks WHERE workspace_id = ? AND status = 'queued' AND (scheduled_at IS NULL OR scheduled_at <= datetime('now')) ORDER BY priority ASC, created_at ASC LIMIT 1)",
-    ).bind(workerId, "+" + leaseSeconds + " seconds", workspaceId, workspaceId).run();
+    ).bind(leaseId, "+" + leaseSeconds + " seconds", workspaceId, workspaceId).run();
 
     if (result.meta.changes !== 1) return null;
     const task = await this.db.prepare(
       "SELECT id,workspace_id,agent_id,title,input_json,attempt_count,max_attempts,worker_id FROM tasks WHERE workspace_id = ? AND worker_id = ? AND status = 'running' ORDER BY updated_at DESC LIMIT 1",
-    ).bind(workspaceId, workerId).first<ClaimedTask>();
+    ).bind(workspaceId, leaseId).first<ClaimedTask>();
     if (!task) return null;
 
     await this.addEvent(workspaceId, task.id, null, "task.claimed", { workerId, attempt: task.attempt_count });
@@ -39,7 +40,7 @@ export class D1TaskStore {
   }
 
   async complete(task: ClaimedTask, result: unknown): Promise<boolean> {
-    const resultJson = JSON.stringify(result);
+    const resultJson = JSON.stringify(result ?? null);
     if (resultJson.length > 20000) throw new Error("Task result exceeds the storage limit");
     const updated = await this.db.prepare(
       "UPDATE tasks SET status = 'succeeded', result_json = ?, worker_id = NULL, locked_until = NULL, last_error = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND status = 'running' AND worker_id = ?",
@@ -54,9 +55,9 @@ export class D1TaskStore {
     const nextStatus = task.attempt_count >= task.max_attempts ? "failed" : "queued";
     const delaySeconds = Math.min(300, 15 * 2 ** Math.min(task.attempt_count - 1, 4));
     const updated = await this.db.prepare(
-      "UPDATE tasks SET status = ?, last_error = ?, scheduled_at = ?, worker_id = NULL, locked_until = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND status = 'running' AND worker_id = ?",
+      "UPDATE tasks SET status = ?, last_error = ?, scheduled_at = CASE WHEN ? = 'queued' THEN datetime('now', '+' || ? || ' seconds') ELSE NULL END, worker_id = NULL, locked_until = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND status = 'running' AND worker_id = ?",
     ).bind(
-      nextStatus, safeCode, nextStatus === "queued" ? new Date(Date.now() + delaySeconds * 1000).toISOString() : null,
+      nextStatus, safeCode, nextStatus, delaySeconds,
       task.id, task.workspace_id, task.worker_id,
     ).run();
     if (updated.meta.changes !== 1) return "lease_lost";
