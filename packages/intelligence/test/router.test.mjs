@@ -106,3 +106,9 @@ test("orchestrator reserves spend and releases failed routes before fallback", a
   assert.equal(calls.settled.length, 1);
   assert.equal(calls.settled[0].providerId, "backup-provider");
 });
+
+
+test("provider adapters refuse responses without billable usage metadata", async () => {
+  const adapter = new CloudflareWorkersAIAdapter({ run: async () => ({ response: "unmetered output" }) });
+  await assert.rejects(adapter.invoke("test-model", [], 64), /verifiable token usage/);
+});
