@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Cpu, LoaderCircle, Play, ShieldCheck, Square } from "lucide-react";
+import { clearExecutionCheckpoint, getExecutionCheckpoint, saveExecutionCheckpoint } from "./compute-store";
 
 type DeviceMode = "webgpu" | "wasm";
 type WorkerEvent =
@@ -57,6 +58,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     try {
       await apiPost("/v1/agent-os/runtime/fail", { taskId: claim.task.id, leaseToken: claim.leaseToken, errorCode: code });
     } catch { /* the server lease will expire and be retried safely */ }
+    void clearExecutionCheckpoint(claim.task.id).catch(() => undefined);
   }, [apiPost]);
 
   const completeCurrentTask = useCallback(async (raw: string) => {
@@ -80,6 +82,9 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     } catch { /* ordinary text response */ }
     stopHeartbeat();
     try {
+      await saveExecutionCheckpoint({ taskId: claim.task.id, leaseToken: claim.leaseToken, title: claim.task.title, phase: "result_ready", result: content });
+    } catch { /* D1 remains authoritative if local storage is unavailable. */ }
+    try {
       await apiPost("/v1/agent-os/runtime/complete", {
         taskId: claim.task.id,
         leaseToken: claim.leaseToken,
@@ -88,6 +93,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
         modelId: MODEL_ID,
       });
       setStatus("Completed: " + claim.task.title);
+      void clearExecutionCheckpoint(claim.task.id).catch(() => undefined);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save task result");
       try {
@@ -167,6 +173,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
         const claim = data.claim as BrowserClaim | null;
         if (!claim) return;
         claimRef.current = claim;
+        void saveExecutionCheckpoint({ taskId: claim.task.id, leaseToken: claim.leaseToken, title: claim.task.title, phase: "claimed" }).catch(() => setError("Local checkpoint storage is unavailable; server-side task recovery remains active."));
         setTaskTitle(claim.task.title);
         setStatus("Executing: " + claim.task.title);
         setError("");
@@ -211,6 +218,41 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     void poll();
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [apiPost, ready, running]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getExecutionCheckpoint().then(async (checkpoint) => {
+      if (!checkpoint || cancelled) return;
+      const restored = {
+        task: { id: checkpoint.taskId, title: checkpoint.title, input: {}, attempt: 1, maxAttempts: 1, delegationDepth: 0 },
+        leaseToken: checkpoint.leaseToken,
+        leaseSeconds: 300,
+        agent: { id: "", name: "", description: "", role: "general", allowDelegation: false, directReports: [] },
+      } satisfies BrowserClaim;
+      claimRef.current = restored;
+      if (checkpoint.phase === "result_ready" && checkpoint.result) {
+        try {
+          await apiPost("/v1/agent-os/runtime/heartbeat", { taskId: checkpoint.taskId, leaseToken: checkpoint.leaseToken });
+          if (!cancelled) {
+            setStatus("Restoring saved result: " + checkpoint.title);
+            await completeCurrentTask(checkpoint.result);
+          }
+        } catch {
+          await clearExecutionCheckpoint(checkpoint.taskId).catch(() => undefined);
+          claimRef.current = null;
+          if (!cancelled) setStatus("Previous task lease expired; BIGFISH will safely retry it from the queue.");
+        }
+      } else {
+        try {
+          await apiPost("/v1/agent-os/runtime/fail", { taskId: checkpoint.taskId, leaseToken: checkpoint.leaseToken, errorCode: "BROWSER_SESSION_RESTARTED" });
+        } catch { /* Lease expiry is the server-side recovery path. */ }
+        await clearExecutionCheckpoint(checkpoint.taskId).catch(() => undefined);
+        claimRef.current = null;
+        if (!cancelled) setStatus("Previous task interrupted; BIGFISH will retry it from the durable queue.");
+      }
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [apiPost, completeCurrentTask]);
 
   useEffect(() => () => {
     runningRef.current = false;
