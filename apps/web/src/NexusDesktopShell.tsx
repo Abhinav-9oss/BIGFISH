@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
-  AppWindow, Battery, Code2, Cloud, FileText, Folder, LayoutGrid, Maximize2,
-  Minus, Monitor, Search, Settings2, Wifi, X,
+  AppWindow, Battery, Code2, Cloud, Download, FileText, Folder, FolderPlus, LayoutGrid, Maximize2,
+  Minus, Monitor, Pencil, Search, Settings2, Trash2, Upload, Wifi, X,
   type LucideIcon,
 } from "lucide-react";
 import { NexusBrowserPage } from "./NexusBrowserPage";
@@ -256,37 +256,207 @@ export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: 
   </section>;
 }
 
+type NexusCloudFile = { path: string; content: string; updated_at?: string };
+
+function validWorkspacePath(path: string): boolean {
+  const segments = path.split("/");
+  return path.length <= 240 && segments.length <= 8 && segments.every(segment =>
+    segment === ".keep" || /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(segment)
+  );
+}
+
 function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token: string; onOpenCode: () => void }) {
-  const [files, setFiles] = useState<Array<{ path: string; content: string; updated_at?: string }>>([]);
+  const [files, setFiles] = useState<NexusCloudFile[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [folderName, setFolderName] = useState("");
+  const [showFolderInput, setShowFolderInput] = useState(false);
+
+  const loadFiles = async (signal?: AbortSignal) => {
+    const response = await fetch(apiBase + "/v1/nexus/files", {
+      headers: { Authorization: "Bearer " + token, Accept: "application/json" },
+      signal,
+    });
+    if (!response.ok) throw new Error(response.status === 401 ? "Your session needs to be refreshed." : "Cloud file storage is not available yet.");
+    const data = await response.json() as { files?: NexusCloudFile[] };
+    if (!signal?.aborted) setFiles(Array.isArray(data.files) ? data.files : []);
+  };
+
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setError("");
-    fetch(apiBase + "/v1/nexus/files", {
-      headers: { Authorization: "Bearer " + token, Accept: "application/json" },
-      signal: controller.signal,
-    }).then(async response => {
-      if (!response.ok) throw new Error(response.status === 401 ? "Your session needs to be refreshed." : "Cloud file storage is not available yet.");
-      return response.json() as Promise<{ files?: Array<{ path: string; content: string; updated_at?: string }> }>;
-    }).then(data => {
-      if (!controller.signal.aborted) setFiles(Array.isArray(data.files) ? data.files : []);
-    }).catch(reason => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load cloud files.");
-    }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
-    });
+    loadFiles(controller.signal)
+      .catch(reason => {
+        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load cloud files.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
     return () => controller.abort();
   }, [apiBase, token]);
+
+  const saveSnapshot = async (nextFiles: NexusCloudFile[]) => {
+    if (nextFiles.length < 1) {
+      setError("Keep at least one workspace file so your cloud workspace remains initialized.");
+      return false;
+    }
+    if (nextFiles.length > 100) {
+      setError("Your workspace has reached its 100-file limit.");
+      return false;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(apiBase + "/v1/nexus/files", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ files: nextFiles.map(({ path, content }) => ({ path, content })) }),
+      });
+      const data = await response.json().catch(() => ({})) as { message?: string; error?: string };
+      if (!response.ok) throw new Error(data.message || data.error || "Could not sync cloud files.");
+      setFiles(nextFiles);
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Cloud sync failed.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const folders = Array.from(new Set(files.flatMap(file => {
+    const parts = file.path.split("/");
+    return parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/"));
+  }))).sort((a, b) => a.localeCompare(b));
+  const visibleFiles = files.filter(file => !file.path.endsWith("/.keep"));
+
+  const createFolder = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const name = folderName.trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(name)) {
+      setError("Folder names must start with a letter or number and use only letters, numbers, dots, underscores or hyphens.");
+      return;
+    }
+    const marker = name + "/.keep";
+    if (files.some(file => file.path === marker || file.path.startsWith(name + "/"))) {
+      setError("A folder with that name already exists.");
+      return;
+    }
+    const ok = await saveSnapshot([...files, { path: marker, content: "" }]);
+    if (ok) {
+      setFolderName("");
+      setShowFolderInput(false);
+    }
+  };
+
+  const renameFolder = async (folder: string) => {
+    const parts = folder.split("/");
+    const oldName = parts[parts.length - 1];
+    const entered = window.prompt("Rename folder", oldName);
+    if (entered === null) return;
+    const name = entered.trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(name)) {
+      setError("That folder name is not valid.");
+      return;
+    }
+    const parent = parts.slice(0, -1).join("/");
+    const nextFolder = parent ? parent + "/" + name : name;
+    if (nextFolder === folder) return;
+    if (files.some(file => file.path.startsWith(nextFolder + "/") && !file.path.startsWith(folder + "/"))) {
+      setError("A file or folder already uses that path.");
+      return;
+    }
+    const next = files.map(file => file.path.startsWith(folder + "/")
+      ? { ...file, path: nextFolder + file.path.slice(folder.length) }
+      : file);
+    await saveSnapshot(next);
+  };
+
+  const deleteFolder = async (folder: string) => {
+    if (!window.confirm("Delete the folder and all files inside " + folder + "?")) return;
+    const next = files.filter(file => !file.path.startsWith(folder + "/"));
+    if (next.length === 0) {
+      setError("The last workspace item cannot be deleted. Keep a file in your cloud workspace.");
+      return;
+    }
+    await saveSnapshot(next);
+  };
+
+  const renameFile = async (file: NexusCloudFile) => {
+    const entered = window.prompt("Rename file", file.path);
+    if (entered === null) return;
+    const nextPath = entered.trim();
+    if (!validWorkspacePath(nextPath) || nextPath.endsWith("/.keep")) {
+      setError("That file path is not valid.");
+      return;
+    }
+    if (files.some(item => item.path === nextPath)) {
+      setError("A file already uses that path.");
+      return;
+    }
+    await saveSnapshot(files.map(item => item.path === file.path ? { ...item, path: nextPath } : item));
+  };
+
+  const deleteFile = async (path: string) => {
+    if (!window.confirm("Delete " + path + "?")) return;
+    const next = files.filter(file => file.path !== path);
+    if (next.length === 0) {
+      setError("The last workspace item cannot be deleted. Keep a file in your cloud workspace.");
+      return;
+    }
+    await saveSnapshot(next);
+  };
+
+  const downloadFile = (file: NexusCloudFile) => {
+    const blob = new Blob([file.content], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = file.path.split("/").pop() || "nexus-file.txt";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const uploadFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = Array.from(event.target.files ?? []);
+    if (!selected.length) return;
+    const next = [...files];
+    try {
+      for (const file of selected) {
+        if (file.size > 100000) throw new Error(file.name + " exceeds the 100 KB per-file limit.");
+        if (next.some(item => item.path === file.name)) throw new Error(file.name + " already exists in the workspace.");
+        next.push({ path: file.name, content: await file.text() });
+      }
+      await saveSnapshot(next);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Upload failed.");
+    } finally {
+      event.target.value = "";
+    }
+  };
+
   return <div className="nexus-files-app">
-    <div className="nexus-app-intro"><div><div className="nexus-app-eyebrow">YOUR BIGFISH ACCOUNT</div><h2>Cloud Files</h2><p>Files saved from Code Studio are stored online in your personal workspace.</p></div><button onClick={onOpenCode}><Code2 size={15}/> Open Code Studio</button></div>
-    {loading ? <div className="nexus-files-state">Loading your cloud files…</div> : error ? <div className="nexus-files-state error">{error}</div> : files.length === 0 ? <div className="nexus-files-state">No cloud files saved yet. Open Code Studio and press Save to upload your starter workspace.</div> :
-      <div className="nexus-cloud-file-list">{files.map(file => <div className="nexus-cloud-file" key={file.path}><span><FileText size={17}/></span><div><b>{file.path}</b><small>{new TextEncoder().encode(file.content).byteLength.toLocaleString()} bytes · Cloud storage</small></div></div>)}</div>}
-    <div className="nexus-files-foot"><Cloud size={14}/> Private to your signed-in BIGFISH workspace</div>
+    <div className="nexus-app-intro"><div><div className="nexus-app-eyebrow">YOUR BIGFISH ACCOUNT</div><h2>Cloud Files</h2><p>Manage text files and folders in your private cloud workspace. Changes sync to your signed-in account.</p></div><button onClick={onOpenCode}><Code2 size={15}/> Open Code Studio</button></div>
+    <div className="nexus-files-toolbar">
+      <div className="nexus-files-actions">
+        <button type="button" onClick={() => setShowFolderInput(value => !value)} disabled={busy}><FolderPlus size={14}/> New folder</button>
+        <label className="nexus-upload-button"><Upload size={14}/> Upload text files<input type="file" multiple accept=".txt,.md,.js,.jsx,.ts,.tsx,.json,.css,.html,.xml,.csv,.yml,.yaml,.py" onChange={uploadFiles} disabled={busy}/></label>
+        <button type="button" onClick={() => { setLoading(true); loadFiles().catch(reason => setError(reason instanceof Error ? reason.message : "Refresh failed.")).finally(() => setLoading(false)); }} disabled={busy || loading}><Cloud size={14}/> Refresh</button>
+      </div>
+      <span>{files.length}/100 items · {busy ? "Syncing…" : "Cloud sync"}</span>
+    </div>
+    {showFolderInput && <form className="nexus-folder-form" onSubmit={createFolder}><input aria-label="New folder name" value={folderName} onChange={event => setFolderName(event.target.value)} placeholder="Folder name" maxLength={40}/><button type="submit" disabled={busy || !folderName.trim()}>Create</button><button type="button" onClick={() => setShowFolderInput(false)}>Cancel</button></form>}
+    {error && <div className="nexus-files-state error" role="alert">{error}</div>}
+    {loading ? <div className="nexus-files-state">Loading your cloud files…</div> : files.length === 0 ? <div className="nexus-files-state">No cloud files saved yet. Open Code Studio and press Save to upload your starter workspace.</div> :
+      <div className="nexus-cloud-file-list">
+        {folders.map(folder => <div className="nexus-cloud-file" key={"folder:" + folder}><span><Folder size={17}/></span><div><b>{folder}/</b><small>Cloud folder</small></div><div className="nexus-file-row-actions"><button type="button" title={"Rename " + folder} aria-label={"Rename folder " + folder} onClick={() => renameFolder(folder)} disabled={busy}><Pencil size={14}/></button><button type="button" title={"Delete " + folder} aria-label={"Delete folder " + folder} onClick={() => deleteFolder(folder)} disabled={busy}><Trash2 size={14}/></button></div></div>)}
+        {visibleFiles.map(file => <div className="nexus-cloud-file" key={file.path}><span><FileText size={17}/></span><div><b>{file.path}</b><small>{new TextEncoder().encode(file.content).byteLength.toLocaleString()} bytes · Cloud storage</small></div><div className="nexus-file-row-actions"><button type="button" title={"Download " + file.path} aria-label={"Download " + file.path} onClick={() => downloadFile(file)}><Download size={14}/></button><button type="button" title={"Rename " + file.path} aria-label={"Rename file " + file.path} onClick={() => renameFile(file)} disabled={busy}><Pencil size={14}/></button><button type="button" title={"Delete " + file.path} aria-label={"Delete file " + file.path} onClick={() => deleteFile(file.path)} disabled={busy}><Trash2 size={14}/></button></div></div>)}
+      </div>}
+    <div className="nexus-files-foot"><Cloud size={14}/> Private to your signed-in BIGFISH workspace · text files up to 100 KB each</div>
   </div>;
 }
-
 function SettingsApp({ wallpaper, preferenceStatus, onWallpaperChange }: { wallpaper: Wallpaper; preferenceStatus: "loading" | "synced" | "saving" | "local-only"; onWallpaperChange: (value: Wallpaper) => void }) {
   const options: Array<{ id: Wallpaper; label: string; description: string }> = [
     { id: "aurora", label: "Aurora", description: "Deep blue and teal" },
