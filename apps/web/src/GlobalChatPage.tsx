@@ -74,7 +74,7 @@ export function GlobalChatPage({apiBase,token,userId}:Props){
 
  const reportMessage=async(message:ChatMessage)=>{
   if(message.user_id===userId)return;
-  if(!window.confirm("Report this message to the BIGFISH moderation team?"))return;
+  if(!window.confirm("Report this message? It will be saved for review."))return;
   try{
    const response=await fetch(apiBase+"/v1/global-chat/"+encodeURIComponent(message.id)+"/report",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({reason:"other"})});
    const data=await response.json().catch(()=>({}));
