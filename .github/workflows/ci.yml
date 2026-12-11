@@ -16,6 +16,12 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm run test
+      - name: Install Playwright test runner
+        run: npm install --no-save --package-lock=false @playwright/test@1.58.0
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run NEXUS browser tests
+        run: npx playwright test -c apps/web/playwright.config.mjs
       - name: Smoke test deployed API and NEXUS preview
         run: |
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/health
