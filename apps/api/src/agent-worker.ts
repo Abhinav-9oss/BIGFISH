@@ -116,7 +116,7 @@ async function enqueueDueSchedules(db: D1Database): Promise<number> {
         "SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM tasks WHERE id=?)",
       ).bind(crypto.randomUUID(), schedule.workspace_id, taskId, "task.schedule_triggered", JSON.stringify({scheduleId:schedule.id}), taskId),
     ]);
-    if ((batch[1] as D1Result).meta.changes === 1) created += 1;
+    if ((batch[1] as {meta:{changes:number}}).meta.changes === 1) created += 1;
   }
   return created;
 }
