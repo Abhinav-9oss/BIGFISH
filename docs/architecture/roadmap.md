@@ -31,6 +31,7 @@
 
 ## Phase 4 — Local AI foundation
 - [x] Define a provider-neutral adapter interface
+- [x] Add health-checked local runtime adapter and model readiness checks
 - [ ] Select and deploy a local inference runtime
 - [ ] Add model health, capability and resource checks
 - [ ] Add local model management and versioning
