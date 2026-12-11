@@ -212,7 +212,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
         parent.postMessage({ __bigfishNexus: true, runId: "${runId}", type: 'fatal', value: error && error.message ? error.message : 'Browser worker is unavailable.' }, '*');
       }
     </script>`;
-    frame.src = "data:text/html;charset=utf-8," + encodeURIComponent(runnerHtml);
+    frame.srcdoc = runnerHtml;
 
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frame.contentWindow || !event.data || event.data.runId !== runId) return;
