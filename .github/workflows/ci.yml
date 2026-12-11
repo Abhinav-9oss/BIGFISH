@@ -1,11 +1,12 @@
 name: BIGFISH CI
 on:
   push:
-    branches: ["main", "master"]
+    branches: ["main", "master", "feature/nexus-browser-foundation"]
   pull_request:
+  workflow_dispatch:
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -15,13 +16,19 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm run test
-      - name: Smoke test deployed API and AUTHCORE
+      - name: Install Playwright test runner
+        run: npm install --no-save --package-lock=false @playwright/test@1.58.0
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run NEXUS browser tests
+        run: npx playwright test -c apps/web/playwright.config.mjs
+      - name: Smoke test deployed API and NEXUS preview
         run: |
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/health
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/health/auth | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(v.jwks!=='available')process.exit(1);console.log('AUTHCORE JWKS is reachable')})"
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/v1/status | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(v.platform!=='BIGFISH'||v.services?.persistence!=='online')process.exit(1);console.log('BIGFISH API and persistence are reachable')})"
-          curl --fail --silent --show-error https://bigfish-web.pages.dev | grep -q "BIGFISH"
-          curl --silent --show-error --dump-header /tmp/bigfish-pages-headers.txt --output /dev/null https://bigfish-web.pages.dev
+          curl --fail --silent --show-error https://feature-nexus-browser-founda.bigfish-web.pages.dev | grep -qi "BIGFISH"
+          curl --silent --show-error --dump-header /tmp/bigfish-pages-headers.txt --output /dev/null https://feature-nexus-browser-founda.bigfish-web.pages.dev
           grep -qi "Content-Security-Policy" /tmp/bigfish-pages-headers.txt
           status_code=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/memories)
           test "$status_code" = "401"

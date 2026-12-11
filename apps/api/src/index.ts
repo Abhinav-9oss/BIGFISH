@@ -1,4 +1,5 @@
 import { runAgentWorker } from "./agent-worker.js";
+import type { RuntimeStatusResponse } from "@bigfish/contracts";
 
 interface Env {
   DB: D1Database;
@@ -85,42 +86,63 @@ async function verifyBearer(request: Request, env: Env, onFailure?: (reason: str
   if (parts.length !== 3) return fail("malformed_jwt");
   if (!env.AUTHCORE_ISSUER || !env.AUTHCORE_JWKS_URL) return fail("auth_config_missing");
 
+  let header: { alg?: string; kid?: string; typ?: string };
+  let claims: AuthClaims;
+  let signature: Uint8Array;
   try {
-    const header = decodeJwtPart<{ alg?: string; kid?: string; typ?: string }>(parts[0]);
-    const claims = decodeJwtPart<AuthClaims>(parts[1]);
-    if (header.alg !== "EdDSA" || !header.kid || (header.typ !== undefined && header.typ !== "JWT" && header.typ !== "at+jwt")) return fail("unsupported_jwt_header");
-    if (claims.iss !== env.AUTHCORE_ISSUER) return fail("issuer_mismatch");
-    if (typeof claims.sub !== "string" || !claims.sub) return fail("subject_missing");
-    if (typeof claims.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) return fail("email_missing_or_invalid");
-    if (claims.role !== "authenticated") return fail("role_mismatch");
-    if (claims.emailVerified === false || claims.email_verified === false) return fail("email_unverified");
+    const decodedHeader: unknown = decodeJwtPart<unknown>(parts[0]);
+    const decodedClaims: unknown = decodeJwtPart<unknown>(parts[1]);
+    if (!decodedHeader || typeof decodedHeader !== "object" || Array.isArray(decodedHeader)) throw new Error("JWT header must be an object");
+    if (!decodedClaims || typeof decodedClaims !== "object" || Array.isArray(decodedClaims)) throw new Error("JWT claims must be an object");
+    header = decodedHeader as { alg?: string; kid?: string; typ?: string };
+    claims = decodedClaims as AuthClaims;
+    signature = decodeBase64Url(parts[2]);
+  } catch {
+    return fail("malformed_jwt");
+  }
 
-    const now = Math.floor(Date.now() / 1000);
-    if (!Number.isFinite(claims.exp) || claims.exp <= now || claims.exp > now + 60 * 60) return fail("token_expired_or_invalid_exp");
-    if (typeof claims.nbf === "number" && claims.nbf > now + 60) return fail("token_not_yet_valid");
-    if (typeof claims.iat === "number" && claims.iat > now + 60) return fail("token_issued_in_future");
+  if (header.alg !== "EdDSA" || !header.kid || (header.typ !== undefined && header.typ !== "JWT" && header.typ !== "at+jwt")) return fail("unsupported_jwt_header");
+  if (claims.iss !== env.AUTHCORE_ISSUER) return fail("issuer_mismatch");
+  if (typeof claims.sub !== "string" || !claims.sub) return fail("subject_missing");
+  if (typeof claims.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) return fail("email_missing_or_invalid");
+  if (claims.role !== "authenticated") return fail("role_mismatch");
+  if (claims.emailVerified === false || claims.email_verified === false) return fail("email_unverified");
 
-    let keys = await loadJwks(env);
-    let jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
-    if (!jwk) {
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(claims.exp) || claims.exp <= now || claims.exp > now + 60 * 60) return fail("token_expired_or_invalid_exp");
+  if (typeof claims.nbf === "number" && claims.nbf > now + 60) return fail("token_not_yet_valid");
+  if (typeof claims.iat === "number" && claims.iat > now + 60) return fail("token_issued_in_future");
+
+  let keys: AuthJwk[];
+  try {
+    keys = await loadJwks(env);
+  } catch {
+    return fail("jwks_unavailable");
+  }
+  let jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
+  if (!jwk) {
+    try {
       keys = await loadJwks(env, true);
-      jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
+    } catch {
+      return fail("jwks_unavailable");
     }
-    if (!jwk) return fail("signing_key_not_found");
+    jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
+  }
+  if (!jwk) return fail("signing_key_not_found");
 
+  try {
     const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
     const valid = await crypto.subtle.verify(
       { name: "Ed25519" },
       publicKey,
-      decodeBase64Url(parts[2]),
+      signature,
       new TextEncoder().encode(parts[0] + "." + parts[1]),
     );
     return valid ? claims : fail("signature_invalid");
   } catch {
-    return fail("verifier_exception");
+    return fail("signature_verifier_unavailable");
   }
 }
-
 function workspaceIdFor(userId: string): string {
   return "personal_" + userId;
 }
@@ -255,6 +277,51 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       user: { id: session.membership.id, email: session.membership.email, displayName: session.membership.display_name },
       workspace: { id: session.membership.workspace_id, role: session.membership.role },
     }, 200, corsOrigin);
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/runtime/status") {
+    let authReason = "unknown";
+    const claims = await verifyBearer(request, env, (reason) => { authReason = reason; });
+    if (!claims) {
+      const verifierUnavailable = ["auth_config_missing", "jwks_unavailable", "signature_verifier_unavailable"].includes(authReason);
+      return verifierUnavailable
+        ? json({ error: "AUTH_VERIFIER_UNAVAILABLE" }, 503, corsOrigin)
+        : json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    }
+
+    let membership;
+    try {
+      membership = await env.DB.prepare(
+        "SELECT workspace_id, role FROM workspace_members WHERE user_id = ? AND workspace_id = ?",
+      ).bind(claims.sub, workspaceIdFor(claims.sub)).first<{ workspace_id: string; role: string }>();
+    } catch {
+      return json({ error: "WORKSPACE_LOOKUP_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!membership) return json({ error: "WORKSPACE_ACCESS_DENIED" }, 403, corsOrigin);
+
+    const status: RuntimeStatusResponse = {
+      workspaceId: membership.workspace_id,
+      runtimes: {
+        browserJavaScript: {
+          status: "available",
+          scope: "current_browser_tab",
+          capabilities: ["javascript"],
+          limitations: ["no_shell", "no_background_processes", "no_host_filesystem", "no_network", "no_cloud_sync"],
+        },
+        cloudLinux: {
+          status: "not_configured",
+          capabilities: [],
+          reason: "No isolated cloud execution provider is configured.",
+        },
+        deviceRuntime: {
+          status: "not_connected",
+          capabilities: [],
+          reason: "No administrator-approved local device connector is paired.",
+        },
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    return json(status, 200, corsOrigin);
   }
 
   if (url.pathname === "/v1/projects" && request.method === "GET") {
