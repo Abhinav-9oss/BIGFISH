@@ -113,6 +113,7 @@ test("Settings syncs the desktop wallpaper across browser sessions", async ({ pa
 });
 
 test("desktop window layout is restored from the authenticated cloud settings", async ({ page }) => {
+  await page.waitForResponse(response => response.url().includes("/v1/nexus/settings") && response.request().method() === "GET");
   const savedState = page.waitForResponse(response => {
     const request = response.request();
     if (!request.url().includes("/v1/nexus/settings") || request.method() !== "PUT") return false;
