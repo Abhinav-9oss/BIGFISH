@@ -485,7 +485,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
           .bind(after, after, afterId, limit).all<ChatMessageRow>()
         : await env.DB.prepare("SELECT id,user_id,display_name,body,created_at FROM global_chat_messages ORDER BY created_at DESC,id DESC LIMIT ?")
           .bind(limit).all<ChatMessageRow>();
-      const messages = (rows.results ?? []).reverse();
+      const messages = after ? (rows.results ?? []) : (rows.results ?? []).reverse();
       return json({ messages }, 200, corsOrigin);
     } catch {
       return json({ error: "GLOBAL_CHAT_UNAVAILABLE" }, 503, corsOrigin);
