@@ -6,7 +6,10 @@ const TOKEN = process.env.LOCAL_RUNTIME_TOKEN || "";
 const OLLAMA_URL = (process.env.OLLAMA_BASE_URL || "http://ollama:11434").replace(/\/+$/, "");
 const MODEL_IDS = (process.env.LOCAL_MODEL_IDS || process.env.OLLAMA_MODEL || "qwen2.5:3b")
   .split(",").map((value) => value.trim()).filter(Boolean);
-const MAX_CONCURRENCY = Math.max(1, Math.min(2, Number(process.env.MAX_CONCURRENCY || 1)));
+const configuredConcurrency = Number(process.env.MAX_CONCURRENCY ?? "1");
+const MAX_CONCURRENCY = Number.isFinite(configuredConcurrency)
+  ? Math.max(1, Math.min(2, Math.floor(configuredConcurrency)))
+  : 1;
 const MAX_BODY_BYTES = 96 * 1024;
 let active = 0;
 
@@ -67,9 +70,29 @@ const server = http.createServer(async (req, res) => {
     active += 1;
     try {
       const body = await readJson(req);
-      if (!MODEL_IDS.includes(body.model)) return send(res, 403, { error: "MODEL_NOT_ALLOWED" });
-      if (!Array.isArray(body.messages) || body.messages.length > 30) return send(res, 400, { error: "INVALID_MESSAGES" });
-      const maxTokens = Number.isInteger(body.max_tokens) ? Math.min(2048, Math.max(1, body.max_tokens)) : 512;
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return send(res, 400, { error: "INVALID_REQUEST_BODY" });
+      }
+      if (typeof body.model !== "string" || !MODEL_IDS.includes(body.model)) {
+        return send(res, 403, { error: "MODEL_NOT_ALLOWED" });
+      }
+      const validMessages = Array.isArray(body.messages)
+        && body.messages.length > 0
+        && body.messages.length <= 30
+        && body.messages.every((message) =>
+          message && typeof message === "object" && !Array.isArray(message)
+          && ["system", "user", "assistant"].includes(message.role)
+          && typeof message.content === "string"
+          && message.content.length > 0
+          && message.content.length <= 32000
+        );
+      if (!validMessages) return send(res, 400, { error: "INVALID_MESSAGES" });
+      const totalMessageChars = body.messages.reduce((total, message) => total + message.content.length, 0);
+      if (totalMessageChars > 80000) return send(res, 413, { error: "MESSAGES_TOO_LARGE" });
+      if (!Number.isInteger(body.max_tokens) || body.max_tokens < 1 || body.max_tokens > 2048) {
+        return send(res, 400, { error: "INVALID_MAX_TOKENS" });
+      }
+      const maxTokens = body.max_tokens;
       const upstream = await fetch(OLLAMA_URL + "/v1/chat/completions", {
         method: "POST",
         headers: { "content-type": "application/json" },
