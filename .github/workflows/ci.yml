@@ -112,6 +112,12 @@ jobs:
           test "$activate_status" = "401"
           events_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/tasks/test/events)
           test "$events_status" = "401"
+          nexus_files_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/nexus/files)
+          test "$nexus_files_status" = "401"
+          nexus_export_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/nexus/export)
+          test "$nexus_export_status" = "401"
+          nexus_execution_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/nexus/executions)
+          test "$nexus_execution_status" = "401"
           cancel_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" --request POST https://bigfish-api.qurix-ai.workers.dev/v1/tasks/test/cancel)
           test "$cancel_status" = "401"
           curl --silent --show-error --dump-header /tmp/bigfish-headers.txt --output /dev/null --header "Origin: https://bigfish-web.pages.dev" https://bigfish-api.qurix-ai.workers.dev/v1/status
