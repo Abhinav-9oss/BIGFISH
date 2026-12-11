@@ -87,4 +87,6 @@
 - [x] Add session-level desktop wallpaper settings.
 - [x] Add Cloud Files and Code Studio app windows.
 - [x] Persist desktop wallpaper preferences through authenticated cloud settings.
+- [x] Add nested cloud folders, text upload/download, rename and delete controls.
+- [x] Save and restore open-window layout through authenticated desktop settings.
 - [ ] Add more first-party web apps and app lifecycle controls.
