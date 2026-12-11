@@ -9,7 +9,8 @@ type Snapshot={
  tasks:{queued:number;running:number;succeeded:number;failed:number;cancelled:number};
  recentEvents:Event[];
  scheduler:{configured:boolean;intervalMinutes:number;executionRequiresLocalRuntime:boolean};
- runtime:{configured:boolean;status:string;providerPolicy:string;paidFallbackEnabled:boolean};
+ runtime:{configured:boolean;status:string;ready?:boolean;modelId?:string|null;availableMemoryMb?:number|null;lastCheckedAt?:string|null;lastErrorCode?:string|null;providerPolicy:string;paidFallbackEnabled:boolean};
+ schedules?:Array<{id:string;title:string;status:string;interval_minutes:number;next_run_at:string}>;
 };
 type Props={apiBase:string;token:string};
 
@@ -45,7 +46,8 @@ export function AgentOSPage({apiBase,token}:Props){
    </div>
    <div className="resource-grid agent-os-section">
     <article className="resource-card"><div className="resource-card-top"><b>Scheduler</b><span className={"agent-os-status "+(data.scheduler.configured?"ready":"waiting")}><i/>{data.scheduler.configured?"Configured":"Not configured"}</span></div><p>Cloudflare scheduled checks are configured for every {data.scheduler.intervalMinutes} minutes.</p><small>Scheduled checks do not guarantee inference availability.</small></article>
-    <article className="resource-card"><div className="resource-card-top"><b>Local AI runtime</b><span className={"agent-os-status "+(data.runtime.configured?"ready":"waiting")}><i/>{data.runtime.configured?"Configured":"Awaiting setup"}</span></div><p>{data.runtime.configured?"Runtime settings are present. A live health check is still required.":"No local model runtime is connected. Tasks stay safely queued."}</p><small>Provider policy: local only · Paid fallback: disabled</small></article>
+    <article className="resource-card"><div className="resource-card-top"><b>Local AI runtime</b><span className={"agent-os-status "+(data.runtime.configured?"ready":"waiting")}><i/>{data.runtime.configured?"Configured":"Awaiting setup"}</span></div><p>{data.runtime.ready?"Model "+(data.runtime.modelId||"local")+" is responding.":data.runtime.configured?"Runtime is configured but not healthy yet. Tasks remain queued.":"No local model runtime is connected. Tasks stay safely queued."}</p><small>Provider policy: local only · Paid fallback: disabled{data.runtime.lastCheckedAt?" · Checked "+new Date(data.runtime.lastCheckedAt).toLocaleString():""}</small></article>
+    <article className="resource-card"><div className="resource-card-top"><b>Recurring schedules</b><span className="agent-os-status ready"><i/>{data.schedules?.length??0} configured</span></div><p>Recurring jobs create queued tasks on their selected interval.</p><small>Cloud scheduler checks every five minutes.</small></article>
     <article className="resource-card"><div className="resource-card-top"><b>Workspace governance</b><span className="agent-os-status ready"><i/>Enforced</span></div><p>Workspace-scoped access, role checks and task event history remain enforced by the API.</p><small><ShieldCheck size={12}/> No secrets are shown in this dashboard.</small></article>
    </div>
    <div className="resource-grid agent-os-section">
