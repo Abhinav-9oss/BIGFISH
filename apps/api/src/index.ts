@@ -221,9 +221,9 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         platform: "BIGFISH",
         stage: "foundation",
         services: {
-          api: "online", persistence: "online", authentication: "authcore_verified",
-          intelligence: "provider_neutral", providers: "disabled_by_default", localModels: "awaiting_operator_runtime",
-          agents: "scheduled_worker_ready", memory: "schema_ready",
+          api: "online", persistence: "online", authentication: "verified",
+          intelligence: "ready", providers: "disabled", localModels: "awaiting_configuration",
+          agents: "ready", memory: "online",
         },
         metrics: { workspaces, projects, agents, tasks, memories },
         database: { connected: true, tables: tableNames.size },
