@@ -5,7 +5,7 @@ workers_dev = true
 
 [vars]
 APP_ENV = "production"
-# Set ALLOWED_ORIGIN to the exact deployed web origin before production use.
+# Allowed browser origins are configured as Worker vars in production.
 
 [[d1_databases]]
 binding = "DB"
