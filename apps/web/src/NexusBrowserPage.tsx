@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { RuntimeAvailability, RuntimeStatusResponse } from "@bigfish/contracts";
 import { Cloud, Code2, FileCode2, FilePlus2, Folder, Laptop, Play, Save, ShieldCheck, Square, Terminal, Trash2 } from "lucide-react";
 
 type WorkspaceFile = { path: string; content: string };
@@ -28,13 +29,11 @@ function readFiles(): WorkspaceFile[] {
 }
 
 
-type RuntimeState = "loading" | "available" | "not_configured" | "not_connected" | "unavailable";
-type RuntimeStatusResponse = {
-  runtimes?: {
-    browserJavaScript?: { status?: RuntimeState };
-    cloudLinux?: { status?: RuntimeState; reason?: string };
-    deviceRuntime?: { status?: RuntimeState; reason?: string };
-  };
+type RuntimeUiStatus = RuntimeAvailability | "loading";
+type RuntimeUiState = {
+  browserJavaScript?: { status?: RuntimeUiStatus };
+  cloudLinux?: { status?: RuntimeUiStatus; reason?: string };
+  deviceRuntime?: { status?: RuntimeUiStatus; reason?: string };
 };
 
 export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: string }) {
@@ -43,7 +42,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   const [output, setOutput] = useState<string[]>(["NEXUS browser sandbox ready.", "Select hello.js and press Run to test local JavaScript."]);
   const [running, setRunning] = useState(false);
   const [saved, setSaved] = useState(true);
-  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatusResponse["runtimes"]>({ browserJavaScript: { status: "available" }, cloudLinux: { status: "loading" }, deviceRuntime: { status: "loading" } });
+  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeUiState>({ browserJavaScript: { status: "available" }, cloudLinux: { status: "loading" }, deviceRuntime: { status: "loading" } });
   const [runtimeStatusMessage, setRuntimeStatusMessage] = useState("Checking connected runtime capabilities…");
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const messageHandlerRef = useRef<((event: MessageEvent) => void) | null>(null);
