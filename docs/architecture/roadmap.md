@@ -4,30 +4,57 @@
 - [x] Initialize repository and workspace structure
 - [x] Create OS-style dashboard shell
 - [x] Define shared API contracts
-- [x] Create Cloudflare Worker API shell and health endpoint
-- [ ] Configure production hosting and environment
-- [ ] Add authentication and persistent database
+- [x] Deploy Cloudflare Pages frontend and Worker API
+- [x] Provision EU D1 database and initial schema
+- [x] Add GitHub CI, build, type-check and live smoke checks
+- [x] Connect frontend to live API status
 
-## Phase 2 — Independent AI brain
-- [ ] Request normalization and task classification
-- [ ] Context assembly and policy evaluation
-- [ ] Provider-neutral model routing
-- [ ] Usage metering, quotas and spend controls
+## Phase 2 — Identity and workspace services
+- [x] Connect AUTHCORE sign-in and sign-out return flow
+- [x] Verify short-lived EdDSA JWTs against AUTHCORE JWKS
+- [x] Initialize user and personal workspace records
+- [x] Add workspace-scoped project create/list APIs
+- [x] Add agent registry create/list APIs
+- [x] Add task create/list persistence APIs
+- [x] Add private memory create/list/delete APIs
+- [x] Keep training consent off by default and record memory provenance
 
-## Phase 3 — Model connectivity
-- [ ] Server-side external provider adapters
-- [ ] Provider failover and timeout handling
-- [ ] Pluggable local inference runtime
+## Phase 3 — Independent AI brain
+- [x] Define provider-neutral model routing contracts
+- [x] Add local/managed/external provider eligibility rules
+- [x] Add capability-aware routing and fallback selection
+- [x] Add per-request and daily cost-budget enforcement
+- [x] Define agent tool grants and approval checks
+- [ ] Implement concrete provider adapters and response streaming
+- [ ] Add usage metering, provider quotas and a kill switch
+- [ ] Connect an approved managed inference provider
 
-## Phase 4 — Agents and memory
-- [ ] Task queue and worker execution
-- [ ] Agent registry and permission model
-- [ ] Workspace memory and retrieval
-- [ ] Audit trail and observability
+## Phase 4 — Local AI foundation
+- [x] Define a provider-neutral adapter interface
+- [ ] Select and deploy a local inference runtime
+- [ ] Add model health, capability and resource checks
+- [ ] Add local model management and versioning
 
-## Phase 5 — Learning foundation
-- [ ] Evaluation datasets and benchmarks
-- [ ] Feedback and experiment tracking
-- [ ] Dataset governance and provenance
-- [ ] Model registry, versioning and rollback
-- [ ] Training/fine-tuning after evaluation and governance are ready
+## Phase 5 — Agent execution
+- [x] Add agent registry and task persistence
+- [x] Define execution context and tool permission contracts
+- [ ] Add durable task queue and worker consumers
+- [ ] Add cancellation, retries, deadlines and dead-letter handling
+- [ ] Add approval gates for consequential tool actions
+- [ ] Add execution traces and replayable task events
+
+## Phase 6 — Memory and learning
+- [x] Add workspace/user memory schema and APIs
+- [x] Add provenance and explicit-consent fields
+- [x] Document training-data governance and model lifecycle
+- [ ] Add semantic retrieval and embeddings
+- [ ] Add evaluation datasets and benchmark runs
+- [ ] Add consent management, experiment tracking and model registry
+- [ ] Add fine-tuning workflows only after governance and evaluation are ready
+
+## Phase 7 — Production hardening
+- [ ] Add end-to-end browser tests for sign-in, project and memory flows
+- [ ] Add rate limits, abuse controls and workspace quotas
+- [ ] Add data export and deletion workflows
+- [ ] Add production monitoring, alerting and incident procedures
+- [ ] Review accessibility, responsive behavior and operational documentation
