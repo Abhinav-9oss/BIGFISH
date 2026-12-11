@@ -59,6 +59,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   const [runtimeStatusMessage, setRuntimeStatusMessage] = useState("Checking connected runtime capabilities…");
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<number | null>(null);
+  const activeExecutionRef = useRef<{ id: string; startedAt: number } | null>(null);
   const activeFile = useMemo(() => files.find(file => file.path === selectedPath) ?? files.find(file => !file.path.endsWith("/.keep")) ?? files[0], [files, selectedPath]);
 
   useEffect(() => {
@@ -174,6 +175,17 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     setSaved(false);
   };
 
+  const finishExecutionRecord = (status: "completed" | "failed" | "cancelled" | "timed_out") => {
+    const active = activeExecutionRef.current;
+    if (!active) return;
+    activeExecutionRef.current = null;
+    const durationMs = Math.max(0, Math.min(3000, Math.round(performance.now() - active.startedAt)));
+    void fetch(apiBase + "/v1/nexus/executions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify({ executionId: active.id, action: status, durationMs, outputBytes: 0 }),
+    }).catch(() => undefined);
+  };
   const stopRun = () => {
     if (!workerRef.current) return;
     workerRef.current.terminate();
@@ -181,17 +193,34 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = null;
     setRunning(false);
+    finishExecutionRecord("cancelled");
     setOutput(current => [...current, "Execution stopped."]);
   };
 
-  const runCode = () => {
+  const runCode = async () => {
     if (!activeFile || !activeFile.path.endsWith(".js")) {
       setOutput(current => [...current, "This first runtime prototype executes .js files only."]);
       return;
     }
     stopExisting();
-    setOutput(["Starting isolated browser execution…"]);
+    setOutput(["Requesting a bounded browser execution slot…"]);
     setRunning(true);
+    const executionId = crypto.randomUUID();
+    try {
+      const reservation = await fetch(apiBase + "/v1/nexus/executions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ executionId, action: "start" }),
+      });
+      const reservationData = await reservation.json().catch(() => ({})) as { message?: string };
+      if (!reservation.ok) throw new Error(reservationData.message || "The runtime quota service rejected this execution.");
+      activeExecutionRef.current = { id: executionId, startedAt: performance.now() };
+    } catch (error) {
+      setRunning(false);
+      setOutput([error instanceof Error ? error.message : "Could not reserve a runtime execution slot."]);
+      return;
+    }
+    setOutput(["Starting isolated browser execution…"]);
 
     let worker: Worker;
     try {
