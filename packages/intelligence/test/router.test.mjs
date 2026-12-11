@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { selectModelRoute, canExecuteTool, mayUseForTraining, CloudflareWorkersAIAdapter, OpenAICompatibleAdapter, IntelligenceOrchestrator } from "../dist/index.js";
+import { selectModelRoute, canExecuteTool, mayUseForTraining, CloudflareWorkersAIAdapter, OpenAICompatibleAdapter, IntelligenceOrchestrator, AgentExecutionEngine } from "../dist/index.js";
 
 const capabilities = { streaming: true, tools: true, vision: false, embeddings: false };
 const request = { messages: [], taskType: "chat", preferredMode: "automatic" };
@@ -111,4 +111,54 @@ test("orchestrator reserves spend and releases failed routes before fallback", a
 test("provider adapters refuse responses without billable usage metadata", async () => {
   const adapter = new CloudflareWorkersAIAdapter({ run: async () => ({ response: "unmetered output" }) });
   await assert.rejects(adapter.invoke("test-model", [], 64), /verifiable token usage/);
+});
+
+
+test("agent engine completes an active agent task through the model executor", async () => {
+  const claimed = { id: "task-1", workspace_id: "workspace-1", agent_id: "agent-1", title: "Draft a plan", input_json: JSON.stringify({ instructions: "Make a short plan." }), attempt_count: 1, max_attempts: 3, worker_id: "worker-1:lease" };
+  let saved = null;
+  let modelCalled = false;
+  const engine = new AgentExecutionEngine(
+    {
+      claimNext: async () => claimed,
+      complete: async (_task, result) => { saved = result; return true; },
+      fail: async () => "failed"
+    },
+    { get: async () => ({ id: "agent-1", workspaceId: "workspace-1", name: "Planner", description: "Plans tasks", role: "planning", status: "active" }) },
+    { execute: async (_workspace, request) => {
+      modelCalled = true;
+      assert.equal(request.taskType, "agent");
+      assert.match(request.messages[1].content, /Make a short plan/);
+      return { content: "1. Plan", providerId: "managed", modelId: "test-model", inputTokens: 20, outputTokens: 10, estimatedCostUsd: 0.001, fallbackUsed: false };
+    } }
+  );
+  const result = await engine.executeNext("workspace-1", "worker-1");
+  assert.equal(result.status, "completed");
+  assert.equal(modelCalled, true);
+  assert.equal(saved.content, "1. Plan");
+});
+
+test("agent engine does not run draft agents", async () => {
+  let modelCalled = false;
+  let failureCode = "";
+  const claimed = { id: "task-2", workspace_id: "workspace-1", agent_id: "agent-2", title: "Task", input_json: "{}", attempt_count: 1, max_attempts: 3, worker_id: "worker-1:lease" };
+  const engine = new AgentExecutionEngine(
+    { claimNext: async () => claimed, complete: async () => true, fail: async (_task, code) => { failureCode = code; return "failed"; } },
+    { get: async () => ({ id: "agent-2", workspaceId: "workspace-1", name: "Draft", description: "", role: "general", status: "draft" }) },
+    { execute: async () => { modelCalled = true; throw new Error("should not execute"); } }
+  );
+  const result = await engine.executeNext("workspace-1", "worker-1");
+  assert.equal(result.status, "failed");
+  assert.equal(failureCode, "AGENT_NOT_ACTIVE");
+  assert.equal(modelCalled, false);
+});
+
+test("agent engine returns idle when there is no queued task", async () => {
+  const engine = new AgentExecutionEngine(
+    { claimNext: async () => null, complete: async () => true, fail: async () => "failed" },
+    { get: async () => null },
+    { execute: async () => { throw new Error("not called"); } }
+  );
+  const result = await engine.executeNext("workspace-1", "worker-1");
+  assert.deepEqual(result, { status: "idle" });
 });
