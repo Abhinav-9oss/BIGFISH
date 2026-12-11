@@ -134,7 +134,7 @@ export class AgentExecutionEngine {
           const instructions = item.instructions.trim().slice(0, 8000);
           if (!title || !instructions) continue;
           const childId = await this.tasks.createDelegated(
-            task, item.agentId, title, instructions, String(index) + ":" + item.agentId + ":" + title.toLowerCase(),
+            task, item.agentId, title, instructions, item.agentId + ":" + title.toLowerCase(),
           );
           if (childId) delegatedTaskIds.push(childId);
         }
