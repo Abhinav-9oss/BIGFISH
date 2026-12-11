@@ -387,6 +387,7 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
     }
   };
 
+  const usedBytes = files.reduce((total, file) => total + new TextEncoder().encode(file.content).byteLength, 0);
   const folders = Array.from(new Set(files.flatMap(file => {
     const parts = file.path.split("/");
     return parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/"));
@@ -512,7 +513,7 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
         <label className="nexus-upload-button"><Upload size={14}/> Upload text files<input type="file" multiple accept=".txt,.md,.js,.jsx,.ts,.tsx,.json,.css,.html,.xml,.csv,.yml,.yaml,.py" onChange={uploadFiles} disabled={busy}/></label>
         <button type="button" onClick={() => { setLoading(true); loadFiles().catch(reason => setError(reason instanceof Error ? reason.message : "Refresh failed.")).finally(() => setLoading(false)); }} disabled={busy || loading}><Cloud size={14}/> Refresh</button>
       </div>
-      <span>{files.length}/100 items · {busy ? "Syncing…" : "Cloud sync"}</span>
+      <span>{files.length}/100 items · {usedBytes.toLocaleString()}/2,000,000 bytes · {busy ? "Syncing…" : "Cloud sync"}</span>
     </div>
     {showFolderInput && <form className="nexus-folder-form" onSubmit={createFolder}><input aria-label="New folder name" value={folderName} onChange={event => setFolderName(event.target.value)} placeholder="Folder name" maxLength={40}/><button type="submit" disabled={busy || !folderName.trim()}>Create</button><button type="button" onClick={() => setShowFolderInput(false)}>Cancel</button></form>}
     {error && <div className="nexus-files-state error" role="alert">{error}</div>}
@@ -607,13 +608,22 @@ function NotificationsApp() {
 
 function RuntimeManagerApp({ apiBase, token }: { apiBase: string; token: string }) {
   const [data, setData] = useState<{ runtimes?: Record<string, { status?: string; reason?: string; scope?: string; capabilities?: string[]; limitations?: string[] }> } | null>(null);
+  const [quota, setQuota] = useState<{ runsUsed24Hours: number; runsLimit24Hours: number; concurrentRuns: number; concurrentLimit: number; timeoutMs: number } | null>(null);
+  const [recent, setRecent] = useState<Array<{ id: string; status: string; duration_ms: number; created_at: string }>>([]);
   const [error, setError] = useState("");
   const refresh = async () => {
     setError("");
     try {
-      const response = await fetch(apiBase + "/v1/runtime/status", { headers: { Authorization: "Bearer " + token, Accept: "application/json" } });
-      if (!response.ok) throw new Error(response.status === 401 ? "Sign in again to inspect runtimes." : "Runtime status is unavailable.");
-      setData(await response.json());
+      const headers = { Authorization: "Bearer " + token, Accept: "application/json" };
+      const [statusResponse, executionResponse] = await Promise.all([
+        fetch(apiBase + "/v1/runtime/status", { headers }),
+        fetch(apiBase + "/v1/nexus/executions", { headers }),
+      ]);
+      if (!statusResponse.ok || !executionResponse.ok) throw new Error(statusResponse.status === 401 || executionResponse.status === 401 ? "Sign in again to inspect runtimes." : "Runtime status is unavailable.");
+      const [statusData, executionData] = await Promise.all([statusResponse.json(), executionResponse.json()]);
+      setData(statusData);
+      setQuota(executionData.quota ?? null);
+      setRecent(Array.isArray(executionData.recent) ? executionData.recent : []);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Runtime check failed."); }
   };
   useEffect(() => { void refresh(); }, [apiBase, token]);
@@ -623,6 +633,9 @@ function RuntimeManagerApp({ apiBase, token }: { apiBase: string; token: string 
     <button type="button" onClick={() => void refresh()}>Refresh status</button>
     {error && <p role="alert">{error}</p>}
     {Object.entries(data?.runtimes ?? {}).map(([key, value]) => <div className="nexus-runtime-row" key={key}><b>{key}</b><span>{value.status ?? "unknown"}</span><small>{value.reason ?? value.scope ?? (value.capabilities ?? []).join(", ")}</small></div>)}
+    {quota && <section className="nexus-runtime-quota"><b>Browser runtime limits</b><span>{quota.runsUsed24Hours}/{quota.runsLimit24Hours} runs in the last 24 hours</span><span>{quota.concurrentRuns}/{quota.concurrentLimit} active runs · {quota.timeoutMs / 1000}s maximum</span></section>}
+    <h3>Recent executions</h3>
+    {recent.length ? recent.map(run => <div className="nexus-runtime-row" key={run.id}><b>{run.status}</b><span>{run.duration_ms} ms</span><small>{new Date(run.created_at).toLocaleString()}</small></div>) : <p>No browser executions recorded yet.</p>}
   </div>;
 }
 
