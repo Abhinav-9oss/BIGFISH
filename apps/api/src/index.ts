@@ -306,7 +306,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
           status: "available",
           scope: "current_browser_tab",
           capabilities: ["javascript"],
-          limitations: ["no_shell", "no_background_processes", "no_host_filesystem", "no_network", "no_cloud_sync"],
+          limitations: ["no_shell", "no_background_processes", "no_host_filesystem", "no_network"],
         },
         cloudLinux: {
           status: "not_configured",
