@@ -167,7 +167,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   };
 
   const deleteFile = () => {
-    if (workspaceLoading || !activeFile || files.length <= 1) return;
+    if (workspaceLoading || !activeFile || files.filter(file => !file.path.endsWith("/.keep")).length <= 1) return;
     const remaining = files.filter(file => file.path !== selectedPath);
     setFiles(remaining);
     setSelectedPath(remaining[0].path);
@@ -268,7 +268,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
       <aside className="nexus-files">
         <div className="nexus-pane-title"><span><Folder size={15}/> FILES</span><button onClick={addFile} title="New file" disabled={workspaceLoading}><FilePlus2 size={16}/></button></div>
         {files.filter(file => !file.path.endsWith("/.keep")).map(file => <button key={file.path} className={"nexus-file " + (file.path === selectedPath ? "active" : "")} onClick={() => setSelectedPath(file.path)}><FileCode2 size={15}/><span>{file.path}</span></button>)}
-        <div className="nexus-file-foot"><span>{files.length} files</span><button onClick={deleteFile} disabled={workspaceLoading || files.length <= 1} title="Delete selected file"><Trash2 size={14}/></button></div>
+        <div className="nexus-file-foot"><span>{files.filter(file => !file.path.endsWith("/.keep")).length} files</span><button onClick={deleteFile} disabled={workspaceLoading || files.filter(file => !file.path.endsWith("/.keep")).length <= 1} title="Delete selected file"><Trash2 size={14}/></button></div>
       </aside>
       <div className="nexus-workarea">
         <div className="nexus-toolbar"><div className="nexus-current-file"><Code2 size={15}/>{activeFile?.path ?? "No file"} {!saved && <em>UNSAVED</em>}</div><div className="nexus-actions"><button className="nexus-save" onClick={saveFiles} disabled={!workspaceId}><Save size={14}/> Save</button><button className="nexus-run" onClick={runCode} disabled={workspaceLoading || running || !activeFile?.path.endsWith(".js")}><Play size={14}/> Run</button><button className="nexus-stop" onClick={stopRun} disabled={!running}><Square size={13}/></button></div></div>
