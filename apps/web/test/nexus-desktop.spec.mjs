@@ -235,3 +235,23 @@ test("Runtime Manager displays execution quotas and the real cloud Linux status"
   await expect(page.locator(".nexus-runtime-app")).toContainText("30 runs in the last 24 hours");
   await expect(page.locator(".nexus-runtime-app")).toContainText("not_configured");
 });
+
+
+test("Settings restores files and desktop preferences from a workspace backup", async ({ page }) => {
+  page.once("dialog", dialog => dialog.accept());
+  const backup = {
+    schemaVersion: 1,
+    files: [{ path: "restored.md", content: "# Restored from backup" }],
+    settings: {
+      wallpaper: "violet",
+      desktopState: { windows: [], activeWindow: null, installedApps: ["code", "files", "settings", "system", "browser", "appstore"] },
+    },
+  };
+  await page.getByRole("button", { name: "Open Settings" }).click();
+  await page.locator(".nexus-restore-button input").setInputFiles({
+    name: "nexus-workspace-export.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(backup)),
+  });
+  await expect(page.getByLabel("NEXUS cloud desktop")).toHaveClass(/nexus-wallpaper-violet/);
+});
