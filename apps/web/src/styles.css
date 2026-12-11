@@ -44,3 +44,7 @@
 .agent-os-agent-copy b{display:block;}
 .agent-os-agent-copy small{display:block;margin-top:4px;color:#8791a6;}
 @media(max-width:640px){.agent-os-event{flex-direction:column;}.agent-os-intro{padding:14px;}}
+
+.agent-policy-checks{display:flex;flex-direction:column;justify-content:center;gap:10px;padding:8px 0;}
+.agent-policy-checks label{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text);}
+.agent-policy-checks input{accent-color:#7655e8;}
