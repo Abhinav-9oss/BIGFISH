@@ -100,7 +100,7 @@ async function verifyBearer(request: Request, env: Env, onFailure?: (reason: str
   if (header.alg !== "EdDSA" || !header.kid || (header.typ !== undefined && header.typ !== "JWT" && header.typ !== "at+jwt")) return fail("unsupported_jwt_header");
   if (claims.iss !== env.AUTHCORE_ISSUER) return fail("issuer_mismatch");
   if (typeof claims.sub !== "string" || !claims.sub) return fail("subject_missing");
-  if (typeof claims.email !== "string" || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(claims.email)) return fail("email_missing_or_invalid");
+  if (typeof claims.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) return fail("email_missing_or_invalid");
   if (claims.role !== "authenticated") return fail("role_mismatch");
   if (claims.emailVerified === false || claims.email_verified === false) return fail("email_unverified");
 
