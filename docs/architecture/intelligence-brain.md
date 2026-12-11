@@ -27,4 +27,4 @@ This does not make third-party inference unlimited or automatically free. BIGFIS
 
 ## Current implementation boundary
 
-The provider-neutral router, route eligibility checks, cost estimation, agent tool permission contracts and memory interfaces are defined in packages/intelligence. Concrete provider adapters, live model calls and agent workers remain disabled until their runtime and budget controls are configured.
+The provider-neutral router, route eligibility checks, cost estimation, agent tool permission contracts and memory interfaces are defined in packages/intelligence. Cloudflare Workers AI, OpenAI-compatible and Anthropic adapters are implemented with server-managed credentials. A health-checked local runtime adapter is also implemented. Concrete provider credentials, local runtime deployment, live model calls and agent workers remain disabled until their runtime and budget controls are configured.
