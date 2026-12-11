@@ -13,7 +13,8 @@ const LOCAL_MODEL_ID = "onnx-community/Qwen3-0.6B-ONNX";
 
 function parseAgentOutput(raw: string): { content: string; delegations: Delegation[] } {
   try {
-    const value = JSON.parse(raw.trim()) as Record<string, unknown>;
+    const cleaned = raw.trim().replace(/^\x60{3}(?:json)?\s*/i, "").replace(/\s*\x60{3}$/, "");
+    const value = JSON.parse(cleaned) as Record<string, unknown>;
     if (typeof value.content === "string" && value.content.trim()) {
       const delegations = Array.isArray(value.delegations) ? value.delegations.flatMap((item): Delegation[] => {
         if (!item || typeof item !== "object" || Array.isArray(item)) return [];
@@ -137,6 +138,8 @@ export function AIStudioPage({ apiBase, token }: Props) {
       setLoaded(false);
       setStatus("Local model worker stopped");
       setError("The browser could not start the local model worker. Try reloading the page or using CPU mode.");
+      const claim=activeClaimRef.current;
+      if (claim) void failClaim(claim,"LOCAL_MODEL_WORKER_STOPPED");
     };
     worker.postMessage({ type: "load", device: mode });
   };
