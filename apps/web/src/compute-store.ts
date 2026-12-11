@@ -38,8 +38,17 @@ async function transact<T>(
   const db = await openDatabase();
   return new Promise<T>((resolve, reject) => {
     const transaction = db.transaction(STORE, mode);
-    action(transaction.objectStore(STORE), resolve, reject);
-    transaction.oncomplete = () => db.close();
+    let value: T;
+    let hasValue = false;
+    action(transaction.objectStore(STORE), (result) => {
+      value = result;
+      hasValue = true;
+    }, reject);
+    transaction.oncomplete = () => {
+      db.close();
+      if (hasValue) resolve(value);
+      else resolve(undefined as T);
+    };
     transaction.onerror = () => { db.close(); reject(transaction.error); };
     transaction.onabort = () => { db.close(); reject(transaction.error || new Error("Local checkpoint transaction aborted.")); };
   });
