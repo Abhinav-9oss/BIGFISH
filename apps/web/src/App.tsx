@@ -1,4 +1,4 @@
-import {useEffect,useState} from "react";
+import {useEffect,useState,type FormEvent} from "react";
 import {Activity,ArrowUpRight,Bot,BrainCircuit,ChevronDown,CircleHelp,Cpu,Database,LayoutDashboard,LockKeyhole,LogOut,Menu,MoreHorizontal,Network,Plus,Settings2,ShieldCheck,Sparkles,Workflow,X,Zap} from "lucide-react";
 
 const API_BASE=((import.meta.env.VITE_API_BASE_URL as string|undefined)||"http://127.0.0.1:8787").replace(/\/$/,"");
@@ -75,7 +75,7 @@ const startLogout=()=>{
  window.location.assign(target.toString());
 };
 const choose=(name:string)=>{setActive(name);setMenuOpen(false);setNotice(name==="Overview"||name==="Projects"?"":name+" is part of the BIGFISH foundation roadmap and is being built in stages.");};
-const createProject=async(event:React.FormEvent)=>{
+const createProject=async(event:FormEvent)=>{
  event.preventDefault();if(!authToken||!projectName.trim())return;
  setSavingProject(true);setNotice("");
  try{
