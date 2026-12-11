@@ -15,6 +15,7 @@ export type RuntimeAvailability = "available" | "not_configured" | "not_connecte
 export interface RuntimeCapabilityDescriptor {
   status: RuntimeAvailability;
   capabilities: string[];
+  scope?: string;
   limitations?: string[];
   reason?: string;
 }
