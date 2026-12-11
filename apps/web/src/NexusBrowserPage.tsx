@@ -92,6 +92,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   useEffect(() => () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     if (messageHandlerRef.current) window.removeEventListener("message", messageHandlerRef.current);
+    frameRef.current?.contentWindow?.postMessage({ __bigfishNexusControl: "stop" }, "*");
     frameRef.current?.remove();
   }, []);
 
@@ -229,6 +230,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     timerRef.current = null;
     if (messageHandlerRef.current) window.removeEventListener("message", messageHandlerRef.current);
     messageHandlerRef.current = null;
+    frameRef.current?.contentWindow?.postMessage({ __bigfishNexusControl: "stop" }, "*");
     frameRef.current?.remove();
     frameRef.current = null;
     setRunning(false);
