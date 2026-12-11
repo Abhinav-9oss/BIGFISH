@@ -83,6 +83,8 @@ jobs:
           assert {"agent_schedules", "agent_runtime_heartbeats", "nexus_files", "nexus_settings"} <= tables
           nexus_columns = {row[1] for row in db.execute("PRAGMA table_info(nexus_files)")}
           assert {"workspace_id", "user_id", "path", "content", "revision", "created_at", "updated_at"} <= nexus_columns
+          settings_columns = {row[1] for row in db.execute("PRAGMA table_info(nexus_settings)")}
+          assert {"workspace_id", "user_id", "wallpaper", "updated_at"} <= settings_columns
           assert db.execute("PRAGMA foreign_key_check").fetchall() == []
           print("Validated isolated production migration against the existing BIGFISH baseline")
           PY
