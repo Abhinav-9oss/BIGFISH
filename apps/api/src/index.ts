@@ -407,6 +407,22 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     return json(status, 200, corsOrigin);
   }
 
+  if (url.pathname === "/v1/nexus/executions" && request.method === "GET") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    try {
+      const [daily, active, recent] = await Promise.all([
+        env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
+        env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND status = 'running'").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
+        env.DB.prepare("SELECT id,status,duration_ms,created_at,updated_at FROM nexus_executions WHERE workspace_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 10").bind(session.membership.workspace_id, session.membership.id).all(),
+      ]);
+      return json({ quota: { runsUsed24Hours: daily?.count ?? 0, runsLimit24Hours: 30, concurrentRuns: active?.count ?? 0, concurrentLimit: 1, timeoutMs: 3000 }, recent: recent.results ?? [] }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_EXECUTIONS_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
   if (url.pathname === "/v1/nexus/executions" && request.method === "POST") {
     let session;
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
