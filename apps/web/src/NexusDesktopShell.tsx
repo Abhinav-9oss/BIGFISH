@@ -624,13 +624,18 @@ function RuntimeManagerApp({ apiBase, token }: { apiBase: string; token: string 
     setError("");
     try {
       const headers = { Authorization: "Bearer " + token, Accept: "application/json" };
-      const [statusResponse, executionResponse] = await Promise.all([
-        fetch(apiBase + "/v1/runtime/status", { headers }),
-        fetch(apiBase + "/v1/nexus/executions", { headers }),
-      ]);
-      if (!statusResponse.ok || !executionResponse.ok) throw new Error(statusResponse.status === 401 || executionResponse.status === 401 ? "Sign in again to inspect runtimes." : "Runtime status is unavailable.");
-      const [statusData, executionData] = await Promise.all([statusResponse.json(), executionResponse.json()]);
-      setData(statusData);
+      const statusResponse = await fetch(apiBase + "/v1/runtime/status", { headers });
+      if (!statusResponse.ok) throw new Error(statusResponse.status === 401 ? "Sign in again to inspect runtimes." : "Runtime status is unavailable.");
+      setData(await statusResponse.json());
+      const executionResponse = await fetch(apiBase + "/v1/nexus/executions", { headers });
+      if (executionResponse.status === 404 || executionResponse.status === 503) {
+        setQuota(null);
+        setRecent([]);
+        setError("The execution ledger is not deployed to this preview yet. Browser runs use a local-only safety limit here.");
+        return;
+      }
+      if (!executionResponse.ok) throw new Error(executionResponse.status === 401 ? "Sign in again to inspect execution history." : "Execution history is unavailable.");
+      const executionData = await executionResponse.json();
       setQuota(executionData.quota ?? null);
       setRecent(Array.isArray(executionData.recent) ? executionData.recent : []);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Runtime check failed."); }
