@@ -72,6 +72,8 @@
 - [x] Add browser-local file editing and browser storage
 - [x] Add isolated JavaScript execution with a hard timeout
 - [ ] Verify browser execution and UI in CI/preview
+- [x] Add authenticated runtime capability/status endpoint
+- [x] Connect NEXUS Browser to runtime status
 - [ ] Add runtime capability and execution contracts
 - [ ] Add authenticated execution records, quotas and cancellation
 - [ ] Build an authorized local device connector
