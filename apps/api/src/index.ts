@@ -324,6 +324,66 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     return json(status, 200, corsOrigin);
   }
 
+
+  if (url.pathname === "/v1/nexus/files" && request.method === "GET") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    try {
+      const rows = await env.DB.prepare(
+        "SELECT path,content,revision,created_at,updated_at FROM nexus_files WHERE workspace_id = ? AND user_id = ? ORDER BY path LIMIT 30",
+      ).bind(session.membership.workspace_id, session.membership.id).all();
+      return json({ files: rows.results ?? [] }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_FILES_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
+  if (url.pathname === "/v1/nexus/files" && request.method === "PUT") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    let body: { files?: unknown };
+    try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    if (!Array.isArray(body.files) || body.files.length < 1 || body.files.length > 30) {
+      return json({ error: "INVALID_NEXUS_FILE_SET", message: "A workspace must contain between 1 and 30 files." }, 400, corsOrigin);
+    }
+
+    const files: Array<{ path: string; content: string }> = [];
+    const seenPaths = new Set<string>();
+    let totalBytes = 0;
+    for (const item of body.files) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return json({ error: "INVALID_NEXUS_FILE" }, 400, corsOrigin);
+      const record = item as Record<string, unknown>;
+      const path = typeof record.path === "string" ? record.path.trim() : "";
+      const content = typeof record.content === "string" ? record.content : "";
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(path) || seenPaths.has(path) || content.length > 50000) {
+        return json({ error: "INVALID_NEXUS_FILE", message: "File names must be unique, simple names, and each file must be at most 50,000 characters." }, 400, corsOrigin);
+      }
+      totalBytes += new TextEncoder().encode(content).byteLength;
+      if (totalBytes > 500000) return json({ error: "NEXUS_FILE_SET_TOO_LARGE", message: "The workspace file set is limited to 500 KB." }, 413, corsOrigin);
+      seenPaths.add(path);
+      files.push({ path, content });
+    }
+
+    try {
+      const statements = files.map((file) => env.DB.prepare(
+        "INSERT INTO nexus_files (workspace_id,user_id,path,content) VALUES (?,?,?,?) ON CONFLICT(workspace_id,user_id,path) DO UPDATE SET content=excluded.content,revision=nexus_files.revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+      ).bind(session.membership.workspace_id, session.membership.id, file.path, file.content));
+      const placeholders = files.map(() => "?").join(",");
+      statements.push(env.DB.prepare(
+        `DELETE FROM nexus_files WHERE workspace_id = ? AND user_id = ? AND path NOT IN (${placeholders})`,
+      ).bind(session.membership.workspace_id, session.membership.id, ...files.map((file) => file.path)));
+      statements.push(env.DB.prepare(
+        "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)",
+      ).bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "nexus.files.saved", "nexus_workspace", session.membership.workspace_id));
+      await env.DB.batch(statements);
+      return json({ saved: true, fileCount: files.length, updatedAt: new Date().toISOString() }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_FILES_SAVE_FAILED" }, 503, corsOrigin);
+    }
+  }
+
   if (url.pathname === "/v1/projects" && request.method === "GET") {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
