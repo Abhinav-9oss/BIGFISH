@@ -824,16 +824,16 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
     const action = browserRuntimeRoute[1];
     let body: Record<string, unknown> = {};
-    if (action !== "claim") {
-      try {
-        const parsed = await request.json() as unknown;
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "INVALID_JSON" }, 400, corsOrigin);
-        body = parsed as Record<string, unknown>;
-      } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
-    }
+    try {
+      const parsed = await request.json() as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "INVALID_JSON" }, 400, corsOrigin);
+      body = parsed as Record<string, unknown>;
+    } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
     if (action === "claim") {
+      const nodeId = typeof body.nodeId === "string" ? body.nodeId : "";
+      if (!/^[a-z0-9-]{12,80}$/i.test(nodeId)) return json({ error: "COMPUTE_NODE_REQUIRED" }, 400, corsOrigin);
       try {
-        const claim = await claimBrowserTask(env.DB, session.membership.workspace_id, session.membership.id);
+        const claim = await claimBrowserTask(env.DB, session.membership.workspace_id, session.membership.id, nodeId);
         return json({ claim }, 200, corsOrigin);
       } catch { return json({ error: "TASK_CLAIM_FAILED" }, 503, corsOrigin); }
     }
