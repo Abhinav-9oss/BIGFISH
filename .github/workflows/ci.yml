@@ -51,6 +51,27 @@ jobs:
           assert db.execute("PRAGMA foreign_key_check").fetchall() == []
           print(f"Validated complete D1 migration chain ({len(migrations)} files)")
           PY
+      - name: Validate isolated production Agent OS migration
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          db = sqlite3.connect(":memory:")
+          db.execute("PRAGMA foreign_keys = ON")
+          legacy = Path("apps/api/migrations")
+          for name in ["0001_initial.sql", "0002_global_chat.sql", "0002_memory_governance.sql",
+                       "0003_usage_budgets_and_reservations.sql", "0004_task_execution_state.sql"]:
+              db.executescript((legacy / name).read_text())
+          production_migration = Path("apps/api/agent-os-migrations/0001_agent_os_execution.sql")
+          db.executescript(production_migration.read_text())
+          columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
+          assert {"parent_task_id", "delegated_by_agent_id", "delegation_depth",
+                  "delegation_key", "schedule_id"} <= columns
+          tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+          assert {"agent_schedules", "agent_runtime_heartbeats"} <= tables
+          assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+          print("Validated isolated production migration against the existing BIGFISH baseline")
+          PY
       - name: Smoke test deployed API and AUTHCORE
         run: |
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/health
