@@ -525,11 +525,6 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
   </div>;
 }
 
-const INSTALLABLE_APPS: Array<{ id: AppId; title: string; description: string }> = [
-  { id: "notifications", title: "Notifications", description: "Browser-powered desktop notifications and permission controls." },
-  { id: "runtime", title: "Runtime Manager", description: "Inspect runtime availability, limits and security boundaries." },
-];
-
 function AppLibraryApp({ installedApps, onInstall, onUninstall }: { installedApps: AppId[]; onInstall: (id: AppId) => void; onUninstall: (id: AppId) => void }) {
   return <div className="nexus-app-library">
     <div className="nexus-app-eyebrow">NEXUS ECOSYSTEM</div><h2>App Library</h2>
