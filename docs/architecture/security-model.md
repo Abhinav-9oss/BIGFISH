@@ -11,3 +11,14 @@
 - Fail closed when identity, policy, budget or provider configuration is unavailable.
 
 The initial API exposes health/status only and deliberately disables inference until the security controls are implemented.
+
+
+## Identity and memory controls
+
+- AUTHCORE is the identity authority; BIGFISH does not collect or store passwords.
+- The API verifies EdDSA JWT signatures against the configured AUTHCORE JWKS and validates issuer, expiry, subject, role and email claims.
+- The browser stores only the short-lived access token in tab-scoped session storage and removes callback tokens from the URL immediately.
+- Every user-data API derives the workspace from the verified subject and checks workspace membership server-side.
+- Memory records are private to the owning user by default. New records have training consent disabled and provenance set to user-created.
+- Training eligibility requires explicit consent and approved provenance; no memory or conversation is automatically added to training datasets.
+- CORS uses an explicit origin allowlist. It is not treated as an authentication or authorization mechanism.
