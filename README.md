@@ -36,7 +36,7 @@ The API supports workspace bootstrap, project create/list, agent create/list/act
 
 ## Agent execution
 
-The provider-neutral agent engine and D1 task store support leases, bounded retries, cancellation and event history. A scheduled D1 dispatcher checks up to three workspaces every five minutes.
+The provider-neutral agent engine and D1 task store support leases, bounded retries, cancellation and event history. A scheduled D1 dispatcher is configured to check up to three workspaces every five minutes once deployed.
 
 Execution is deliberately **local-runtime-only**. The scheduled worker stays disabled until the platform operator configures all three settings:
 
