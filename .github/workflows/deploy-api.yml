@@ -45,5 +45,11 @@ jobs:
         run: |
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/health
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/v1/status | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(v.platform!=='BIGFISH'||v.services?.persistence!=='online')process.exit(1);console.log('BIGFISH API and persistence are healthy')})"
-          agent_os_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/agent-os/status)
-          test "$agent_os_status" = "401"
+          agent_os_status=$(curl --silent --show-error --output /tmp/agent-os-status.json --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/agent-os/status)
+          echo "Unauthenticated Agent OS status endpoint returned HTTP ${agent_os_status}"
+          cat /tmp/agent-os-status.json
+          if [ "$agent_os_status" != "401" ]; then
+            echo "::error::Expected HTTP 401 for an unauthenticated Agent OS status request; received ${agent_os_status}"
+            exit 1
+          fi
+          echo "Agent OS status correctly rejects unauthenticated requests"
