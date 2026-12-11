@@ -21,13 +21,11 @@ export class CloudflareWorkersAIAdapter implements ModelAdapter {
     if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > 8192) throw new Error("Invalid output token limit");
     const result = await this.ai.run(modelId, { messages, max_tokens: maxOutputTokens }) as ProviderResponse;
     const content = typeof result.response === "string" ? result.response : parseContent(result.content);
+    const inputTokens = result.usage?.input_tokens ?? result.usage?.prompt_tokens;
+    const outputTokens = result.usage?.output_tokens ?? result.usage?.completion_tokens;
     if (!content) throw new Error("Workers AI returned an empty response");
-    return {
-      content,
-      inputTokens: result.usage?.input_tokens ?? result.usage?.prompt_tokens ?? 0,
-      outputTokens: result.usage?.output_tokens ?? result.usage?.completion_tokens ?? 0,
-      finishReason: result.stop_reason,
-    };
+    if (!Number.isInteger(inputTokens) || !Number.isInteger(outputTokens)) throw new Error("Workers AI did not return verifiable token usage");
+    return { content, inputTokens: inputTokens as number, outputTokens: outputTokens as number, finishReason: result.stop_reason };
   }
 }
 
@@ -57,13 +55,11 @@ export class OpenAICompatibleAdapter implements ModelAdapter {
     const result = await response.json() as ProviderResponse;
     const choice = result.choices?.[0];
     const content = parseContent(choice?.message?.content);
+    const inputTokens = result.usage?.prompt_tokens ?? result.usage?.input_tokens;
+    const outputTokens = result.usage?.completion_tokens ?? result.usage?.output_tokens;
     if (!content) throw new Error("Managed model provider returned an empty response");
-    return {
-      content,
-      inputTokens: result.usage?.prompt_tokens ?? result.usage?.input_tokens ?? 0,
-      outputTokens: result.usage?.completion_tokens ?? result.usage?.output_tokens ?? 0,
-      finishReason: choice?.finish_reason,
-    };
+    if (!Number.isInteger(inputTokens) || !Number.isInteger(outputTokens)) throw new Error("Managed model provider did not return verifiable token usage");
+    return { content, inputTokens: inputTokens as number, outputTokens: outputTokens as number, finishReason: choice?.finish_reason };
   }
 }
 
@@ -85,12 +81,10 @@ export class AnthropicAdapter implements ModelAdapter {
     if (!response.ok) throw new Error("Managed Anthropic request failed with status " + response.status);
     const result = await response.json() as ProviderResponse;
     const content = parseContent(result.content);
+    const inputTokens = result.usage?.input_tokens;
+    const outputTokens = result.usage?.output_tokens;
     if (!content) throw new Error("Managed Anthropic provider returned an empty response");
-    return {
-      content,
-      inputTokens: result.usage?.input_tokens ?? 0,
-      outputTokens: result.usage?.output_tokens ?? 0,
-      finishReason: result.stop_reason,
-    };
+    if (!Number.isInteger(inputTokens) || !Number.isInteger(outputTokens)) throw new Error("Anthropic did not return verifiable token usage");
+    return { content, inputTokens: inputTokens as number, outputTokens: outputTokens as number, finishReason: result.stop_reason };
   }
 }
