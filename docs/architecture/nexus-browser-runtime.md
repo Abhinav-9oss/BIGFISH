@@ -102,4 +102,4 @@ The first shell provides:
 - A Cloud Files app that reads the signed-in user's workspace files through the authenticated cloud API.
 - Code Studio, which hosts the existing isolated browser JavaScript runner.
 
-The shell's windows and app state exist in the browser session. Workspace file content is persisted by BIGFISH in D1. Desktop appearance preferences are currently session-only and must not be described as cloud-synced until a dedicated settings API is implemented. No host OS controls, arbitrary Linux shell, or direct Chromebook filesystem access are provided.
+The shell's windows and app state exist in the browser session. Workspace file content is persisted by BIGFISH in D1. Desktop wallpaper preferences are stored per authenticated user in BIGFISH D1 and load across browser sessions and devices. Window positions and open-window state remain session-only. No host OS controls, arbitrary Linux shell, or direct Chromebook filesystem access are provided.
