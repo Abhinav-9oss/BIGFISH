@@ -32,7 +32,6 @@ function readFiles(workspaceId: string): WorkspaceFile[] {
   }
 }
 
-
 type RuntimeUiStatus = RuntimeAvailability | "loading";
 type RuntimeUiState = {
   browserJavaScript?: { status?: RuntimeUiStatus };
@@ -50,8 +49,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   const [saved, setSaved] = useState(true);
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeUiState>({ browserJavaScript: { status: "available" }, cloudLinux: { status: "loading" }, deviceRuntime: { status: "loading" } });
   const [runtimeStatusMessage, setRuntimeStatusMessage] = useState("Checking connected runtime capabilities…");
-  const frameRef = useRef<HTMLIFrameElement | null>(null);
-  const messageHandlerRef = useRef<((event: MessageEvent) => void) | null>(null);
+  const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<number | null>(null);
   const activeFile = useMemo(() => files.find(file => file.path === selectedPath) ?? files[0], [files, selectedPath]);
 
@@ -103,9 +101,8 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
 
   useEffect(() => () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    if (messageHandlerRef.current) window.removeEventListener("message", messageHandlerRef.current);
-    frameRef.current?.contentWindow?.postMessage({ __bigfishNexusControl: "stop" }, "*");
-    frameRef.current?.remove();
+    workerRef.current?.terminate();
+    workerRef.current = null;
   }, []);
 
   const updateContent = (content: string) => {
@@ -149,13 +146,11 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   };
 
   const stopRun = () => {
-    frameRef.current?.contentWindow?.postMessage({ __bigfishNexusControl: "stop" }, "*");
+    if (!workerRef.current) return;
+    workerRef.current.terminate();
+    workerRef.current = null;
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = null;
-    frameRef.current?.remove();
-    frameRef.current = null;
-    if (messageHandlerRef.current) window.removeEventListener("message", messageHandlerRef.current);
-    messageHandlerRef.current = null;
     setRunning(false);
     setOutput(current => [...current, "Execution stopped."]);
   };
@@ -169,60 +164,33 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     setOutput(["Starting isolated browser execution…"]);
     setRunning(true);
 
-    const frame = document.createElement("iframe");
-    frame.setAttribute("sandbox", "allow-scripts");
-    frame.setAttribute("aria-hidden", "true");
-    frame.title = "BIGFISH NEXUS isolated code runner";
-    frame.style.cssText = "position:fixed;width:1px;height:1px;left:-10000px;top:-10000px;border:0";
-    frameRef.current = frame;
+    let worker: Worker;
+    try {
+      worker = new Worker("/nexus-worker.js", { name: "NEXUS isolated JavaScript runner" });
+    } catch (error) {
+      setOutput([ "Could not start the isolated JavaScript worker.", error instanceof Error ? error.message : String(error) ]);
+      setRunning(false);
+      return;
+    }
+    workerRef.current = worker;
+    let finished = false;
 
-    const encodedCode = JSON.stringify(activeFile.content).replace(/</g, "\\u003c");
-    const runId = crypto.randomUUID();
-    const runnerHtml = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; connect-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-src 'none'; form-action 'none'; base-uri 'none'"><script>
-      parent.postMessage({ __bigfishNexusBootstrap: true, runId: "${runId}", stage: "iframe_script_started" }, "*");
-      const source = ${encodedCode};
-      let activeWorker = null;
-      window.addEventListener("message", event => {
-        if (event.data && event.data.__bigfishNexusControl === "stop") activeWorker?.terminate();
-      });
-      const workerSource = [
-        "self.onmessage = ({ data }) => {",
-        "  self.postMessage({ type: 'ready' });",
-        "  let outputCount = 0;",
-        "  const send = (type, value) => { if (type === 'log' || type === 'warn' || type === 'console_error' || type === 'fatal') { if (outputCount >= 80) return; outputCount += 1; } self.postMessage({ type, value: String(value).slice(0, 2000) }); }",
-        "  const format = value => { if (typeof value === 'string') return value; try { return JSON.stringify(value); } catch { return String(value); } };",
-        "  const safeConsole = { log: (...values) => send('log', values.map(format).join(' ')), info: (...values) => send('log', values.map(format).join(' ')), warn: (...values) => send('warn', values.map(format).join(' ')), error: (...values) => send('console_error', values.map(format).join(' ')) };",
-        "  try {",
-        "    const execute = new Function('console', '\"use strict\"; return (async () => {' + String.fromCharCode(10) + data.source + String.fromCharCode(10) + '})();');",
-        "    Promise.resolve(execute(safeConsole)).then(() => send('done', 'Execution completed.')).catch(error => send('fatal', error && error.message ? error.message : String(error)));",
-        "  } catch (error) { send('fatal', error && error.message ? error.message : String(error)); }",
-        "};"
-      ].join(String.fromCharCode(10));
-      try {
-        const workerUrl = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
-        activeWorker = new Worker(workerUrl);
-        parent.postMessage({ __bigfishNexusBootstrap: true, runId: "${runId}", stage: "worker_created" }, "*");
-        const revokeWorkerUrl = () => URL.revokeObjectURL(workerUrl);
-        activeWorker.addEventListener("message", revokeWorkerUrl, { once: true });
-        activeWorker.addEventListener("error", revokeWorkerUrl, { once: true });
-        activeWorker.onmessage = event => parent.postMessage({ __bigfishNexus: true, runId: "${runId}", ...event.data }, '*');
-        activeWorker.onerror = event => parent.postMessage({ __bigfishNexus: true, runId: "${runId}", type: 'fatal', value: event.message || 'Worker execution failed.' }, '*');
-        activeWorker.postMessage({ source });
-      } catch (error) {
-        parent.postMessage({ __bigfishNexus: true, runId: "${runId}", type: 'fatal', value: error && error.message ? error.message : 'Browser worker is unavailable.' }, '*');
-      }
-    </script>`;
-    frame.srcdoc = runnerHtml;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      worker.terminate();
+      if (workerRef.current === worker) workerRef.current = null;
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+      setRunning(false);
+    };
 
-    const onMessage = (event: MessageEvent) => {
-      if (event.source !== frame.contentWindow || !event.data || event.data.runId !== runId) return;
-      if (event.data.__bigfishNexusBootstrap === true) {
-        setOutput(current => [...current, "Sandbox: " + String(event.data.stage ?? "initialized") + "."]);
-        return;
-      }
-      if (event.data.__bigfishNexus !== true) return;
+    worker.onmessage = (event: MessageEvent<{ type?: string; value?: unknown }>) => {
+      const type = event.data?.type;
+      if (typeof type !== "string") return;
       const line = String(event.data.value ?? "").slice(0, 2000);
-      if (event.data.type === "ready") {
+
+      if (type === "ready") {
         if (timerRef.current !== null) window.clearTimeout(timerRef.current);
         timerRef.current = window.setTimeout(() => {
           setOutput(current => [...current, "Execution timed out after 3 seconds."]);
@@ -230,27 +198,23 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
         }, 3000);
         return;
       }
-      if (event.data.type === "log" || event.data.type === "warn" || event.data.type === "console_error" || event.data.type === "fatal") {
-        setOutput(current => [...current, line].slice(-80));
+
+      if (type === "log" || type === "warn" || type === "console_error" || type === "fatal" || type === "done") {
+        if (line) setOutput(current => [...current, line].slice(-80));
       }
-      if (event.data.type === "done" || event.data.type === "fatal") finish();
+      if (type === "done" || type === "fatal") finish();
     };
-    const finish = () => {
-      frame.contentWindow?.postMessage({ __bigfishNexusControl: "stop" }, "*");
-      window.removeEventListener("message", onMessage);
-      if (messageHandlerRef.current === onMessage) messageHandlerRef.current = null;
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-      frame.remove();
-      if (frameRef.current === frame) frameRef.current = null;
-      setRunning(false);
+
+    worker.onerror = event => {
+      setOutput(current => [...current, event.message || "The isolated JavaScript worker failed."]);
+      finish();
     };
-    messageHandlerRef.current = onMessage;
-    window.addEventListener("message", onMessage);
-    frame.onload = () => {
-      // The iframe is deliberately isolated from the parent origin and network.
+    worker.onmessageerror = () => {
+      setOutput(current => [...current, "The isolated JavaScript worker returned an unreadable message."]);
+      finish();
     };
-    document.body.appendChild(frame);
+
+    worker.postMessage({ source: activeFile.content });
     timerRef.current = window.setTimeout(() => {
       setOutput(current => [...current, "Execution worker failed to start within 10 seconds."]);
       finish();
@@ -260,11 +224,8 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   const stopExisting = () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = null;
-    if (messageHandlerRef.current) window.removeEventListener("message", messageHandlerRef.current);
-    messageHandlerRef.current = null;
-    frameRef.current?.contentWindow?.postMessage({ __bigfishNexusControl: "stop" }, "*");
-    frameRef.current?.remove();
-    frameRef.current = null;
+    workerRef.current?.terminate();
+    workerRef.current = null;
     setRunning(false);
   };
 
@@ -273,7 +234,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
       <div><div className="nexus-eyebrow">BIGFISH WORKSPACE / RUNTIME</div><h1>NEXUS <span>Browser</span></h1><p>A browser-based coding workspace designed to work on restricted Chromebooks.</p></div>
       <div className="nexus-state"><i/> LOCAL WORKSPACE READY</div>
     </div>
-    <div className="nexus-notice"><ShieldCheck size={17}/><div><b>Honest runtime status</b><span>JavaScript runs in a short-lived isolated browser frame. This is not Linux: it cannot run shell commands, background services, or access your Chromebook files.</span></div></div>
+    <div className="nexus-notice"><ShieldCheck size={17}/><div><b>Honest runtime status</b><span>JavaScript runs in a short-lived isolated browser worker. This is not Linux: it cannot run shell commands, background services, or access your Chromebook files.</span></div></div>
     <div className="nexus-layout">
       <aside className="nexus-files">
         <div className="nexus-pane-title"><span><Folder size={15}/> FILES</span><button onClick={addFile} title="New file" disabled={workspaceLoading}><FilePlus2 size={16}/></button></div>
@@ -294,7 +255,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
         <div className="nexus-storage"><b>Storage</b><span>Saved in this browser only</span><small>Cloud sync is not connected yet. Use Save before leaving this page.</small></div>
       </aside>
     </div>
-    <div className="nexus-footer"><span><ShieldCheck size={14}/> Isolated execution · No network access from the code frame · {runtimeStatusMessage}</span><span>{running ? "RUNNING" : "READY"}</span></div>
+    <div className="nexus-footer"><span><ShieldCheck size={14}/> Isolated execution · No network access from the code worker · {runtimeStatusMessage}</span><span>{running ? "RUNNING" : "READY"}</span></div>
   </section>;
 }
 
