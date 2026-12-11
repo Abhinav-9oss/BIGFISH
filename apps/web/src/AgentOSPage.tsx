@@ -13,6 +13,7 @@ type Snapshot={
  runtime:{configured:boolean;status:string;ready?:boolean;modelId?:string|null;availableMemoryMb?:number|null;lastCheckedAt?:string|null;lastErrorCode?:string|null;providerPolicy:string;paidFallbackEnabled:boolean};
  schedules?:Array<{id:string;title:string;status:string;interval_minutes:number;next_run_at:string}>;
 };
+type ComputeNodeSummary={id:string;type:string;state:string;capabilities:Record<string,unknown>;volunteerConsent:boolean;sandboxVerified:boolean;lastSeenAt:string};
 type Props={apiBase:string;token:string};
 
 export function AgentOSPage({apiBase,token}:Props){
@@ -20,6 +21,8 @@ export function AgentOSPage({apiBase,token}:Props){
  const[loading,setLoading]=useState(true);
  const[refreshing,setRefreshing]=useState(false);
  const[error,setError]=useState("");
+ const[nodes,setNodes]=useState<ComputeNodeSummary[]>([]);
+ const[communityComputeEnabled,setCommunityComputeEnabled]=useState(false);
  const load=useCallback(async()=>{
   setError("");
   try{
@@ -27,6 +30,8 @@ export function AgentOSPage({apiBase,token}:Props){
    const body=await response.json();
    if(!response.ok)throw new Error(body.error||"Could not load Agent OS status.");
    setData(body as Snapshot);
+   const nodeResponse=await fetch(apiBase+"/v1/compute/nodes",{headers:{Authorization:"Bearer "+token}});
+   if(nodeResponse.ok){const nodeData=await nodeResponse.json() as {nodes?:ComputeNodeSummary[];communityComputeEnabled?:boolean};setNodes(nodeData.nodes??[]);setCommunityComputeEnabled(nodeData.communityComputeEnabled===true);}
   }catch(e){setError(e instanceof Error?e.message:"Could not load Agent OS status.");}
   finally{setLoading(false);setRefreshing(false);}
  },[apiBase,token]);
@@ -40,6 +45,13 @@ export function AgentOSPage({apiBase,token}:Props){
   <div className="agent-os-intro"><div className="metric-icon"><Bot size={19}/></div><div><b>Built inside BIGFISH — no Paperclip dependency.</b><p className="agent-os-muted">The control plane is native. It uses BIGFISH authentication, workspace isolation, D1 task records and the local-only intelligence policy.</p></div></div>
   <BrowserAgentRuntime apiBase={apiBase} token={token}/>
   {error&&<div className="notice error-notice"><AlertTriangle size={15}/><span>{error}</span></div>}
+  <article className="resource-card agent-os-section">
+   <div className="resource-card-top"><b>Unified compute nodes</b><span className="agent-os-status ready"><i/>{nodes.filter(node=>node.state==="online").length} online</span></div>
+   <p>Browser and owner-controlled runtimes share one authenticated node registry. Offline nodes are never treated as available capacity.</p>
+   {nodes.length===0?<small>No compute nodes registered yet. Start the Chromebook browser runtime to register this device.</small>:nodes.map(node=><div className="agent-os-agent" key={node.id}><div className="metric-icon"><Activity size={15}/></div><div className="agent-os-agent-copy"><b>{node.type.toUpperCase()} NODE</b><small>{node.id.slice(0,12)} · Last seen {new Date(node.lastSeenAt).toLocaleString()}</small></div><span className={"pill "+(node.state==="online"?"pill-green":"")}>{node.state.toUpperCase()}</span></div>)}
+   <small>Community compute: {communityComputeEnabled?"enabled by operator":"disabled"} · Volunteer tasks remain blocked until explicit consent and sandbox verification.</small>
+  </article>
+
   {loading?<div className="panel loading-panel">Loading Agent OS…</div>:data&&<>
    <div className="resource-grid agent-os-section">
     <article className="resource-card agent-os-stat"><div className="resource-card-top"><span className="agent-os-muted">AGENTS</span><Bot size={17}/></div><strong>{data.agents.total}</strong><small>{data.agents.active} active · {data.agents.draft} draft · {data.agents.paused} paused</small></article>
