@@ -139,3 +139,9 @@
 .nexus-data-tools button.danger{border-color:rgba(239,110,110,.4);background:rgba(180,45,55,.15);color:#ffb5b5}
 .nexus-data-tools small{display:block;margin-top:9px;color:#a8bad8;font-size:10px}
 @media(max-width:540px){.nexus-browser-toolbar{flex-wrap:wrap}.nexus-browser-toolbar input{flex-basis:100%}.nexus-library-item{align-items:flex-start;flex-wrap:wrap}.nexus-library-item>div:nth-child(2){flex-basis:calc(100% - 55px)}}
+
+
+.nexus-runtime-quota{display:flex;flex-direction:column;gap:6px;padding:12px;border:1px solid rgba(157,180,224,.18);border-radius:9px;background:rgba(95,133,206,.08)}
+.nexus-runtime-quota b{font-size:11px;color:#dce8ff}
+.nexus-runtime-quota span{font-size:10px;color:#9badcc}
+.nexus-runtime-app h3{margin:8px 0 0;font-size:12px;color:#dce8ff}
