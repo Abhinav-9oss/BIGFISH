@@ -54,22 +54,37 @@ export class IntelligenceOrchestrator {
         continue;
       }
 
+      let response: Awaited<ReturnType<ModelAdapter["invoke"]>>;
       try {
-        const response = await adapter.invoke(model.modelId, request.messages, maxOutputTokens);
-        const actualCost = estimateCostUsd(model, response.inputTokens, response.outputTokens);
-        if (actualCost === null) throw new Error("Provider usage was missing verified pricing metadata");
-        await this.ledger.settle(workspaceId, reservationId, model, response.inputTokens, response.outputTokens, actualCost);
-        return {
-          ...response,
-          providerId: model.providerId,
-          modelId: model.modelId,
-          estimatedCostUsd: actualCost,
-          fallbackUsed: index > 0,
-        };
+        response = await adapter.invoke(model.modelId, request.messages, maxOutputTokens);
       } catch (error) {
         await this.ledger.release(workspaceId, reservationId);
         lastError = error;
+        continue;
       }
+
+      const actualCost = estimateCostUsd(model, response.inputTokens, response.outputTokens);
+      if (actualCost === null) {
+        await this.ledger.release(workspaceId, reservationId);
+        lastError = new Error("Provider usage was missing verified pricing metadata");
+        continue;
+      }
+
+      // Settle even if a provider exceeded the supplied token ceiling: the real
+      // provider charge must never be hidden. The D1 ledger disables the budget
+      // automatically when actual usage exceeds the reservation.
+      await this.ledger.settle(workspaceId, reservationId, model, response.inputTokens, response.outputTokens, actualCost);
+      if (response.inputTokens > maxInputTokens || response.outputTokens > maxOutputTokens) {
+        throw new Error("Provider exceeded the enforced token ceiling; actual usage was recorded and the workspace budget was disabled.");
+      }
+
+      return {
+        ...response,
+        providerId: model.providerId,
+        modelId: model.modelId,
+        estimatedCostUsd: actualCost,
+        fallbackUsed: index > 0,
+      };
     }
     throw lastError instanceof Error ? lastError : new Error("All eligible model adapters failed");
   }
