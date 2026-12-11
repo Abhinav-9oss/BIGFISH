@@ -47,7 +47,7 @@ export function GlobalChatPage({apiBase,token,userId}:Props){
   let active=true;
   const initial=async()=>{if(active)await loadMessages(true);};
   void initial();
-  const poll=window.setInterval(()=>{if(active)void loadMessages(false);},4000);
+  const poll=window.setInterval(()=>{if(active)void loadMessages(false);},10000);
   const onVisibility=()=>{if(document.visibilityState==="visible"&&active)void loadMessages(false);};
   document.addEventListener("visibilitychange",onVisibility);
   return()=>{active=false;window.clearInterval(poll);document.removeEventListener("visibilitychange",onVisibility);};
@@ -100,6 +100,6 @@ export function GlobalChatPage({apiBase,token,userId}:Props){
    </div>
    <form className="chat-composer" onSubmit={sendMessage}><div className="chat-compose-field"><textarea value={draft} onChange={event=>setDraft(event.target.value)} maxLength={1000} rows={2} placeholder="Share an idea with the community…" aria-label="Write a community message" onKeyDown={event=>{if(event.key==="Enter"&&!event.shiftKey){event.preventDefault();void sendMessage(event as unknown as FormEvent);}}}/><div className="chat-compose-footer"><span>{draft.length}/1000 · Enter to send, Shift+Enter for a new line</span><button className="primary" type="submit" disabled={sending||!draft.trim()}>{sending?"Sending…": "Send"} <Send size={14}/></button></div></div></form>
   </div>
-  <div className="chat-footnote"><Globe2 size={13}/> Messages are public to signed-in BIGFISH users and are stored by BIGFISH. Updates refresh automatically every few seconds.</div>
+  <div className="chat-footnote"><Globe2 size={13}/> Messages are public to signed-in BIGFISH users and are stored by BIGFISH. New messages refresh automatically about every 10 seconds while this page is visible.</div>
  </section>;
 }
