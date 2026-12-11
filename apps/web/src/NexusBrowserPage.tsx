@@ -157,7 +157,8 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
       const source = ${encodedCode};
       const workerSource = [
         "self.onmessage = ({ data }) => {",
-        "  const send = (type, value) => self.postMessage({ type, value });",
+        "  let outputCount = 0;",
+        "  const send = (type, value) => { if (type === 'log' || type === 'warn' || type === 'error') { if (outputCount >= 80) return; outputCount += 1; } self.postMessage({ type, value: String(value).slice(0, 2000) }); },"
         "  const format = value => { if (typeof value === 'string') return value; try { return JSON.stringify(value); } catch { return String(value); } };",
         "  const safeConsole = { log: (...values) => send('log', values.map(format).join(' ')), info: (...values) => send('log', values.map(format).join(' ')), warn: (...values) => send('warn', values.map(format).join(' ')), error: (...values) => send('error', values.map(format).join(' ')) };",
         "  try {",
@@ -169,7 +170,9 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
       try {
         const workerUrl = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
         const worker = new Worker(workerUrl);
-        URL.revokeObjectURL(workerUrl);
+        const revokeWorkerUrl = () => URL.revokeObjectURL(workerUrl);
+        worker.addEventListener("message", revokeWorkerUrl, { once: true });
+        worker.addEventListener("error", revokeWorkerUrl, { once: true });
         worker.onmessage = event => parent.postMessage({ __bigfishNexus: true, ...event.data }, '*');
         worker.onerror = event => parent.postMessage({ __bigfishNexus: true, type: 'error', value: event.message || 'Worker execution failed.' }, '*');
         worker.postMessage({ source });
