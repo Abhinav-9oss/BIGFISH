@@ -86,5 +86,5 @@
 - [x] Add movable, minimizable, maximizable, closable and resizable app windows.
 - [x] Add session-level desktop wallpaper settings.
 - [x] Add Cloud Files and Code Studio app windows.
-- [ ] Persist desktop preferences through authenticated cloud settings.
+- [x] Persist desktop wallpaper preferences through authenticated cloud settings.
 - [ ] Add more first-party web apps and app lifecycle controls.
