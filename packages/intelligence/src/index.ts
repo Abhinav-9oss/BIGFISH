@@ -178,3 +178,5 @@ export interface MemoryRepository {
   save(record: MemoryRecord): Promise<void>;
   delete(workspaceId: string, userId: string, memoryId: string): Promise<boolean>;
 }
+
+export * from "./agent-engine.js";
