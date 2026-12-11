@@ -20,6 +20,30 @@ test.beforeEach(async ({ page }) => {
       body: JSON.stringify(runtimeStatus(workspaceId)),
     });
   });
+  const cloudFiles = new Map();
+  await page.route("**/mock-api/v1/nexus/files", async (route) => {
+    const authorization = route.request().headers().authorization;
+    const userId = authorization === "Bearer user-b" ? "user-b" : "user-a";
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ files: cloudFiles.get(userId) ?? [] }),
+      });
+      return;
+    }
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON();
+      cloudFiles.set(userId, body.files ?? []);
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ saved: true, fileCount: (body.files ?? []).length }),
+      });
+      return;
+    }
+    await route.fulfill({ status: 405, body: "Method not allowed" });
+  });
   await page.goto("/test/nexus-browser-harness.html");
   await expect(page.getByLabel("Code editor")).toBeEnabled();
 });
@@ -79,10 +103,11 @@ test("enforces the three-second execution deadline", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
 });
 
-test("keeps saved workspace files isolated between authenticated users", async ({ page }) => {
+test("syncs workspace files to cloud storage and isolates authenticated users", async ({ page }) => {
   const editor = page.getByLabel("Code editor");
   await editor.fill('console.log("private workspace A");');
   await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".nexus-output")).toContainText("Workspace saved to BIGFISH cloud storage.");
 
   await page.evaluate(() => window.setNexusTestToken?.("user-b"));
   await expect(editor).toBeEnabled();
