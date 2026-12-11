@@ -346,8 +346,8 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
   }, [apiBase, token]);
 
   const saveSnapshot = async (nextFiles: NexusCloudFile[]) => {
-    if (nextFiles.length < 1) {
-      setError("Keep at least one workspace file so your cloud workspace remains initialized.");
+    if (nextFiles.filter(file => !file.path.endsWith("/.keep")).length < 1) {
+      setError("Keep at least one regular file so your cloud workspace remains usable.");
       return false;
     }
     if (nextFiles.length > 100) {
@@ -426,8 +426,8 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
   const deleteFolder = async (folder: string) => {
     if (!window.confirm("Delete the folder and all files inside " + folder + "?")) return;
     const next = files.filter(file => !file.path.startsWith(folder + "/"));
-    if (next.length === 0) {
-      setError("The last workspace item cannot be deleted. Keep a file in your cloud workspace.");
+    if (next.filter(file => !file.path.endsWith("/.keep")).length === 0) {
+      setError("Keep at least one regular file in your cloud workspace.");
       return;
     }
     await saveSnapshot(next);
@@ -475,6 +475,11 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
     try {
       for (const file of selected) {
         if (file.size > 100000) throw new Error(file.name + " exceeds the 100 KB per-file limit.");
+        if (!validWorkspacePath(file.name) || file.name.endsWith("/.keep")) throw new Error(file.name + " is not a supported workspace file name.");
+        const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+        if (!new Set(["txt", "md", "js", "jsx", "ts", "tsx", "json", "css", "html", "xml", "csv", "yml", "yaml", "py"]).has(extension)) {
+          throw new Error(file.name + " is not a supported text-file type.");
+        }
         if (next.some(item => item.path === file.name)) throw new Error(file.name + " already exists in the workspace.");
         next.push({ path: file.name, content: await file.text() });
       }
