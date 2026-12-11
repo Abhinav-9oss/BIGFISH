@@ -38,7 +38,9 @@
 ## Phase 5 — Agent execution
 - [x] Add agent registry and task persistence
 - [x] Define execution context and tool permission contracts
-- [ ] Add durable task queue and worker consumers
+- [x] Add D1 task leases, retries, cancellation and event history
+- [x] Define provider-neutral agent execution engine
+- [ ] Add durable queue consumer and connect the worker runtime
 - [ ] Add cancellation, retries, deadlines and dead-letter handling
 - [ ] Add approval gates for consequential tool actions
 - [ ] Add execution traces and replayable task events
