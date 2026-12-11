@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Cpu, LoaderCircle, Play, RefreshCw, ShieldCheck, Square } from "lucide-react";
+import { Cpu, LoaderCircle, Play, ShieldCheck, Square } from "lucide-react";
 
 type DeviceMode = "webgpu" | "wasm";
 type WorkerEvent =
