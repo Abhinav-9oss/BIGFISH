@@ -78,4 +78,4 @@
 - [ ] Add authenticated execution records, quotas and cancellation
 - [ ] Build an authorized local device connector
 - [ ] Select a cloud Linux execution provider only after cost and isolation review
-- [ ] Add secure cloud file sync and agent-to-runtime integration
+- [x] Add authenticated cloud file sync for NEXUS workspace files\n- [ ] Add file version history and agent-to-runtime integration
