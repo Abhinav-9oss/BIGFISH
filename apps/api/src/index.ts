@@ -71,26 +71,29 @@ async function loadJwks(env: Env, force = false): Promise<AuthJwk[]> {
   return jwksCache.keys;
 }
 
-async function verifyBearer(request: Request, env: Env): Promise<AuthClaims | null> {
+async function verifyBearer(request: Request, env: Env, onFailure?: (reason: string) => void): Promise<AuthClaims | null> {
+  const fail = (reason: string): null => { onFailure?.(reason); return null; };
   const authorization = request.headers.get("Authorization") ?? "";
-  if (!authorization.toLowerCase().startsWith("bearer ")) return null;
+  if (!authorization.toLowerCase().startsWith("bearer ")) return fail("missing_bearer");
   const token = authorization.slice(7).trim();
   const parts = token.split(".");
-  if (parts.length !== 3 || !env.AUTHCORE_ISSUER || !env.AUTHCORE_JWKS_URL) return null;
+  if (parts.length !== 3) return fail("malformed_jwt");
+  if (!env.AUTHCORE_ISSUER || !env.AUTHCORE_JWKS_URL) return fail("auth_config_missing");
 
   try {
     const header = decodeJwtPart<{ alg?: string; kid?: string; typ?: string }>(parts[0]);
     const claims = decodeJwtPart<AuthClaims>(parts[1]);
-    if (header.alg !== "EdDSA" || !header.kid || (header.typ !== undefined && header.typ !== "JWT" && header.typ !== "at+jwt")) return null;
-    if (claims.iss !== env.AUTHCORE_ISSUER || typeof claims.sub !== "string" || !claims.sub) return null;
-    if (typeof claims.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) return null;
-    if (claims.role !== "authenticated") return null;
-    if (claims.emailVerified === false || claims.email_verified === false) return null;
+    if (header.alg !== "EdDSA" || !header.kid || (header.typ !== undefined && header.typ !== "JWT" && header.typ !== "at+jwt")) return fail("unsupported_jwt_header");
+    if (claims.iss !== env.AUTHCORE_ISSUER) return fail("issuer_mismatch");
+    if (typeof claims.sub !== "string" || !claims.sub) return fail("subject_missing");
+    if (typeof claims.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) return fail("email_missing_or_invalid");
+    if (claims.role !== "authenticated") return fail("role_mismatch");
+    if (claims.emailVerified === false || claims.email_verified === false) return fail("email_unverified");
 
     const now = Math.floor(Date.now() / 1000);
-    if (!Number.isFinite(claims.exp) || claims.exp <= now || claims.exp > now + 60 * 60) return null;
-    if (typeof claims.nbf === "number" && claims.nbf > now + 60) return null;
-    if (typeof claims.iat === "number" && claims.iat > now + 60) return null;
+    if (!Number.isFinite(claims.exp) || claims.exp <= now || claims.exp > now + 60 * 60) return fail("token_expired_or_invalid_exp");
+    if (typeof claims.nbf === "number" && claims.nbf > now + 60) return fail("token_not_yet_valid");
+    if (typeof claims.iat === "number" && claims.iat > now + 60) return fail("token_issued_in_future");
 
     let keys = await loadJwks(env);
     let jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
@@ -98,7 +101,7 @@ async function verifyBearer(request: Request, env: Env): Promise<AuthClaims | nu
       keys = await loadJwks(env, true);
       jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
     }
-    if (!jwk) return null;
+    if (!jwk) return fail("signing_key_not_found");
 
     const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
     const valid = await crypto.subtle.verify(
@@ -107,9 +110,9 @@ async function verifyBearer(request: Request, env: Env): Promise<AuthClaims | nu
       decodeBase64Url(parts[2]),
       new TextEncoder().encode(parts[0] + "." + parts[1]),
     );
-    return valid ? claims : null;
+    return valid ? claims : fail("signature_invalid");
   } catch {
-    return null;
+    return fail("verifier_exception");
   }
 }
 
@@ -224,8 +227,9 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   }
 
   if (request.method === "POST" && url.pathname === "/v1/session") {
-    const claims = await verifyBearer(request, env);
-    if (!claims) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    let authReason = "unknown";
+    const claims = await verifyBearer(request, env, (reason) => { authReason = reason; });
+    if (!claims) return json({ error: "UNAUTHORIZED", auth_reason: authReason }, 401, corsOrigin);
     try {
       const { user, workspace } = await ensureWorkspace(env, claims);
       return json({
