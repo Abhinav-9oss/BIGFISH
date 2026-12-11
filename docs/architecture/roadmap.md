@@ -90,4 +90,6 @@
 - [x] Persist desktop wallpaper preferences through authenticated cloud settings.
 - [x] Add nested cloud folders, text upload/download, rename and delete controls.
 - [x] Save and restore open-window layout through authenticated desktop settings.
-- [ ] Add more first-party web apps and app lifecycle controls.
+- [x] Add sandboxed Browser app and App Library install/remove controls.
+- [x] Add browser-permission Notifications app and Runtime Manager.
+- [ ] Add further first-party productivity apps and offline app packaging.
