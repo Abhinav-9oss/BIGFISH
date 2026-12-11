@@ -14,15 +14,15 @@ BIGFISH keeps three execution targets behind one provider-neutral runtime interf
 
 The initial NEXUS Browser UI provides:
 
-- A small browser-local file workspace.
-- Save and restore of workspace text files in the current browser's local storage.
+- An authenticated cloud-backed file workspace scoped to the signed-in user.
+- Save and restore of workspace text files through authenticated BIGFISH cloud storage.
 - A JavaScript-only runner in an isolated iframe.
 - A restrictive iframe sandbox and Content Security Policy that blocks network connections and access to the parent origin.
 - A short execution deadline and explicit stop control.
 - Clear runtime labels distinguishing browser-local execution from cloud and device runtimes.
 - An authenticated `GET /v1/runtime/status` capability endpoint; it reports browser JavaScript as available and cloud/device runtimes as not configured/not connected without exposing secrets.
 
-The initial browser runtime is **not Linux**. It cannot run shell commands, install operating-system packages, expose long-lived services, access the host filesystem, or continue running after the browser tab is closed. Browser storage is device/browser-local and is not cloud sync.
+The initial browser runtime is **not Linux**. It cannot run shell commands, install operating-system packages, expose long-lived services, access the host filesystem, or continue running after the browser tab is closed. Workspace source files are stored in the authenticated BIGFISH cloud workspace; JavaScript execution remains local to the current browser tab.
 
 ## Cloud runtime economics
 
@@ -60,7 +60,7 @@ The API must derive the workspace from the verified session, never trust a works
 
 ### NEXUS-1 — Browser workspace foundation
 - [x] Add NEXUS Browser to the authenticated BIGFISH navigation.
-- [x] Add browser-local file editor and local save/restore.
+- [x] Add file editor with authenticated cloud save/restore.
 - [x] Add isolated JavaScript execution with a deadline and stop control.
 - [x] Label limitations and show cloud/device runtime states honestly.
 - [ ] Verify TypeScript build and browser behavior in CI/preview.
