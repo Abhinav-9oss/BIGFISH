@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   AppWindow, Battery, Code2, Cloud, Download, FileText, Folder, FolderPlus, LayoutGrid, Maximize2,
   Minus, Monitor, Pencil, Search, Settings2, Trash2, Upload, Wifi, X,
@@ -332,7 +332,7 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
   }))).sort((a, b) => a.localeCompare(b));
   const visibleFiles = files.filter(file => !file.path.endsWith("/.keep"));
 
-  const createFolder = async (event: React.FormEvent) => {
+  const createFolder = async (event: FormEvent) => {
     event.preventDefault();
     const name = folderName.trim();
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(name)) {
@@ -344,7 +344,7 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
       setError("A folder with that name already exists.");
       return;
     }
-    const ok = await saveSnapshot([...files, { path: marker, content: "" }]);
+    const baseFiles = files.length ? files : [{ path: "README.md", content: "# My NEXUS workspace\\n\\nYour cloud files live here." }];\n    const ok = await saveSnapshot([...baseFiles, { path: marker, content: "" }]);
     if (ok) {
       setFolderName("");
       setShowFolderInput(false);
@@ -419,7 +419,7 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
     URL.revokeObjectURL(url);
   };
 
-  const uploadFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const uploadFiles = async (event: ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files ?? []);
     if (!selected.length) return;
     const next = [...files];
