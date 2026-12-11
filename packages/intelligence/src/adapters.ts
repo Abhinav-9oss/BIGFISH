@@ -88,3 +88,34 @@ export class AnthropicAdapter implements ModelAdapter {
     return { content, inputTokens: inputTokens as number, outputTokens: outputTokens as number, finishReason: result.stop_reason };
   }
 }
+
+
+export interface LocalRuntimeBinding extends WorkersAI {
+  health(): Promise<{ ready: boolean; modelIds: string[]; availableMemoryMb?: number }>;
+}
+
+export class LocalModelRuntimeAdapter implements ModelAdapter {
+  constructor(private readonly runtime: LocalRuntimeBinding, readonly providerId = "bigfish-local-runtime") {}
+
+  async healthCheck() {
+    const health = await this.runtime.health();
+    return {
+      ready: health.ready,
+      modelIds: health.modelIds.filter((id) => typeof id === "string" && id.length > 0),
+      availableMemoryMb: health.availableMemoryMb,
+    };
+  }
+
+  async invoke(modelId: string, messages: IntelligenceMessage[], maxOutputTokens: number) {
+    const health = await this.healthCheck();
+    if (!health.ready || !health.modelIds.includes(modelId)) throw new Error("Requested local model is not ready");
+    if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > 8192) throw new Error("Invalid output token limit");
+    const result = await this.runtime.run(modelId, { messages, max_tokens: maxOutputTokens }) as ProviderResponse;
+    const content = typeof result.response === "string" ? result.response : parseContent(result.content);
+    const inputTokens = result.usage?.input_tokens ?? result.usage?.prompt_tokens;
+    const outputTokens = result.usage?.output_tokens ?? result.usage?.completion_tokens;
+    if (!content) throw new Error("Local runtime returned an empty response");
+    if (!Number.isInteger(inputTokens) || !Number.isInteger(outputTokens)) throw new Error("Local runtime did not return verifiable token usage");
+    return { content, inputTokens: inputTokens as number, outputTokens: outputTokens as number, finishReason: result.stop_reason };
+  }
+}
