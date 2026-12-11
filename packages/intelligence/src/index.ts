@@ -154,7 +154,7 @@ export interface MemoryRecord {
   content: string;
   source: "user_created" | "user_approved_summary" | "system";
   createdAt: string;
-  trainingConsent: false;
+  trainingConsent: boolean;
 }
 
 export function mayUseForTraining(record: MemoryRecord, explicitConsent: boolean): boolean {
