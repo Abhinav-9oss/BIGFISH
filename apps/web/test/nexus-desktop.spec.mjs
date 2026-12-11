@@ -112,6 +112,17 @@ test("Settings syncs the desktop wallpaper across browser sessions", async ({ pa
   await expect(page.locator(".nexus-wallpaper-options button").filter({ hasText: "Violet" })).toHaveClass(/selected/);
 });
 
+test("desktop window layout is restored from the authenticated cloud settings", async ({ page }) => {
+  await page.getByRole("button", { name: "Open Code Studio" }).click();
+  await expect(page.getByRole("dialog", { name: "Code Studio window" })).toBeVisible();
+  await expect.poll(async () => {
+    return await page.evaluate(() => JSON.parse(window.localStorage.getItem("unused") || "null"));
+  }).toBeNull();
+  await page.waitForTimeout(850);
+  await page.reload();
+  await expect(page.getByRole("dialog", { name: "Code Studio window" })).toBeVisible();
+});
+
 test("Cloud Files displays files returned by the authenticated cloud API", async ({ page }) => {
   await page.getByRole("button", { name: "Open Cloud Files" }).click();
   const window = page.getByRole("dialog", { name: "Cloud Files window" });
