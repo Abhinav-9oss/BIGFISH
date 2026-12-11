@@ -258,6 +258,11 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   }
 
   if (url.pathname === "/v1/agent-os/status" && request.method === "GET") {
+    // Reject requests without a bearer token before touching auth services or D1.
+    const authorization = request.headers.get("Authorization") ?? "";
+    if (!authorization.toLowerCase().startsWith("bearer ")) {
+      return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    }
     let session;
     try { session = await requireSession(request, env); } catch {
       return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
