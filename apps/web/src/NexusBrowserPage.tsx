@@ -185,6 +185,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
       });
       const workerSource = [
         "self.onmessage = ({ data }) => {",
+        "  self.postMessage({ type: 'ready' });",
         "  let outputCount = 0;",
         "  const send = (type, value) => { if (type === 'log' || type === 'warn' || type === 'console_error' || type === 'fatal') { if (outputCount >= 80) return; outputCount += 1; } self.postMessage({ type, value: String(value).slice(0, 2000) }); }",
         "  const format = value => { if (typeof value === 'string') return value; try { return JSON.stringify(value); } catch { return String(value); } };",
@@ -213,6 +214,14 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frame.contentWindow || !event.data || event.data.__bigfishNexus !== true) return;
       const line = String(event.data.value ?? "").slice(0, 2000);
+      if (event.data.type === "ready") {
+        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(() => {
+          setOutput(current => [...current, "Execution timed out after 3 seconds."]);
+          finish();
+        }, 3000);
+        return;
+      }
       if (event.data.type === "log" || event.data.type === "warn" || event.data.type === "console_error" || event.data.type === "fatal") {
         setOutput(current => [...current, line].slice(-80));
       }
@@ -235,9 +244,9 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     };
     document.body.appendChild(frame);
     timerRef.current = window.setTimeout(() => {
-      setOutput(current => [...current, "Execution timed out after 3 seconds."]);
+      setOutput(current => [...current, "Execution worker failed to start within 10 seconds."]);
       finish();
-    }, 3000);
+    }, 10000);
   };
 
   const stopExisting = () => {
