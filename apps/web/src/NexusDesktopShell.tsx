@@ -211,7 +211,7 @@ export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: 
     return !query || APP_META[id].title.toLowerCase().includes(query) || APP_META[id].description.toLowerCase().includes(query);
   });
 
-  return <section className={"nexus-desktop-shell nexus-wallpaper-" + wallpaper} aria-label="NEXUS cloud desktop">
+  return <section className={"nexus-desktop-shell nexus-wallpaper-" + wallpaper} aria-label="NEXUS cloud desktop" data-cloud-status={preferenceStatus}>
     <div className="nexus-desktop-topbar">
       <div className="nexus-desktop-brand"><span className="nexus-brand-mark"><AppWindow size={17}/></span><b>NEXUS</b><span>Cloud Desktop</span></div>
       <div className="nexus-desktop-cloud"><Cloud size={14}/> BIGFISH cloud workspace <i/></div>
