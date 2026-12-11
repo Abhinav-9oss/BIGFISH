@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Cpu, LoaderCircle, Play, ShieldCheck, Square } from "lucide-react";
 import { clearExecutionCheckpoint, getExecutionCheckpoint, saveExecutionCheckpoint } from "./compute-store";
+import { registerBrowserComputeNode, sendComputeNodeAction } from "./compute-node-manager";
 
 type DeviceMode = "webgpu" | "wasm";
 type WorkerEvent =
@@ -43,6 +44,33 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "Browser runtime API request failed");
     return data;
   }, [apiBase, token]);
+
+  useEffect(() => {
+    if (!running) return;
+    let cancelled = false;
+    let nodeId = "";
+    let timer: number | null = null;
+    void registerBrowserComputeNode(apiBase, token).then((registeredId) => {
+      if (cancelled) {
+        void sendComputeNodeAction(apiBase, token, registeredId, "pause").catch(() => undefined);
+        return;
+      }
+      nodeId = registeredId;
+      setStatus("Browser compute node registered · local runtime active");
+      timer = window.setInterval(() => {
+        void sendComputeNodeAction(apiBase, token, registeredId, "heartbeat").catch(() => {
+          setError("Compute-node heartbeat failed; this node may appear offline until it reconnects.");
+        });
+      }, 45000);
+    }).catch((registrationError: unknown) => {
+      if (!cancelled) setError(registrationError instanceof Error ? registrationError.message : "Compute node registration failed.");
+    });
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearInterval(timer);
+      if (nodeId) void sendComputeNodeAction(apiBase, token, nodeId, "pause").catch(() => undefined);
+    };
+  }, [apiBase, token, running]);
 
   const stopHeartbeat = () => {
     if (heartbeatRef.current !== null) window.clearInterval(heartbeatRef.current);
