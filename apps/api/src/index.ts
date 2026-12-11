@@ -338,6 +338,57 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
   }
 
+  if (request.method === "GET" && url.pathname === "/v1/memories") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    const rows = await env.DB.prepare(
+      "SELECT id,memory_type,content,metadata_json,source,training_consent,created_at,expires_at FROM memories WHERE workspace_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 100",
+    ).bind(session.membership.workspace_id, session.membership.id).all();
+    return json({ memories: rows.results ?? [] }, 200, corsOrigin);
+  }
+
+  if (request.method === "POST" && url.pathname === "/v1/memories") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    let body: { content?: unknown; memoryType?: unknown; metadata?: unknown; expiresAt?: unknown };
+    try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    const content = typeof body.content === "string" ? body.content.trim() : "";
+    const memoryType = typeof body.memoryType === "string" ? body.memoryType.trim() : "note";
+    const metadata = body.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata) ? JSON.stringify(body.metadata) : "{}";
+    const expiresAt = typeof body.expiresAt === "string" && Number.isFinite(Date.parse(body.expiresAt)) ? new Date(body.expiresAt).toISOString() : null;
+    if (!content || content.length > 4000 || !/^[a-z0-9_-]{1,40}$/i.test(memoryType) || metadata.length > 2000) {
+      return json({ error: "INVALID_MEMORY" }, 400, corsOrigin);
+    }
+    const id = crypto.randomUUID();
+    try {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO memories (id,workspace_id,user_id,scope,memory_type,content,metadata_json,source,training_consent,expires_at) VALUES (?,?,?,'user',?,?,?,'user_created',0,?)")
+          .bind(id, session.membership.workspace_id, session.membership.id, memoryType, content, metadata, expiresAt),
+        env.DB.prepare("INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)")
+          .bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "memory.created", "memory", id),
+      ]);
+      return json({ memory: { id, memoryType, content, metadata, source: "user_created", trainingConsent: false } }, 201, corsOrigin);
+    } catch {
+      return json({ error: "MEMORY_CREATE_FAILED" }, 503, corsOrigin);
+    }
+  }
+
+  if (request.method === "DELETE" && url.pathname.startsWith("/v1/memories/")) {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    const id = decodeURIComponent(url.pathname.slice("/v1/memories/".length));
+    if (!id || id.length > 80) return json({ error: "INVALID_MEMORY_ID" }, 400, corsOrigin);
+    const result = await env.DB.prepare("DELETE FROM memories WHERE id = ? AND workspace_id = ? AND user_id = ? AND scope = 'user'")
+      .bind(id, session.membership.workspace_id, session.membership.id).run();
+    if (!result.meta.changes) return json({ error: "MEMORY_NOT_FOUND" }, 404, corsOrigin);
+    await env.DB.prepare("INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)")
+      .bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "memory.deleted", "memory", id).run();
+    return json({ deleted: true }, 200, corsOrigin);
+  }
+
   if (request.method === "POST" && url.pathname === "/v1/intelligence/requests") {
     return json({
       error: "INTELLIGENCE_NOT_CONFIGURED",
