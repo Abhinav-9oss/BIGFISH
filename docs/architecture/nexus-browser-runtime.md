@@ -20,6 +20,7 @@ The initial NEXUS Browser UI provides:
 - A restrictive iframe sandbox and Content Security Policy that blocks network connections and access to the parent origin.
 - A short execution deadline and explicit stop control.
 - Clear runtime labels distinguishing browser-local execution from cloud and device runtimes.
+- An authenticated `GET /v1/runtime/status` capability endpoint; it reports browser JavaScript as available and cloud/device runtimes as not configured/not connected without exposing secrets.
 
 The initial browser runtime is **not Linux**. It cannot run shell commands, install operating-system packages, expose long-lived services, access the host filesystem, or continue running after the browser tab is closed. Browser storage is device/browser-local and is not cloud sync.
 
@@ -66,7 +67,8 @@ The API must derive the workspace from the verified session, never trust a works
 
 ### NEXUS-2 — Runtime control plane
 - [ ] Define shared runtime and execution contracts.
-- [ ] Add authenticated runtime capability/status APIs.
+- [x] Add authenticated runtime capability/status API (`GET /v1/runtime/status`).
+- [x] Connect NEXUS Browser to the authenticated capability endpoint.
 - [ ] Persist execution records, output references and audit events.
 - [ ] Add per-workspace runtime quotas and cancellation semantics.
 
