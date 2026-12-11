@@ -121,32 +121,31 @@ export function NexusBrowserPage() {
     frameRef.current = frame;
 
     const encodedCode = JSON.stringify(activeFile.content).replace(/</g, "\\u003c");
-    frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; connect-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-src 'none'; form-action 'none'; base-uri 'none'"><script>
+    const runnerHtml = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; connect-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-src 'none'; form-action 'none'; base-uri 'none'"><script>
       const source = ${encodedCode};
-      const send = (type, value) => parent.postMessage({ __bigfishNexus: true, type, value }, "*");
-      const format = value => {
-        if (typeof value === "string") return value;
-        try { return JSON.stringify(value); } catch { return String(value); }
-      };
-      const safeConsole = {
-        log: (...values) => send("log", values.map(format).join(" ")),
-        info: (...values) => send("log", values.map(format).join(" ")),
-        warn: (...values) => send("warn", values.map(format).join(" ")),
-        error: (...values) => send("error", values.map(format).join(" "))
-      };
-      try {
-        const execute = new Function("console", '"use strict"; return (async () => {' + String.fromCharCode(10) + source + String.fromCharCode(10) + '})();');
-        Promise.resolve(execute(safeConsole))
-          .then(() => send("done", "Execution completed."))
-          .catch(error => send("error", error && error.message ? error.message : String(error)));
-      } catch (error) {
-        send("error", error && error.message ? error.message : String(error));
-      }
+      const workerSource = [
+        "self.onmessage = ({ data }) => {",
+        "  const send = (type, value) => self.postMessage({ type, value });",
+        "  const format = value => { if (typeof value === 'string') return value; try { return JSON.stringify(value); } catch { return String(value); } };",
+        "  const safeConsole = { log: (...values) => send('log', values.map(format).join(' ')), info: (...values) => send('log', values.map(format).join(' ')), warn: (...values) => send('warn', values.map(format).join(' ')), error: (...values) => send('error', values.map(format).join(' ')) };",
+        "  try {",
+        "    const execute = new Function('console', '\"use strict\"; return (async () => {' + String.fromCharCode(10) + data.source + String.fromCharCode(10) + '})();');",
+        "    Promise.resolve(execute(safeConsole)).then(() => send('done', 'Execution completed.')).catch(error => send('error', error && error.message ? error.message : String(error)));",
+        "  } catch (error) { send('error', error && error.message ? error.message : String(error)); }",
+        "};"
+      ].join(String.fromCharCode(10));
+      const workerUrl = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
+      const worker = new Worker(workerUrl);
+      URL.revokeObjectURL(workerUrl);
+      worker.onmessage = event => parent.postMessage({ __bigfishNexus: true, ...event.data }, '*');
+      worker.onerror = event => parent.postMessage({ __bigfishNexus: true, type: 'error', value: event.message || 'Worker execution failed.' }, '*');
+      worker.postMessage({ source });
     <\/script>`;
+    frame.src = "data:text/html;charset=utf-8," + encodeURIComponent(runnerHtml);
 
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frame.contentWindow || !event.data || event.data.__bigfishNexus !== true) return;
-      const line = String(event.data.value ?? "");
+      const line = String(event.data.value ?? "").slice(0, 2000);
       if (event.data.type === "log" || event.data.type === "warn" || event.data.type === "error") {
         setOutput(current => [...current, line].slice(-80));
       }
