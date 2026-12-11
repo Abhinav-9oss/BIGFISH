@@ -412,6 +412,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
     try {
+      await env.DB.prepare("UPDATE nexus_executions SET status = 'timed_out',updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE workspace_id = ? AND user_id = ? AND status = 'running' AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')").bind(session.membership.workspace_id, session.membership.id).run();
       const [daily, active, recent] = await Promise.all([
         env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
         env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND status = 'running' AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
