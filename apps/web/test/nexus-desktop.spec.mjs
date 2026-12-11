@@ -217,6 +217,10 @@ test("Settings can export workspace data and require typed confirmation before d
 
 test("Code Studio reserves and records a bounded browser execution", async ({ page }) => {
   const events = [];
+  await page.route("**/mock-api/v1/nexus/files", route => route.fulfill({
+    status: 200, contentType: "application/json",
+    body: JSON.stringify({ files: [{ path: "hello.js", content: 'console.log("Hello from BIGFISH NEXUS!");' }] }),
+  }));
   await page.route("**/mock-api/v1/nexus/executions", async route => {
     const body = route.request().postDataJSON();
     events.push(body.action);
