@@ -437,13 +437,17 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     try {
       await env.DB.prepare("UPDATE nexus_executions SET status = 'timed_out',updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE workspace_id = ? AND user_id = ? AND status = 'running' AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')").bind(session.membership.workspace_id, session.membership.id).run();
       if (action === "start") {
-        const [daily, active] = await Promise.all([
-          env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
-          env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND status = 'running'").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
-        ]);
-        if ((daily?.count ?? 0) >= 30) return json({ error: "NEXUS_DAILY_EXECUTION_LIMIT", message: "The browser runtime allows 30 runs per 24 hours on this workspace." }, 429, corsOrigin);
-        if ((active?.count ?? 0) >= 1) return json({ error: "NEXUS_EXECUTION_ALREADY_RUNNING", message: "Only one browser execution may run at a time." }, 429, corsOrigin);
-        await env.DB.prepare("INSERT INTO nexus_executions (id,workspace_id,user_id,runtime,status) VALUES (?,?,?,'browser_javascript','running')").bind(executionId, session.membership.workspace_id, session.membership.id).run();
+        const inserted = await env.DB.prepare(
+          "INSERT INTO nexus_executions (id,workspace_id,user_id,runtime,status) SELECT ?,?,?,'browser_javascript','running' WHERE (SELECT COUNT(*) FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')) < 30 AND (SELECT COUNT(*) FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND status = 'running' AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')) < 1"
+        ).bind(executionId, session.membership.workspace_id, session.membership.id, session.membership.workspace_id, session.membership.id, session.membership.workspace_id, session.membership.id).run();
+        if (!inserted.meta.changes) {
+          const [daily, active] = await Promise.all([
+            env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
+            env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND status = 'running' AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
+          ]);
+          if ((daily?.count ?? 0) >= 30) return json({ error: "NEXUS_DAILY_EXECUTION_LIMIT", message: "The browser runtime allows 30 runs per 24 hours on this workspace." }, 429, corsOrigin);
+          return json({ error: "NEXUS_EXECUTION_ALREADY_RUNNING", message: "Only one browser execution may run at a time." }, 429, corsOrigin);
+        }
         return json({ accepted: true, executionId, limits: { runsPer24Hours: 30, concurrentRuns: 1, timeoutMs: 3000, maxOutputBytes: 160000 } }, 202, corsOrigin);
       }
       const terminalStatus = action as "completed" | "failed" | "cancelled" | "timed_out";
