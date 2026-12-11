@@ -7,6 +7,8 @@ export interface ClaimedTask {
   attempt_count: number;
   max_attempts: number;
   worker_id: string;
+  delegation_depth: number;
+  parent_task_id: string | null;
 }
 
 export class D1TaskStore {
@@ -17,21 +19,35 @@ export class D1TaskStore {
       throw new Error("Invalid task lease configuration");
     }
 
-    await this.db.prepare(
-      "UPDATE tasks SET status = 'queued', worker_id = NULL, locked_until = NULL, last_error = 'WORKER_LEASE_EXPIRED', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
-      "WHERE workspace_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until <= datetime('now')",
-    ).bind(workspaceId).run();
+    const expired = await this.db.prepare(
+      "SELECT id,attempt_count,max_attempts FROM tasks WHERE workspace_id = ? AND status = 'running' AND locked_until IS NOT NULL AND locked_until <= datetime('now') LIMIT 25",
+    ).bind(workspaceId).all<{id:string;attempt_count:number;max_attempts:number}>();
+    for (const row of expired.results ?? []) {
+      const terminal = row.attempt_count >= row.max_attempts;
+      const updated = await this.db.prepare(
+        "UPDATE tasks SET status = ?, worker_id = NULL, locked_until = NULL, last_error = 'WORKER_LEASE_EXPIRED', scheduled_at = CASE WHEN ? = 'queued' THEN datetime('now','+30 seconds') ELSE NULL END, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND status = 'running' AND locked_until <= datetime('now')",
+      ).bind(terminal ? "failed" : "queued", terminal ? "failed" : "queued", row.id, workspaceId).run();
+      if (updated.meta.changes === 1) {
+        await this.addEvent(workspaceId, row.id, null, terminal ? "task.failed" : "task.lease_expired", {
+          errorCode: "WORKER_LEASE_EXPIRED", retryScheduled: !terminal,
+        });
+      }
+    }
 
     const leaseId = workerId + ":" + crypto.randomUUID();
     const result = await this.db.prepare(
       "UPDATE tasks SET status = 'running', attempt_count = attempt_count + 1, worker_id = ?, locked_until = datetime('now', ?), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
       "WHERE workspace_id = ? AND status = 'queued' AND (scheduled_at IS NULL OR scheduled_at <= datetime('now')) " +
-      "AND id = (SELECT id FROM tasks WHERE workspace_id = ? AND status = 'queued' AND (scheduled_at IS NULL OR scheduled_at <= datetime('now')) ORDER BY priority ASC, created_at ASC LIMIT 1)",
+      "AND (agent_id IS NULL OR EXISTS (SELECT 1 FROM agents a WHERE a.id = tasks.agent_id AND a.workspace_id = tasks.workspace_id AND a.status = 'active')) " +
+      "AND id = (SELECT t.id FROM tasks t WHERE t.workspace_id = ? AND t.status = 'queued' AND (t.scheduled_at IS NULL OR t.scheduled_at <= datetime('now')) " +
+      "AND (t.agent_id IS NULL OR EXISTS (SELECT 1 FROM agents a WHERE a.id = t.agent_id AND a.workspace_id = t.workspace_id AND a.status = 'active')) " +
+      "AND (t.agent_id IS NULL OR (SELECT COUNT(*) FROM tasks running WHERE running.workspace_id = t.workspace_id AND running.agent_id = t.agent_id AND running.status = 'running' AND (running.locked_until IS NULL OR running.locked_until > datetime('now'))) < COALESCE((SELECT CAST(json_extract(a.configuration_json,'$.maxConcurrency') AS INTEGER) FROM agents a WHERE a.id = t.agent_id AND a.workspace_id = t.workspace_id),1)) " +
+      "ORDER BY t.priority ASC, t.created_at ASC LIMIT 1)",
     ).bind(leaseId, "+" + leaseSeconds + " seconds", workspaceId, workspaceId).run();
 
     if (result.meta.changes !== 1) return null;
     const task = await this.db.prepare(
-      "SELECT id,workspace_id,agent_id,title,input_json,attempt_count,max_attempts,worker_id FROM tasks WHERE workspace_id = ? AND worker_id = ? AND status = 'running' ORDER BY updated_at DESC LIMIT 1",
+      "SELECT id,workspace_id,agent_id,title,input_json,attempt_count,max_attempts,worker_id,delegation_depth,parent_task_id FROM tasks WHERE workspace_id = ? AND worker_id = ? AND status = 'running' ORDER BY updated_at DESC LIMIT 1",
     ).bind(workspaceId, leaseId).first<ClaimedTask>();
     if (!task) return null;
 
@@ -65,6 +81,30 @@ export class D1TaskStore {
       workerId: task.worker_id, errorCode: safeCode, nextAttempt: nextStatus === "queued" ? task.attempt_count + 1 : null,
     });
     return nextStatus === "queued" ? "retry_scheduled" : "failed";
+  }
+
+  async createDelegated(parent: ClaimedTask, agentId: string, title: string, instructions: string, delegationKey: string): Promise<string | null> {
+    if (parent.delegation_depth >= 3 || !title.trim() || title.length > 160 || instructions.length > 8000 || !delegationKey) return null;
+    const id = crypto.randomUUID();
+    const inputJson = JSON.stringify({ instructions });
+    const inserted = await this.db.prepare(
+      "INSERT OR IGNORE INTO tasks (id,workspace_id,agent_id,title,input_json,priority,parent_task_id,delegated_by_agent_id,delegation_depth,delegation_key) " +
+      "SELECT ?,?,?,?,?,?, ?,?,?,? WHERE EXISTS (SELECT 1 FROM agents WHERE id = ? AND workspace_id = ? AND status = 'active')",
+    ).bind(
+      id, parent.workspace_id, agentId, title.trim(), inputJson, 2,
+      parent.id, parent.agent_id, parent.delegation_depth + 1, delegationKey,
+      agentId, parent.workspace_id,
+    ).run();
+    if (inserted.meta.changes === 1) {
+      await this.addEvent(parent.workspace_id, id, null, "task.delegated", {
+        parentTaskId: parent.id, delegatedByAgentId: parent.agent_id,
+      });
+      return id;
+    }
+    const existing = await this.db.prepare(
+      "SELECT id FROM tasks WHERE workspace_id = ? AND parent_task_id = ? AND delegation_key = ? LIMIT 1",
+    ).bind(parent.workspace_id, parent.id, delegationKey).first<{id:string}>();
+    return existing?.id ?? null;
   }
 
   async cancel(workspaceId: string, taskId: string, actorId: string): Promise<boolean> {
