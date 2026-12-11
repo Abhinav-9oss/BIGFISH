@@ -76,6 +76,51 @@ class HttpLocalRuntime {
   }
 }
 
+async function recordRuntimeHeartbeat(
+  db: D1Database,
+  status: string,
+  modelId: string | null,
+  ready: boolean,
+  memoryMb: number | null,
+  errorCode: string | null,
+): Promise<void> {
+  await db.prepare(
+    "INSERT INTO agent_runtime_heartbeats (id,status,model_id,model_ready,available_memory_mb,last_checked_at,last_error_code) VALUES ('primary',?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?) " +
+    "ON CONFLICT(id) DO UPDATE SET status=excluded.status,model_id=excluded.model_id,model_ready=excluded.model_ready,available_memory_mb=excluded.available_memory_mb,last_checked_at=excluded.last_checked_at,last_error_code=excluded.last_error_code",
+  ).bind(status, modelId, ready ? 1 : 0, memoryMb, errorCode).run();
+}
+
+async function enqueueDueSchedules(db: D1Database): Promise<number> {
+  const due = await db.prepare(
+    "SELECT s.id,s.workspace_id,s.agent_id,s.title,s.input_json,s.interval_minutes,s.next_run_at " +
+    "FROM agent_schedules s JOIN agents a ON a.id=s.agent_id AND a.workspace_id=s.workspace_id " +
+    "WHERE s.status='active' AND s.next_run_at <= datetime('now') AND a.status='active' " +
+    "AND COALESCE(json_extract(a.configuration_json,'$.allowScheduling'),0)=1 " +
+    "ORDER BY s.next_run_at ASC LIMIT 10",
+  ).all<{id:string;workspace_id:string;agent_id:string;title:string;input_json:string;interval_minutes:number;next_run_at:string}>();
+  let created = 0;
+  for (const schedule of due.results ?? []) {
+    const taskId = crypto.randomUUID();
+    const marker = new Date().toISOString();
+    const batch = await db.batch([
+      db.prepare(
+        "UPDATE agent_schedules SET last_run_at=?,next_run_at=datetime('now','+' || interval_minutes || ' minutes'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
+        "WHERE id=? AND status='active' AND next_run_at=?",
+      ).bind(marker, schedule.id, schedule.next_run_at),
+      db.prepare(
+        "INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority,schedule_id) " +
+        "SELECT ?,?,?,?,?,3,? WHERE EXISTS (SELECT 1 FROM agent_schedules WHERE id=? AND status='active' AND last_run_at=?)",
+      ).bind(taskId, schedule.workspace_id, schedule.agent_id, schedule.title, schedule.input_json, schedule.id, schedule.id, marker),
+      db.prepare(
+        "INSERT INTO task_events (id,workspace_id,task_id,event_type,payload_json) " +
+        "SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM tasks WHERE id=?)",
+      ).bind(crypto.randomUUID(), schedule.workspace_id, taskId, "task.schedule_triggered", JSON.stringify({scheduleId:schedule.id}), taskId),
+    ]);
+    if ((batch[1] as {meta:{changes:number}}).meta.changes === 1) created += 1;
+  }
+  return created;
+}
+
 /**
  * Processes a small, bounded number of queued workspaces per scheduled run.
  * It deliberately does nothing until an operator configures a self-hosted
@@ -84,16 +129,33 @@ class HttpLocalRuntime {
 export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
   status: "disabled" | "runtime_unavailable" | "idle" | "processed";
   processed?: number;
+  schedulesEnqueued?: number;
 }> {
+  const schedulesEnqueued = await enqueueDueSchedules(env.DB);
   const runtimeUrl = env.LOCAL_RUNTIME_URL?.trim();
   const runtimeToken = env.LOCAL_RUNTIME_TOKEN?.trim();
   const modelId = env.LOCAL_MODEL_ID?.trim();
-  if (!runtimeUrl || !runtimeToken || !modelId) return { status: "disabled" };
+  if (!runtimeUrl || !runtimeToken || !modelId) {
+    await recordRuntimeHeartbeat(env.DB, "not_configured", modelId || null, false, null, "RUNTIME_CONFIG_MISSING");
+    return { status: "disabled", schedulesEnqueued };
+  }
 
-  const runtime = new HttpLocalRuntime(runtimeUrl, runtimeToken);
-  const adapter = new LocalModelRuntimeAdapter(runtime);
-  const health = await adapter.healthCheck();
-  if (!health.ready || !health.modelIds.includes(modelId)) return { status: "runtime_unavailable" };
+  let runtime: HttpLocalRuntime;
+  let adapter: LocalModelRuntimeAdapter;
+  let health: Awaited<ReturnType<LocalModelRuntimeAdapter["healthCheck"]>>;
+  try {
+    runtime = new HttpLocalRuntime(runtimeUrl, runtimeToken);
+    adapter = new LocalModelRuntimeAdapter(runtime);
+    health = await adapter.healthCheck();
+  } catch {
+    await recordRuntimeHeartbeat(env.DB, "offline", modelId, false, null, "RUNTIME_HEALTH_CHECK_FAILED");
+    return { status: "runtime_unavailable", schedulesEnqueued };
+  }
+  if (!health.ready || !health.modelIds.includes(modelId)) {
+    await recordRuntimeHeartbeat(env.DB, "model_unavailable", modelId, false, health.availableMemoryMb ?? null, "MODEL_NOT_READY");
+    return { status: "runtime_unavailable", schedulesEnqueued };
+  }
+  await recordRuntimeHeartbeat(env.DB, "ready", modelId, true, health.availableMemoryMb ?? null, null);
 
   const workspaces = await env.DB.prepare(
     "SELECT workspace_id FROM tasks WHERE status = 'queued' " +
@@ -107,16 +169,27 @@ export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
   const tasks = new D1TaskStore(env.DB);
   const agents = {
     async get(workspaceId: string, agentId: string) {
-      return env.DB.prepare(
-        "SELECT id,workspace_id AS workspaceId,name,description,role,status FROM agents WHERE id = ? AND workspace_id = ? LIMIT 1",
+      const row = await env.DB.prepare(
+        "SELECT id,workspace_id AS workspaceId,name,description,role,status,configuration_json FROM agents WHERE id = ? AND workspace_id = ? LIMIT 1",
       ).bind(agentId, workspaceId).first<{
-        id: string;
-        workspaceId: string;
-        name: string;
-        description: string;
-        role: string;
-        status: "draft" | "active" | "paused";
+        id: string; workspaceId: string; name: string; description: string; role: string;
+        status: string; configuration_json: string;
       }>();
+      if (!row || (row.status !== "draft" && row.status !== "active" && row.status !== "paused")) return null;
+      let config: Record<string, unknown> = {};
+      try { config = JSON.parse(row.configuration_json) as Record<string, unknown>; } catch { /* use safe defaults */ }
+      return {
+        id: row.id, workspaceId: row.workspaceId, name: row.name, description: row.description,
+        role: row.role, status: row.status as "draft" | "active" | "paused",
+        managerAgentId: typeof config.managerAgentId === "string" ? config.managerAgentId : null,
+        allowDelegation: config.allowDelegation === true,
+      };
+    },
+    async listDirectReports(workspaceId: string, managerAgentId: string) {
+      const rows = await env.DB.prepare(
+        "SELECT id,name FROM agents WHERE workspace_id=? AND status='active' AND json_extract(configuration_json,'$.managerAgentId')=? ORDER BY created_at ASC LIMIT 20",
+      ).bind(workspaceId, managerAgentId).all<{id:string;name:string}>();
+      return rows.results ?? [];
     },
   };
   const models = {
@@ -155,5 +228,5 @@ export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
     const outcome = await engine.executeNext(workspaceId, "scheduled-" + crypto.randomUUID());
     if (outcome.status !== "idle") processed += 1;
   }
-  return { status: processed > 0 ? "processed" : "idle", processed };
+  return { status: processed > 0 ? "processed" : "idle", processed, schedulesEnqueued };
 }

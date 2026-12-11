@@ -1,0 +1,50 @@
+name: BIGFISH Production API Deployment
+
+on:
+  push:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bigfish-production-api
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Validate deployment credentials
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN GitHub Actions secret"; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID GitHub Actions secret"; exit 1; }
+      - name: Install dependencies
+        run: npm install
+      - name: Verify source before production changes
+        run: |
+          npm run typecheck
+          npm run build
+          npm run test
+          node --check apps/runtime/server.mjs
+          node --test apps/runtime/server.test.mjs
+      - name: Apply additive D1 migrations before Worker deployment
+        run: npx wrangler d1 migrations apply bigfish-db --remote --config apps/api/wrangler.toml
+      - name: Deploy BIGFISH API Worker
+        run: npx wrangler deploy --config apps/api/wrangler.toml
+      - name: Verify production API after deployment
+        run: |
+          curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/health
+          curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/v1/status | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(v.platform!=='BIGFISH'||v.services?.persistence!=='online')process.exit(1);console.log('BIGFISH API and persistence are healthy')})"
+          agent_os_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/agent-os/status)
+          test "$agent_os_status" = "401"

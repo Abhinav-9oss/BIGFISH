@@ -1,5 +1,6 @@
 name: BIGFISH CI
 on:
+  workflow_dispatch:
   push:
     branches: ["main", "master"]
   pull_request:
@@ -14,7 +15,42 @@ jobs:
       - run: npm install
       - run: npm run typecheck
       - run: npm run build
+      - name: Bundle Cloudflare Worker without deploying
+        run: npx wrangler deploy --dry-run --outdir /tmp/bigfish-worker --config apps/api/wrangler.toml
       - run: npm run test
+      - name: Validate local runtime bridge syntax
+        run: node --check apps/runtime/server.mjs
+      - name: Test local runtime request validation and concurrency
+        run: node --test apps/runtime/server.test.mjs
+      - name: Validate Agent OS D1 migrations
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          db = sqlite3.connect(":memory:")
+          db.execute("PRAGMA foreign_keys = ON")
+          migration_dir = Path("apps/api/migrations")
+          migrations = sorted(migration_dir.glob("*.sql"))
+          assert migrations, "No D1 migrations found"
+          for migration in migrations:
+              db.executescript(migration.read_text())
+              print(f"Applied {migration.name}")
+          tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+          assert {"workspaces", "users", "projects", "agents", "tasks", "memories",
+                  "global_chat_messages", "global_chat_reports", "usage_budgets",
+                  "usage_reservations", "task_events", "agent_schedules",
+                  "agent_runtime_heartbeats"} <= tables
+          task_columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
+          assert {"attempt_count", "max_attempts", "scheduled_at", "locked_until",
+                  "worker_id", "last_error", "parent_task_id", "delegated_by_agent_id",
+                  "delegation_depth", "delegation_key", "schedule_id"} <= task_columns
+          memory_columns = {row[1] for row in db.execute("PRAGMA table_info(memories)")}
+          assert {"source", "training_consent"} <= memory_columns
+          usage_columns = {row[1] for row in db.execute("PRAGMA table_info(usage_records)")}
+          assert {"actual_cost_usd", "reservation_id"} <= usage_columns
+          assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+          print(f"Validated complete D1 migration chain ({len(migrations)} files)")
+          PY
       - name: Smoke test deployed API and AUTHCORE
         run: |
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/health
