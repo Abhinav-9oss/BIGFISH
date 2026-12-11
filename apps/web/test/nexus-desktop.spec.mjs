@@ -29,6 +29,14 @@ test.beforeEach(async ({ page }) => {
     }
     await route.fulfill({ status: 405, body: "Method not allowed" });
   });
+  await page.route("**/mock-api/v1/nexus/executions", async route => {
+    const body = route.request().postDataJSON();
+    await route.fulfill({
+      status: body.action === "start" ? 202 : 200,
+      contentType: "application/json",
+      body: JSON.stringify({ accepted: true, executionId: body.executionId, status: body.action }),
+    });
+  });
   await page.route("**/mock-api/v1/nexus/files", async route => {
     if (route.request().method() === "GET") {
       await route.fulfill({
@@ -154,4 +162,50 @@ test("Cloud Files creates a folder and syncs it to the authenticated workspace",
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.locator(".nexus-cloud-file").filter({ hasText: "Projects/" })).toBeVisible();
   expect(savedFiles).toContainEqual({ path: "Projects/.keep", content: "" });
+});
+
+
+test("App Library installs and removes optional apps with cloud session sync", async ({ page }) => {
+  const saved = page.waitForRequest(request => {
+    if (!request.url().includes("/mock-api/v1/nexus/settings") || request.method() !== "PUT") return false;
+    try { return request.postDataJSON().desktopState?.installedApps?.includes("notifications") === true; } catch { return false; }
+  });
+  await page.getByRole("button", { name: "Open App Library" }).click();
+  const notifications = page.locator(".nexus-library-item").filter({ hasText: "Notifications" });
+  await notifications.getByRole("button", { name: "Install" }).click();
+  await saved;
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Open Notifications" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Open App Library" }).click();
+  await page.locator(".nexus-library-item").filter({ hasText: "Notifications" }).getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByRole("button", { name: "Open Notifications" })).toHaveCount(0);
+});
+
+test("Browser app rejects unsafe schemes and accepts normal web addresses", async ({ page }) => {
+  await page.getByRole("button", { name: "Open Browser" }).click();
+  await page.getByLabel("Web address").fill("javascript:alert(1)");
+  await page.getByRole("button", { name: "Go" }).click();
+  await expect(page.getByRole("alert")).toContainText("Only HTTP and HTTPS");
+  await page.getByLabel("Web address").fill("example.com");
+  await page.getByRole("button", { name: "Go" }).click();
+  await expect(page.getByTitle("NEXUS protected browser view")).toHaveAttribute("src", "https://example.com/");
+});
+
+test("Settings can export workspace data and require typed confirmation before deletion", async ({ page }) => {
+  await page.route("**/mock-api/v1/nexus/export", route => route.fulfill({
+    status: 200, contentType: "application/json", body: JSON.stringify({ schemaVersion: 1, files: [] }),
+  }));
+  let deletionRequested = false;
+  await page.route("**/mock-api/v1/nexus/workspace", async route => {
+    deletionRequested = route.request().method() === "DELETE";
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ deleted: true }) });
+  });
+  await page.getByRole("button", { name: "Open Settings" }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export workspace" }).click();
+  await download;
+  page.once("dialog", dialog => dialog.accept("DELETE"));
+  await page.getByRole("button", { name: "Delete NEXUS data" }).click();
+  await expect.poll(() => deletionRequested).toBe(true);
 });
