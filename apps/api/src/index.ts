@@ -1,4 +1,5 @@
 import { runAgentWorker } from "./agent-worker.js";
+import type { RuntimeStatusResponse } from "@bigfish/contracts";
 
 interface Env {
   DB: D1Database;
@@ -255,6 +256,51 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       user: { id: session.membership.id, email: session.membership.email, displayName: session.membership.display_name },
       workspace: { id: session.membership.workspace_id, role: session.membership.role },
     }, 200, corsOrigin);
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/runtime/status") {
+    let authReason = "unknown";
+    const claims = await verifyBearer(request, env, (reason) => { authReason = reason; });
+    if (!claims) {
+      const verifierUnavailable = ["auth_config_missing", "jwks_unavailable", "signature_verifier_unavailable", "verifier_exception"].includes(authReason);
+      return verifierUnavailable
+        ? json({ error: "AUTH_VERIFIER_UNAVAILABLE" }, 503, corsOrigin)
+        : json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    }
+
+    let membership;
+    try {
+      membership = await env.DB.prepare(
+        "SELECT workspace_id, role FROM workspace_members WHERE user_id = ? AND workspace_id = ?",
+      ).bind(claims.sub, workspaceIdFor(claims.sub)).first<{ workspace_id: string; role: string }>();
+    } catch {
+      return json({ error: "WORKSPACE_LOOKUP_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!membership) return json({ error: "WORKSPACE_ACCESS_DENIED" }, 403, corsOrigin);
+
+    const status: RuntimeStatusResponse = {
+      workspaceId: membership.workspace_id,
+      runtimes: {
+        browserJavaScript: {
+          status: "available",
+          scope: "current_browser_tab",
+          capabilities: ["javascript"],
+          limitations: ["no_shell", "no_background_processes", "no_host_filesystem", "no_network", "no_cloud_sync"],
+        },
+        cloudLinux: {
+          status: "not_configured",
+          capabilities: [],
+          reason: "No isolated cloud execution provider is configured.",
+        },
+        deviceRuntime: {
+          status: "not_connected",
+          capabilities: [],
+          reason: "No administrator-approved local device connector is paired.",
+        },
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    return json(status, 200, corsOrigin);
   }
 
   if (url.pathname === "/v1/projects" && request.method === "GET") {
