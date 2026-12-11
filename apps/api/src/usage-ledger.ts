@@ -1,0 +1,60 @@
+import type { ModelDescriptor, UsageLedger } from "@bigfish/intelligence";
+
+export class D1UsageLedger implements UsageLedger {
+  constructor(private readonly db: D1Database) {}
+
+  async getWorkspaceUsage(workspaceId: string): Promise<{ spendTodayUsd: number }> {
+    const row = await this.db.prepare(
+      "SELECT COALESCE(SUM(actual_cost_usd),0) AS spend FROM usage_records WHERE workspace_id = ? AND date(created_at) = date('now')",
+    ).bind(workspaceId).first<{ spend: number }>();
+    return { spendTodayUsd: Number(row?.spend ?? 0) };
+  }
+
+  async reserve(workspaceId: string, reservationId: string, maximumCostUsd: number): Promise<boolean> {
+    if (!Number.isFinite(maximumCostUsd) || maximumCostUsd < 0) return false;
+    const result = await this.db.prepare(
+      "INSERT INTO usage_reservations (id,workspace_id,reserved_usd,status) " +
+      "SELECT ?,?,?,'reserved' WHERE EXISTS (" +
+      "SELECT 1 FROM usage_budgets b WHERE b.workspace_id = ? AND b.enabled = 1 " +
+      "AND ? <= b.per_request_limit_usd " +
+      "AND COALESCE((SELECT SUM(actual_cost_usd) FROM usage_records WHERE workspace_id = ? AND date(created_at) = date('now')),0) " +
+      "+ COALESCE((SELECT SUM(reserved_usd) FROM usage_reservations WHERE workspace_id = ? AND status = 'reserved' AND date(created_at) = date('now')),0) " +
+      "+ ? <= b.daily_limit_usd)",
+    ).bind(
+      reservationId, workspaceId, maximumCostUsd,
+      workspaceId, maximumCostUsd, workspaceId, workspaceId, maximumCostUsd,
+    ).run();
+    return result.meta.changes === 1;
+  }
+
+  async settle(
+    workspaceId: string,
+    reservationId: string,
+    model: ModelDescriptor,
+    inputTokens: number,
+    outputTokens: number,
+    actualCostUsd: number,
+  ): Promise<void> {
+    if (!Number.isFinite(actualCostUsd) || actualCostUsd < 0) throw new Error("Invalid actual provider cost");
+    const usageId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    await this.db.batch([
+      this.db.prepare(
+        "UPDATE usage_reservations SET status = 'settled', actual_cost_usd = ?, settled_at = ? WHERE id = ? AND workspace_id = ? AND status = 'reserved'",
+      ).bind(actualCostUsd, now, reservationId, workspaceId),
+      this.db.prepare(
+        "INSERT OR IGNORE INTO usage_records (id,workspace_id,provider,model,input_tokens,output_tokens,estimated_cost_usd,actual_cost_usd,reservation_id) " +
+        "SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM usage_reservations WHERE id = ? AND workspace_id = ? AND status = 'settled')",
+      ).bind(
+        usageId, workspaceId, model.providerId, model.modelId, inputTokens, outputTokens,
+        actualCostUsd, actualCostUsd, reservationId, reservationId, workspaceId,
+      ),
+    ]);
+  }
+
+  async release(workspaceId: string, reservationId: string): Promise<void> {
+    await this.db.prepare(
+      "UPDATE usage_reservations SET status = 'released', settled_at = ? WHERE id = ? AND workspace_id = ? AND status = 'reserved'",
+    ).bind(new Date().toISOString(), reservationId, workspaceId).run();
+  }
+}
