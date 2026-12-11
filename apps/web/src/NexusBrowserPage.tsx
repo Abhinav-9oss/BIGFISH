@@ -39,6 +39,7 @@ export function NexusBrowserPage() {
   const [running, setRunning] = useState(false);
   const [saved, setSaved] = useState(true);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const messageHandlerRef = useRef<((event: MessageEvent) => void) | null>(null);
   const timerRef = useRef<number | null>(null);
   const activeFile = useMemo(() => files.find(file => file.path === selectedPath) ?? files[0], [files, selectedPath]);
 
@@ -52,6 +53,7 @@ export function NexusBrowserPage() {
 
   useEffect(() => () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    if (messageHandlerRef.current) window.removeEventListener("message", messageHandlerRef.current);
     frameRef.current?.remove();
   }, []);
 
@@ -96,6 +98,8 @@ export function NexusBrowserPage() {
     timerRef.current = null;
     frameRef.current?.remove();
     frameRef.current = null;
+    if (messageHandlerRef.current) window.removeEventListener("message", messageHandlerRef.current);
+    messageHandlerRef.current = null;
     setRunning(false);
     setOutput(current => [...current, "Execution stopped."]);
   };
@@ -131,7 +135,7 @@ export function NexusBrowserPage() {
         error: (...values) => send("error", values.map(format).join(" "))
       };
       try {
-        const execute = new Function("console", '"use strict"; return (async () => {\\n' + source + '\\n})();');
+        const execute = new Function("console", '"use strict"; return (async () => {' + String.fromCharCode(10) + source + String.fromCharCode(10) + '})();');
         Promise.resolve(execute(safeConsole))
           .then(() => send("done", "Execution completed."))
           .catch(error => send("error", error && error.message ? error.message : String(error)));
@@ -150,12 +154,14 @@ export function NexusBrowserPage() {
     };
     const finish = () => {
       window.removeEventListener("message", onMessage);
+      if (messageHandlerRef.current === onMessage) messageHandlerRef.current = null;
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       timerRef.current = null;
       frame.remove();
       if (frameRef.current === frame) frameRef.current = null;
       setRunning(false);
     };
+    messageHandlerRef.current = onMessage;
     window.addEventListener("message", onMessage);
     frame.onload = () => {
       // The iframe is deliberately isolated from the parent origin and network.
@@ -169,6 +175,9 @@ export function NexusBrowserPage() {
 
   const stopExisting = () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = null;
+    if (messageHandlerRef.current) window.removeEventListener("message", messageHandlerRef.current);
+    messageHandlerRef.current = null;
     frameRef.current?.remove();
     frameRef.current = null;
     setRunning(false);
