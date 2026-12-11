@@ -12,6 +12,8 @@ export class D1UsageLedger implements UsageLedger {
 
   async reserve(workspaceId: string, reservationId: string, maximumCostUsd: number): Promise<boolean> {
     if (!Number.isFinite(maximumCostUsd) || maximumCostUsd < 0) return false;
+    await this.db.prepare("UPDATE usage_reservations SET status = 'released', settled_at = ? WHERE workspace_id = ? AND status = 'reserved' AND created_at < datetime('now','-15 minutes')")
+      .bind(new Date().toISOString(), workspaceId).run();
     const result = await this.db.prepare(
       "INSERT INTO usage_reservations (id,workspace_id,reserved_usd,status) " +
       "SELECT ?,?,?,'reserved' WHERE EXISTS (" +
@@ -49,6 +51,9 @@ export class D1UsageLedger implements UsageLedger {
         usageId, workspaceId, model.providerId, model.modelId, inputTokens, outputTokens,
         actualCostUsd, actualCostUsd, reservationId, reservationId, workspaceId,
       ),
+      this.db.prepare(
+        "UPDATE usage_budgets SET enabled = 0, updated_at = ? WHERE workspace_id = ? AND EXISTS (SELECT 1 FROM usage_reservations WHERE id = ? AND workspace_id = ? AND actual_cost_usd > reserved_usd)",
+      ).bind(now, workspaceId, reservationId, workspaceId),
     ]);
   }
 
