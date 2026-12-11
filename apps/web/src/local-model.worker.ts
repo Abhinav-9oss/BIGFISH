@@ -1,4 +1,7 @@
-import { pipeline } from "@huggingface/transformers";
+import { env, pipeline } from "@huggingface/transformers";
+
+env.allowRemoteModels = true;
+env.useBrowserCache = true;
 
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 type DeviceMode = "webgpu" | "wasm";
@@ -26,7 +29,7 @@ scope.onmessage = async (event) => {
           type: "progress",
           status: typeof info.status === "string" ? info.status : "Downloading model",
           file: typeof info.file === "string" ? info.file : "",
-          progress: typeof info.progress === "number" ? info.progress : null,
+          progress: typeof info.progress === "number" ? info.progress / 100 : null,
         });
       };
       const options = request.device === "webgpu"
