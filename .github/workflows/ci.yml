@@ -26,14 +26,27 @@ jobs:
           from pathlib import Path
           db = sqlite3.connect(":memory:")
           db.execute("PRAGMA foreign_keys = ON")
-          for name in ["0001_initial.sql", "0004_task_execution_state.sql", "0005_agent_os_execution.sql"]:
-              db.executescript((Path("apps/api/migrations") / name).read_text())
+          migration_dir = Path("apps/api/migrations")
+          migrations = sorted(migration_dir.glob("*.sql"))
+          assert migrations, "No D1 migrations found"
+          for migration in migrations:
+              db.executescript(migration.read_text())
+              print(f"Applied {migration.name}")
           tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-          assert "agent_schedules" in tables
-          assert "agent_runtime_heartbeats" in tables
-          columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
-          assert {"parent_task_id", "delegated_by_agent_id", "delegation_depth", "delegation_key", "schedule_id"} <= columns
-          print("Agent OS migration schema validated")
+          assert {"workspaces", "users", "projects", "agents", "tasks", "memories",
+                  "global_chat_messages", "global_chat_reports", "usage_budgets",
+                  "usage_reservations", "task_events", "agent_schedules",
+                  "agent_runtime_heartbeats"} <= tables
+          task_columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
+          assert {"attempt_count", "max_attempts", "scheduled_at", "locked_until",
+                  "worker_id", "last_error", "parent_task_id", "delegated_by_agent_id",
+                  "delegation_depth", "delegation_key", "schedule_id"} <= task_columns
+          memory_columns = {row[1] for row in db.execute("PRAGMA table_info(memories)")}
+          assert {"source", "training_consent"} <= memory_columns
+          usage_columns = {row[1] for row in db.execute("PRAGMA table_info(usage_records)")}
+          assert {"actual_cost_usd", "reservation_id"} <= usage_columns
+          assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+          print(f"Validated complete D1 migration chain ({len(migrations)} files)")
           PY
       - name: Smoke test deployed API and AUTHCORE
         run: |
