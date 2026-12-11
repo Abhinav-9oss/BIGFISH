@@ -560,7 +560,12 @@ function BrowserApp() {
     event.preventDefault();
     let candidate = address.trim();
     if (!candidate) return;
-    if (!candidate.toLowerCase().startsWith("http://") && !candidate.toLowerCase().startsWith("https://")) candidate = "https://" + candidate;
+    const lowerCandidate = candidate.toLowerCase();
+    if (lowerCandidate.startsWith("javascript:") || lowerCandidate.startsWith("data:") || lowerCandidate.startsWith("file:") || lowerCandidate.startsWith("vbscript:")) {
+      setError("Only HTTP and HTTPS addresses are supported.");
+      return;
+    }
+    if (!lowerCandidate.startsWith("http://") && !lowerCandidate.startsWith("https://")) candidate = "https://" + candidate;
     try {
       const parsed = new URL(candidate);
       if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Only HTTP and HTTPS addresses are supported.");
