@@ -8,8 +8,10 @@ const DEFAULT_FILES: WorkspaceFile[] = [
   { path: "README.md", content: "# My NEXUS workspace\n\nYour files are saved to your BIGFISH cloud workspace when you press Save.\n\nThe local JavaScript runner is a limited browser sandbox, not a Linux terminal." }
 ];
 
-function validateFiles(value: unknown): WorkspaceFile[] {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 30) return DEFAULT_FILES;
+const LEGACY_STORAGE_KEY = "bigfish.nexus.workspace.v1";
+
+function parseFiles(value: unknown): WorkspaceFile[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 30) return null;
   const files: WorkspaceFile[] = [];
   const seenPaths = new Set<string>();
   for (const item of value) {
@@ -20,7 +22,20 @@ function validateFiles(value: unknown): WorkspaceFile[] {
     seenPaths.add(path);
     files.push({ path, content: file.content });
   }
-  return files.length ? files : DEFAULT_FILES;
+  return files.length ? files : null;
+}
+
+function validateFiles(value: unknown): WorkspaceFile[] {
+  return parseFiles(value) ?? DEFAULT_FILES;
+}
+
+function readLegacyFiles(workspaceId: string): WorkspaceFile[] | null {
+  try {
+    const raw = window.localStorage.getItem(LEGACY_STORAGE_KEY + "." + encodeURIComponent(workspaceId));
+    return raw ? parseFiles(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
 }
 
 type RuntimeUiStatus = RuntimeAvailability | "loading";
@@ -72,12 +87,17 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
         if (!filesResponse.ok) throw new Error(filesResponse.status === 401 ? "Your session needs to be refreshed." : "Your cloud files are temporarily unavailable.");
         const cloudData = await filesResponse.json() as { files?: unknown };
         if (controller.signal.aborted) return;
-        const restored = validateFiles(cloudData.files);
+        const hasCloudFiles = Array.isArray(cloudData.files) && cloudData.files.length > 0;
+        const legacyFiles = hasCloudFiles ? null : readLegacyFiles(data.workspaceId);
+        const restored = hasCloudFiles ? validateFiles(cloudData.files) : legacyFiles ?? DEFAULT_FILES;
         setWorkspaceId(data.workspaceId);
         setFiles(restored);
         setSelectedPath(restored[0].path);
-        setSaved(Array.isArray(cloudData.files) && cloudData.files.length > 0);
+        setSaved(hasCloudFiles);
         setWorkspaceLoading(false);
+        setOutput(legacyFiles
+          ? ["Older browser-saved files were found.", "Press Save to move them into your BIGFISH cloud workspace."]
+          : ["NEXUS cloud workspace ready.", "Your saved files are loaded from BIGFISH cloud storage."]);
         setRuntimeStatus(data.runtimes ?? {});
         setRuntimeStatusMessage("Cloud workspace and runtime capabilities are up to date.");
       })
