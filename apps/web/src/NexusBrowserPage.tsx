@@ -190,7 +190,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
         activeWorker.onerror = event => parent.postMessage({ __bigfishNexus: true, type: 'fatal', value: event.message || 'Worker execution failed.' }, '*');
         activeWorker.postMessage({ source });
       } catch (error) {
-        parent.postMessage({ __bigfishNexus: true, type: 'error', value: error && error.message ? error.message : 'Browser worker is unavailable.' }, '*');
+        parent.postMessage({ __bigfishNexus: true, type: 'fatal', value: error && error.message ? error.message : 'Browser worker is unavailable.' }, '*');
       }
     <\/script>`;
     frame.src = "data:text/html;charset=utf-8," + encodeURIComponent(runnerHtml);
