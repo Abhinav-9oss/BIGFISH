@@ -24,6 +24,15 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByLabel("Code editor")).toBeEnabled();
 });
 
+test("serves the isolated worker with a network-blocking CSP", async ({ page }) => {
+  const response = await page.request.get("/nexus-worker.js");
+  expect(response.ok()).toBeTruthy();
+  const policy = response.headers()["content-security-policy"] ?? "";
+  expect(policy).toContain("script-src 'unsafe-eval'");
+  expect(policy).toContain("connect-src 'none'");
+  expect(policy).toContain("worker-src 'none'");
+});
+
 test("runs the starter JavaScript program in the browser sandbox", async ({ page }) => {
   await page.getByRole("button", { name: "Run" }).click();
   const output = page.locator(".nexus-output");
