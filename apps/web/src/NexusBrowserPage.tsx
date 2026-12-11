@@ -228,12 +228,13 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     } catch (error) {
       setOutput([ "Could not start the isolated JavaScript worker.", error instanceof Error ? error.message : String(error) ]);
       setRunning(false);
+      finishExecutionRecord("failed");
       return;
     }
     workerRef.current = worker;
     let finished = false;
 
-    const finish = () => {
+    const finish = (status: "completed" | "failed" | "timed_out" = "completed") => {
       if (finished) return;
       finished = true;
       worker.terminate();
@@ -241,6 +242,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       timerRef.current = null;
       setRunning(false);
+      finishExecutionRecord(status);
     };
 
     worker.onmessage = (event: MessageEvent<{ type?: string; value?: unknown }>) => {
@@ -252,7 +254,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
         if (timerRef.current !== null) window.clearTimeout(timerRef.current);
         timerRef.current = window.setTimeout(() => {
           setOutput(current => [...current, "Execution timed out after 3 seconds."]);
-          finish();
+          finish("timed_out");
         }, 3000);
         return;
       }
@@ -260,22 +262,22 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
       if (type === "log" || type === "warn" || type === "console_error" || type === "fatal" || type === "done") {
         if (line) setOutput(current => [...current, line].slice(-80));
       }
-      if (type === "done" || type === "fatal") finish();
+      if (type === "done" || type === "fatal") finish(type === "done" ? "completed" : "failed");
     };
 
     worker.onerror = event => {
       setOutput(current => [...current, event.message || "The isolated JavaScript worker failed."]);
-      finish();
+      finish("failed");
     };
     worker.onmessageerror = () => {
       setOutput(current => [...current, "The isolated JavaScript worker returned an unreadable message."]);
-      finish();
+      finish("failed");
     };
 
     worker.postMessage({ source: activeFile.content });
     timerRef.current = window.setTimeout(() => {
       setOutput(current => [...current, "Execution worker failed to start within 10 seconds."]);
-      finish();
+      finish("timed_out");
     }, 10000);
   };
 
@@ -285,6 +287,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     workerRef.current?.terminate();
     workerRef.current = null;
     setRunning(false);
+    finishExecutionRecord("cancelled");
   };
 
   return <section className="nexus-page">
