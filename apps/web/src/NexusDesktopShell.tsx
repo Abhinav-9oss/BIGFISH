@@ -666,6 +666,42 @@ function SettingsApp({ wallpaper, preferenceStatus, onWallpaperChange, apiBase, 
       setDataStatus("Your NEXUS workspace export was downloaded.");
     } catch (reason) { setDataStatus(reason instanceof Error ? reason.message : "Export failed."); }
   };
+  const restoreWorkspace = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      if (file.size > 2200000) throw new Error("The selected backup is larger than the 2.2 MB import limit.");
+      const backup = JSON.parse(await file.text()) as { schemaVersion?: unknown; files?: unknown; settings?: { wallpaper?: unknown; desktopState?: unknown } };
+      if (backup.schemaVersion !== 1 || !Array.isArray(backup.files) || !backup.settings || typeof backup.settings !== "object") {
+        throw new Error("This is not a supported NEXUS workspace backup.");
+      }
+      if (!window.confirm("Restore this backup? It will replace your current NEXUS files and desktop preferences.")) return;
+      setDataStatus("Restoring cloud files…");
+      const filesResponse = await fetch(apiBase + "/v1/nexus/files", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ files: backup.files.map(item => {
+          if (!item || typeof item !== "object") return item;
+          const record = item as Record<string, unknown>;
+          return { path: record.path, content: record.content };
+        }) }),
+      });
+      if (!filesResponse.ok) throw new Error("The file restore was rejected. Check the backup and workspace limits.");
+      setDataStatus("Files restored. Restoring desktop preferences…");
+      const settingsResponse = await fetch(apiBase + "/v1/nexus/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ wallpaper: backup.settings.wallpaper, desktopState: backup.settings.desktopState }),
+      });
+      if (!settingsResponse.ok) throw new Error("Files were restored, but desktop preferences could not be restored. You can retry this backup.");
+      setDataStatus("Workspace restored. Reloading…");
+      window.location.reload();
+    } catch (reason) {
+      setDataStatus(reason instanceof Error ? reason.message : "Workspace restore failed.");
+    } finally {
+      event.target.value = "";
+    }
+  };
   const deleteWorkspace = async () => {
     const confirmation = window.prompt("This permanently deletes NEXUS cloud files and desktop preferences for this account. Type DELETE to confirm.");
     if (confirmation !== "DELETE") return;
@@ -692,7 +728,7 @@ function SettingsApp({ wallpaper, preferenceStatus, onWallpaperChange, apiBase, 
       </button>)}
     </div>
     <div className="nexus-settings-note"><Cloud size={15}/> {preferenceStatus === "loading" ? "Loading your cloud preferences…" : preferenceStatus === "saving" ? "Saving wallpaper to your BIGFISH account…" : preferenceStatus === "synced" ? "Wallpaper synced to your BIGFISH account. It will follow you to other devices." : "Cloud sync is unavailable. This wallpaper is only applied in this browser session."}</div>
-    <section className="nexus-data-tools"><h3>Workspace data</h3><p>Export a copy of your NEXUS files and settings, or delete NEXUS data without deleting your BIGFISH account.</p><div><button type="button" onClick={() => void exportWorkspace()}>Export workspace</button><button type="button" className="danger" onClick={() => void deleteWorkspace()}>Delete NEXUS data</button></div>{dataStatus && <small role="status">{dataStatus}</small>}</section>
+    <section className="nexus-data-tools"><h3>Workspace data</h3><p>Export or restore a NEXUS backup, or delete NEXUS data without deleting your BIGFISH account.</p><div><button type="button" onClick={() => void exportWorkspace()}>Export workspace</button><label className="nexus-restore-button">Restore backup<input type="file" accept="application/json,.json" onChange={event => void restoreWorkspace(event)}/></label><button type="button" className="danger" onClick={() => void deleteWorkspace()}>Delete NEXUS data</button></div>{dataStatus && <small role="status">{dataStatus}</small>}</section>
   </div>;
 }
 
