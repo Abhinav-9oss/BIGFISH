@@ -1,0 +1,175 @@
+import type { IntelligenceMessage, IntelligenceRequest, ProviderCapabilities } from "@bigfish/contracts";
+
+export type ProviderKind = "local" | "managed" | "external";
+export type ProviderHealth = "ready" | "degraded" | "offline";
+
+export interface ModelDescriptor {
+  id: string;
+  providerId: string;
+  modelId: string;
+  kind: ProviderKind;
+  enabled: boolean;
+  health: ProviderHealth;
+  managedCredentialReady: boolean;
+  userApiKeyRequired: false;
+  capabilities: ProviderCapabilities;
+  inputUsdPerMillionTokens?: number;
+  outputUsdPerMillionTokens?: number;
+  priority: number;
+}
+
+export interface RoutingPolicy {
+  mode: "automatic" | "external" | "local";
+  allowedProviderIds?: string[];
+  blockedProviderIds?: string[];
+  allowManagedProviders: boolean;
+  allowExternalFallback: boolean;
+  maxCostPerRequestUsd: number;
+  maxDailySpendUsd: number;
+}
+
+export interface UsageSnapshot {
+  spendTodayUsd: number;
+  estimatedInputTokens: number;
+  maxOutputTokens: number;
+}
+
+export type RouteDecision =
+  | { status: "selected"; model: ModelDescriptor; estimatedCostUsd: number; fallbackModelIds: string[]; reason: string }
+  | { status: "unavailable"; code: "NO_ELIGIBLE_MODEL" | "COST_UNKNOWN" | "REQUEST_BUDGET_EXCEEDED" | "DAILY_BUDGET_EXCEEDED"; message: string };
+
+export function estimateCostUsd(model: ModelDescriptor, inputTokens: number, outputTokens: number): number | null {
+  if (model.inputUsdPerMillionTokens === undefined || model.outputUsdPerMillionTokens === undefined) return null;
+  if (!Number.isFinite(inputTokens) || !Number.isFinite(outputTokens) || inputTokens < 0 || outputTokens < 0) return null;
+  return (inputTokens * model.inputUsdPerMillionTokens + outputTokens * model.outputUsdPerMillionTokens) / 1_000_000;
+}
+
+function supportsTask(model: ModelDescriptor, request: IntelligenceRequest): boolean {
+  if (request.taskType === "coding") return model.capabilities.tools;
+  if (request.taskType === "analysis") return model.capabilities.tools || model.capabilities.streaming;
+  return true;
+}
+
+function modeAllows(model: ModelDescriptor, mode: RoutingPolicy["mode"]): boolean {
+  if (mode === "local") return model.kind === "local";
+  if (mode === "external") return model.kind !== "local";
+  return true;
+}
+
+export function selectModelRoute(
+  request: IntelligenceRequest,
+  models: ModelDescriptor[],
+  policy: RoutingPolicy,
+  usage: UsageSnapshot,
+): RouteDecision {
+  if (usage.spendTodayUsd >= policy.maxDailySpendUsd) {
+    return { status: "unavailable", code: "DAILY_BUDGET_EXCEEDED", message: "The workspace daily AI spending limit has been reached." };
+  }
+
+  const allowed = policy.allowedProviderIds ? new Set(policy.allowedProviderIds) : null;
+  const blocked = new Set(policy.blockedProviderIds ?? []);
+  const eligible = models.filter((model) =>
+    model.enabled &&
+    model.health === "ready" &&
+    model.userApiKeyRequired === false &&
+    !blocked.has(model.providerId) &&
+    (!allowed || allowed.has(model.providerId)) &&
+    modeAllows(model, policy.mode) &&
+    (model.kind === "local" || policy.allowManagedProviders) &&
+    (model.kind !== "external" || policy.allowExternalFallback) &&
+    (model.kind === "local" || model.managedCredentialReady) &&
+    supportsTask(model, request)
+  );
+
+  const ranked = eligible.sort((a, b) => {
+    const rank = (kind: ProviderKind) => policy.mode === "automatic"
+      ? ({ local: 0, managed: 1, external: 2 }[kind])
+      : policy.mode === "local" ? 0 : ({ managed: 0, external: 1, local: 2 }[kind]);
+    return rank(a.kind) - rank(b.kind) || a.priority - b.priority;
+  });
+
+  if (ranked.length === 0) {
+    return { status: "unavailable", code: "NO_ELIGIBLE_MODEL", message: "No model currently satisfies the workspace routing and security policy." };
+  }
+
+  const first = ranked[0];
+  const estimatedCostUsd = estimateCostUsd(first, usage.estimatedInputTokens, usage.maxOutputTokens);
+  if (estimatedCostUsd === null) {
+    return { status: "unavailable", code: "COST_UNKNOWN", message: "The selected model has no verified price metadata; BIGFISH will not route an unbounded request." };
+  }
+  if (estimatedCostUsd > policy.maxCostPerRequestUsd) {
+    return { status: "unavailable", code: "REQUEST_BUDGET_EXCEEDED", message: "The estimated request cost exceeds the workspace per-request limit." };
+  }
+  if (usage.spendTodayUsd + estimatedCostUsd > policy.maxDailySpendUsd) {
+    return { status: "unavailable", code: "DAILY_BUDGET_EXCEEDED", message: "The estimated request would exceed the workspace daily AI spending limit." };
+  }
+
+  return {
+    status: "selected",
+    model: first,
+    estimatedCostUsd,
+    fallbackModelIds: ranked.slice(1).map((model) => model.id),
+    reason: first.kind === "local" ? "Prefer local inference when available." : "Use a platform-managed provider route; the end user does not supply provider credentials.",
+  };
+}
+
+export interface ModelAdapter {
+  readonly providerId: string;
+  invoke(modelId: string, messages: IntelligenceMessage[], maxOutputTokens: number): Promise<{
+    content: string;
+    inputTokens: number;
+    outputTokens: number;
+    finishReason?: string;
+  }>;
+}
+
+export interface ToolGrant {
+  toolId: string;
+  allowed: boolean;
+  requiresApproval: boolean;
+}
+
+export interface AgentExecutionContext {
+  workspaceId: string;
+  userId: string;
+  agentId: string;
+  taskId: string;
+  toolGrants: ToolGrant[];
+}
+
+export interface AgentTool {
+  id: string;
+  execute(input: unknown, context: AgentExecutionContext): Promise<unknown>;
+}
+
+export function canExecuteTool(toolId: string, grants: ToolGrant[]): boolean {
+  return grants.some((grant) => grant.toolId === toolId && grant.allowed && !grant.requiresApproval);
+}
+
+export interface MemoryRecord {
+  id: string;
+  workspaceId: string;
+  userId?: string;
+  scope: "user" | "workspace" | "project" | "agent";
+  content: string;
+  source: "user_created" | "user_approved_summary" | "system";
+  createdAt: string;
+  trainingConsent: false;
+}
+
+export function mayUseForTraining(record: MemoryRecord, explicitConsent: boolean): boolean {
+  return explicitConsent && record.trainingConsent === true && record.source === "user_approved_summary";
+}
+
+export interface ProviderRegistry {
+  list(): Promise<ModelDescriptor[]>;
+}
+export interface UsageLedger {
+  getWorkspaceUsage(workspaceId: string): Promise<{ spendTodayUsd: number }>;
+  record(workspaceId: string, model: ModelDescriptor, inputTokens: number, outputTokens: number, costUsd: number): Promise<void>;
+}
+export interface MemoryRepository {
+  search(workspaceId: string, userId: string, query: string, limit: number): Promise<MemoryRecord[]>;
+  save(record: MemoryRecord): Promise<void>;
+  delete(workspaceId: string, userId: string, memoryId: string): Promise<boolean>;
+}
