@@ -45,9 +45,11 @@ jobs:
           assert {"workspaces", "users", "projects", "agents", "tasks", "memories",
                   "global_chat_messages", "global_chat_reports", "usage_budgets",
                   "usage_reservations", "task_events", "agent_schedules",
-                  "agent_runtime_heartbeats", "nexus_files"} <= tables
+                  "agent_runtime_heartbeats", "nexus_files", "nexus_settings"} <= tables
           nexus_columns = {row[1] for row in db.execute("PRAGMA table_info(nexus_files)")}
           assert {"workspace_id", "user_id", "path", "content", "revision", "created_at", "updated_at"} <= nexus_columns
+          settings_columns = {row[1] for row in db.execute("PRAGMA table_info(nexus_settings)")}
+          assert {"workspace_id", "user_id", "wallpaper", "updated_at"} <= settings_columns
           task_columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
           assert {"attempt_count", "max_attempts", "scheduled_at", "locked_until",
                   "worker_id", "last_error", "parent_task_id", "delegated_by_agent_id",
@@ -78,7 +80,7 @@ jobs:
           assert {"parent_task_id", "delegated_by_agent_id", "delegation_depth",
                   "delegation_key", "schedule_id"} <= columns
           tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-          assert {"agent_schedules", "agent_runtime_heartbeats", "nexus_files"} <= tables
+          assert {"agent_schedules", "agent_runtime_heartbeats", "nexus_files", "nexus_settings"} <= tables
           nexus_columns = {row[1] for row in db.execute("PRAGMA table_info(nexus_files)")}
           assert {"workspace_id", "user_id", "path", "content", "revision", "created_at", "updated_at"} <= nexus_columns
           assert db.execute("PRAGMA foreign_key_check").fetchall() == []
