@@ -533,10 +533,11 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       const validPath = path.length <= 240 && segments.length <= 8 && segments.every(segment =>
         segment === ".keep" || /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(segment)
       );
-      if (!validPath || seenPaths.has(path) || content.length > 100000) {
-        return json({ error: "INVALID_NEXUS_FILE", message: "Use unique workspace paths with up to 8 folders; each text file is limited to 100,000 characters." }, 400, corsOrigin);
+      const contentBytes = new TextEncoder().encode(content).byteLength;
+      if (!validPath || seenPaths.has(path) || contentBytes > 100000) {
+        return json({ error: "INVALID_NEXUS_FILE", message: "Use unique workspace paths with up to 8 folders; each text file is limited to 100 KB." }, 400, corsOrigin);
       }
-      totalBytes += new TextEncoder().encode(content).byteLength;
+      totalBytes += contentBytes;
       if (totalBytes > 2000000) return json({ error: "NEXUS_FILE_SET_TOO_LARGE", message: "The workspace file set is limited to 2 MB." }, 413, corsOrigin);
       seenPaths.add(path);
       files.push({ path, content });
