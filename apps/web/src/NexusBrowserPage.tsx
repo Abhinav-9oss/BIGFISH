@@ -1,0 +1,209 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Cloud, Code2, FileCode2, FilePlus2, Folder, Laptop, Play, Save, ShieldCheck, Square, Terminal, Trash2 } from "lucide-react";
+
+type WorkspaceFile = { path: string; content: string };
+const STORAGE_KEY = "bigfish.nexus.workspace.v1";
+const DEFAULT_FILES: WorkspaceFile[] = [
+  { path: "hello.js", content: '// Your first BIGFISH NEXUS program\nconsole.log("Hello from BIGFISH NEXUS!");\n\nconst platform = "Chromebook";\nconsole.log("Running locally in your browser on", platform);' },
+  { path: "README.md", content: "# My NEXUS workspace\n\nFiles are saved in this browser on this device.\n\nThe local JavaScript runner is a limited browser sandbox, not a Linux terminal." }
+];
+
+function readFiles(): WorkspaceFile[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_FILES;
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value) || value.length < 1 || value.length > 30) return DEFAULT_FILES;
+    const files = value.filter((item): item is WorkspaceFile =>
+      !!item && typeof item === "object" &&
+      typeof (item as WorkspaceFile).path === "string" &&
+      typeof (item as WorkspaceFile).content === "string" &&
+      (item as WorkspaceFile).path.length <= 80 &&
+      (item as WorkspaceFile).content.length <= 50000
+    );
+    return files.length ? files : DEFAULT_FILES;
+  } catch {
+    return DEFAULT_FILES;
+  }
+}
+
+function printable(value: unknown): string {
+  if (typeof value === "string") return value;
+  try { return JSON.stringify(value); } catch { return String(value); }
+}
+
+export function NexusBrowserPage() {
+  const [files, setFiles] = useState<WorkspaceFile[]>(DEFAULT_FILES);
+  const [selectedPath, setSelectedPath] = useState("hello.js");
+  const [output, setOutput] = useState<string[]>(["NEXUS browser sandbox ready.", "Select hello.js and press Run to test local JavaScript."]);
+  const [running, setRunning] = useState(false);
+  const [saved, setSaved] = useState(true);
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const activeFile = useMemo(() => files.find(file => file.path === selectedPath) ?? files[0], [files, selectedPath]);
+
+  useEffect(() => {
+    const restored = readFiles();
+    setFiles(restored);
+    if (!restored.some(file => file.path === selectedPath)) setSelectedPath(restored[0].path);
+  // Restore once when the page opens.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    frameRef.current?.remove();
+  }, []);
+
+  const updateContent = (content: string) => {
+    setFiles(current => current.map(file => file.path === selectedPath ? { ...file, content } : file));
+    setSaved(false);
+  };
+
+  const saveFiles = () => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(files));
+      setSaved(true);
+      setOutput(current => [...current, "Workspace saved in this browser."]);
+    } catch {
+      setOutput(current => [...current, "Save failed: browser storage may be full or disabled."]);
+    }
+  };
+
+  const addFile = () => {
+    if (files.length >= 30) {
+      setOutput(current => [...current, "File limit reached (30 files)."]);
+      return;
+    }
+    let index = 1;
+    let path = "untitled.js";
+    while (files.some(file => file.path === path)) path = `untitled-${++index}.js`;
+    setFiles(current => [...current, { path, content: "// New JavaScript file\nconsole.log('It works!');" }]);
+    setSelectedPath(path);
+    setSaved(false);
+  };
+
+  const deleteFile = () => {
+    if (!activeFile || files.length <= 1) return;
+    const remaining = files.filter(file => file.path !== selectedPath);
+    setFiles(remaining);
+    setSelectedPath(remaining[0].path);
+    setSaved(false);
+  };
+
+  const stopRun = () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = null;
+    frameRef.current?.remove();
+    frameRef.current = null;
+    setRunning(false);
+    setOutput(current => [...current, "Execution stopped."]);
+  };
+
+  const runCode = () => {
+    if (!activeFile || !activeFile.path.endsWith(".js")) {
+      setOutput(current => [...current, "This first runtime prototype executes .js files only."]);
+      return;
+    }
+    stopExisting();
+    setOutput(["Starting isolated browser execution…"]);
+    setRunning(true);
+
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.setAttribute("aria-hidden", "true");
+    frame.title = "BIGFISH NEXUS isolated code runner";
+    frame.style.cssText = "position:fixed;width:1px;height:1px;left:-10000px;top:-10000px;border:0";
+    frameRef.current = frame;
+
+    const encodedCode = JSON.stringify(activeFile.content).replace(/</g, "\\u003c");
+    frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; connect-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-src 'none'; form-action 'none'; base-uri 'none'"><script>
+      const source = ${encodedCode};
+      const send = (type, value) => parent.postMessage({ __bigfishNexus: true, type, value }, "*");
+      const format = value => {
+        if (typeof value === "string") return value;
+        try { return JSON.stringify(value); } catch { return String(value); }
+      };
+      const safeConsole = {
+        log: (...values) => send("log", values.map(format).join(" ")),
+        info: (...values) => send("log", values.map(format).join(" ")),
+        warn: (...values) => send("warn", values.map(format).join(" ")),
+        error: (...values) => send("error", values.map(format).join(" "))
+      };
+      try {
+        const execute = new Function("console", '"use strict"; return (async () => {\\n' + source + '\\n})();');
+        Promise.resolve(execute(safeConsole))
+          .then(() => send("done", "Execution completed."))
+          .catch(error => send("error", error && error.message ? error.message : String(error)));
+      } catch (error) {
+        send("error", error && error.message ? error.message : String(error));
+      }
+    <\/script>`;
+
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frame.contentWindow || !event.data || event.data.__bigfishNexus !== true) return;
+      const line = String(event.data.value ?? "");
+      if (event.data.type === "log" || event.data.type === "warn" || event.data.type === "error") {
+        setOutput(current => [...current, line].slice(-80));
+      }
+      if (event.data.type === "done" || event.data.type === "error") finish();
+    };
+    const finish = () => {
+      window.removeEventListener("message", onMessage);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+      frame.remove();
+      if (frameRef.current === frame) frameRef.current = null;
+      setRunning(false);
+    };
+    window.addEventListener("message", onMessage);
+    frame.onload = () => {
+      // The iframe is deliberately isolated from the parent origin and network.
+    };
+    document.body.appendChild(frame);
+    timerRef.current = window.setTimeout(() => {
+      setOutput(current => [...current, "Execution timed out after 3 seconds."]);
+      finish();
+    }, 3000);
+  };
+
+  const stopExisting = () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    frameRef.current?.remove();
+    frameRef.current = null;
+    setRunning(false);
+  };
+
+  return <section className="nexus-page">
+    <div className="nexus-heading">
+      <div><div className="nexus-eyebrow">BIGFISH WORKSPACE / RUNTIME</div><h1>NEXUS <span>Browser</span></h1><p>A browser-based coding workspace designed to work on restricted Chromebooks.</p></div>
+      <div className="nexus-state"><i/> LOCAL WORKSPACE READY</div>
+    </div>
+    <div className="nexus-notice"><ShieldCheck size={17}/><div><b>Honest runtime status</b><span>JavaScript runs in a short-lived isolated browser frame. This is not Linux: it cannot run shell commands, background services, or access your Chromebook files.</span></div></div>
+    <div className="nexus-layout">
+      <aside className="nexus-files">
+        <div className="nexus-pane-title"><span><Folder size={15}/> FILES</span><button onClick={addFile} title="New file"><FilePlus2 size={16}/></button></div>
+        {files.map(file => <button key={file.path} className={"nexus-file " + (file.path === selectedPath ? "active" : "")} onClick={() => setSelectedPath(file.path)}><FileCode2 size={15}/><span>{file.path}</span></button>)}
+        <div className="nexus-file-foot"><span>{files.length} files</span><button onClick={deleteFile} disabled={files.length <= 1} title="Delete selected file"><Trash2 size={14}/></button></div>
+      </aside>
+      <div className="nexus-workarea">
+        <div className="nexus-toolbar"><div className="nexus-current-file"><Code2 size={15}/>{activeFile?.path ?? "No file"} {!saved && <em>UNSAVED</em>}</div><div className="nexus-actions"><button className="nexus-save" onClick={saveFiles}><Save size={14}/> Save</button><button className="nexus-run" onClick={runCode} disabled={running || !activeFile?.path.endsWith(".js")}><Play size={14}/> Run</button><button className="nexus-stop" onClick={stopRun} disabled={!running}><Square size={13}/></button></div></div>
+        <textarea className="nexus-editor" spellCheck={false} aria-label="Code editor" value={activeFile?.content ?? ""} onChange={event => updateContent(event.target.value)} />
+        <div className="nexus-output-head"><span><Terminal size={14}/> OUTPUT</span><button onClick={() => setOutput([])}>Clear</button></div>
+        <pre className="nexus-output" aria-live="polite">{output.map((line, index) => <span key={index}>{line}\n</span>)}</pre>
+      </div>
+      <aside className="nexus-runtime">
+        <div className="nexus-pane-title"><span><ActivityIcon/> RUNTIMES</span></div>
+        <div className="nexus-runtime-card active"><div><Laptop size={17}/><b>Browser local</b></div><span className="nexus-pill good">AVAILABLE</span><p>JavaScript sandbox · current tab</p></div>
+        <div className="nexus-runtime-card"><div><Cloud size={17}/><b>Cloud Linux</b></div><span className="nexus-pill pending">NOT CONNECTED</span><p>Requires a separate isolated execution host. Not enabled on this project yet.</p></div>
+        <div className="nexus-runtime-card"><div><Terminal size={17}/><b>Chromebook agent</b></div><span className="nexus-pill pending">NOT INSTALLED</span><p>Needs an administrator-permitted local service. No school restrictions are bypassed.</p></div>
+        <div className="nexus-storage"><b>Storage</b><span>Saved in this browser only</span><small>Cloud sync is not connected yet. Use Save before leaving this page.</small></div>
+      </aside>
+    </div>
+    <div className="nexus-footer"><span><ShieldCheck size={14}/> Isolated execution · No network access from the code frame</span><span>{running ? "RUNNING" : "READY"}</span></div>
+  </section>;
+}
+
+function ActivityIcon() {
+  return <span className="nexus-activity-icon">●</span>;
+}
