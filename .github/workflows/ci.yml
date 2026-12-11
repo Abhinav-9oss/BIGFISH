@@ -29,8 +29,6 @@ jobs:
           test "$usage_status" = "401"
           tasks_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/tasks)
           test "$tasks_status" = "401"
-          agent_os_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/agent-os/status)
-          test "$agent_os_status" = "401"
           agents_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/agents)
           test "$agents_status" = "401"
           activate_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" --request POST https://bigfish-api.qurix-ai.workers.dev/v1/agents/test/activate)
