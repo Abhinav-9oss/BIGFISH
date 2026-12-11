@@ -267,7 +267,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       const workspaceId = session.membership.workspace_id;
       const [agentRows, taskRows, eventRows] = await Promise.all([
         env.DB.prepare(
-          "SELECT id,name,description,role,status,created_at FROM agents WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50",
+          "SELECT id,name,description,role,status,created_at,json_extract(configuration_json, '$.managerAgentId') AS manager_agent_id FROM agents WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50",
         ).bind(workspaceId).all<{
           id: string; name: string; description: string; role: string; status: string; created_at: string;
         }>(),
@@ -356,7 +356,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
     const rows = await env.DB.prepare(
-      "SELECT id,name,description,role,status,created_at FROM agents WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100",
+      "SELECT id,name,description,role,status,created_at,json_extract(configuration_json, '$.managerAgentId') AS manager_agent_id FROM agents WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100",
     ).bind(session.membership.workspace_id).all();
     return json({ agents: rows.results ?? [] }, 200, corsOrigin);
   }
@@ -364,17 +364,26 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   if (url.pathname === "/v1/agents" && request.method === "POST") {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
-    let body: { name?: unknown; description?: unknown; role?: unknown };
+    let body: { name?: unknown; description?: unknown; role?: unknown; managerAgentId?: unknown };
     try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
     const name = typeof body.name === "string" ? body.name.trim() : "";
     const description = typeof body.description === "string" ? body.description.trim() : "";
     const role = typeof body.role === "string" ? body.role.trim() : "general";
     if (!name || name.length > 60 || description.length > 500 || !/^[a-z0-9_-]{2,30}$/i.test(role)) return json({ error: "INVALID_AGENT" }, 400, corsOrigin);
+    if (body.managerAgentId !== undefined && body.managerAgentId !== null && typeof body.managerAgentId !== "string") {
+      return json({ error: "INVALID_AGENT_MANAGER" }, 400, corsOrigin);
+    }
+    const managerAgentId = typeof body.managerAgentId === "string" ? body.managerAgentId.trim() || null : null;
+    if (managerAgentId) {
+      const manager = await env.DB.prepare("SELECT id FROM agents WHERE id = ? AND workspace_id = ?")
+        .bind(managerAgentId, session.membership.workspace_id).first();
+      if (!manager) return json({ error: "AGENT_MANAGER_NOT_FOUND" }, 404, corsOrigin);
+    }
     const id = crypto.randomUUID();
     try {
-      await env.DB.prepare("INSERT INTO agents (id,workspace_id,name,description,role,status) VALUES (?,?,?,?,?,'draft')")
-        .bind(id, session.membership.workspace_id, name, description, role).run();
-      return json({ agent: { id, name, description, role, status: "draft" } }, 201, corsOrigin);
+      await env.DB.prepare("INSERT INTO agents (id,workspace_id,name,description,role,configuration_json,status) VALUES (?,?,?,?,?,?,'draft')")
+        .bind(id, session.membership.workspace_id, name, description, role, JSON.stringify({ managerAgentId })).run();
+      return json({ agent: { id, name, description, role, manager_agent_id: managerAgentId, status: "draft" } }, 201, corsOrigin);
     } catch {
       return json({ error: "AGENT_CREATE_FAILED" }, 503, corsOrigin);
     }
