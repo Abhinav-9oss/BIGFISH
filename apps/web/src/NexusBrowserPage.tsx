@@ -27,10 +27,6 @@ function readFiles(): WorkspaceFile[] {
   }
 }
 
-function printable(value: unknown): string {
-  if (typeof value === "string") return value;
-  try { return JSON.stringify(value); } catch { return String(value); }
-}
 
 export function NexusBrowserPage() {
   const [files, setFiles] = useState<WorkspaceFile[]>(DEFAULT_FILES);
