@@ -35,6 +35,7 @@ export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: 
   const [search, setSearch] = useState("");
   const [wallpaper, setWallpaper] = useState<Wallpaper>("aurora");
   const [preferenceStatus, setPreferenceStatus] = useState<"loading" | "synced" | "saving" | "local-only">("loading");
+  const [desktopStateLoaded, setDesktopStateLoaded] = useState(false);
   const [clock, setClock] = useState(() => new Date());
   const desktopRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ id: AppId; pointerId: number; x: number; y: number; left: number; top: number } | null>(null);
@@ -47,23 +48,70 @@ export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: 
 
   useEffect(() => {
     const controller = new AbortController();
+    setDesktopStateLoaded(false);
+    setWindows([]);
+    setActiveWindow(null);
     fetch(apiBase + "/v1/nexus/settings", {
       headers: { Authorization: "Bearer " + token, Accept: "application/json" },
       signal: controller.signal,
     }).then(async response => {
       if (!response.ok) throw new Error("Cloud preferences are not available.");
-      return response.json() as Promise<{ wallpaper?: unknown }>;
+      return response.json() as Promise<{ wallpaper?: unknown; desktopState?: { windows?: unknown; activeWindow?: unknown } }>;
     }).then(data => {
       if (controller.signal.aborted) return;
       if (data.wallpaper === "aurora" || data.wallpaper === "violet" || data.wallpaper === "ocean" || data.wallpaper === "sunset") {
         setWallpaper(data.wallpaper);
       }
+      const rawWindows = data.desktopState?.windows;
+      if (Array.isArray(rawWindows)) {
+        const restored = rawWindows.flatMap(raw => {
+          if (!raw || typeof raw !== "object") return [];
+          const item = raw as Record<string, unknown>;
+          if (typeof item.id !== "string" || !APP_ORDER.includes(item.id as AppId)) return [];
+          if (![item.x, item.y, item.width, item.height, item.zIndex].every(value => typeof value === "number" && Number.isFinite(value))) return [];
+          if (typeof item.minimized !== "boolean" || typeof item.maximized !== "boolean") return [];
+          return [{
+            id: item.id as AppId,
+            x: Math.max(0, Math.min(3000, item.x as number)),
+            y: Math.max(0, Math.min(3000, item.y as number)),
+            width: Math.max(320, Math.min(1600, item.width as number)),
+            height: Math.max(230, Math.min(1200, item.height as number)),
+            zIndex: Math.max(1, Math.min(10000, item.zIndex as number)),
+            minimized: item.minimized,
+            maximized: item.maximized,
+          }];
+        });
+        setWindows(restored);
+        zIndexRef.current = Math.max(10, ...restored.map(item => item.zIndex));
+        const active = data.desktopState?.activeWindow;
+        setActiveWindow(typeof active === "string" && restored.some(item => item.id === active) ? active as AppId : null);
+      }
       setPreferenceStatus("synced");
+      setDesktopStateLoaded(true);
     }).catch(() => {
-      if (!controller.signal.aborted) setPreferenceStatus("local-only");
+      if (!controller.signal.aborted) {
+        setPreferenceStatus("local-only");
+        setDesktopStateLoaded(true);
+      }
     });
     return () => controller.abort();
   }, [apiBase, token]);
+
+  useEffect(() => {
+    if (!desktopStateLoaded) return;
+    const timer = window.setTimeout(() => {
+      setPreferenceStatus("saving");
+      fetch(apiBase + "/v1/nexus/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ desktopState: { windows, activeWindow } }),
+      }).then(response => {
+        if (!response.ok) throw new Error("Desktop session sync failed.");
+        setPreferenceStatus("synced");
+      }).catch(() => setPreferenceStatus("local-only"));
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [windows, activeWindow, desktopStateLoaded, apiBase, token]);
 
   const changeWallpaper = async (value: Wallpaper) => {
     setWallpaper(value);
