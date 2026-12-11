@@ -43,6 +43,7 @@ type RuntimeUiState = {
 export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: string }) {
   const [files, setFiles] = useState<WorkspaceFile[]>(DEFAULT_FILES);
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [workspaceLoading, setWorkspaceLoading] = useState(true);
   const [selectedPath, setSelectedPath] = useState("hello.js");
   const [output, setOutput] = useState<string[]>(["NEXUS browser sandbox ready.", "Select hello.js and press Run to test local JavaScript."]);
   const [running, setRunning] = useState(false);
@@ -57,6 +58,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   useEffect(() => {
     const controller = new AbortController();
     setWorkspaceId(null);
+    setWorkspaceLoading(true);
     setFiles(DEFAULT_FILES);
     setSelectedPath(DEFAULT_FILES[0].path);
     setSaved(true);
@@ -75,6 +77,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
         if (controller.signal.aborted) return;
         if (typeof data.workspaceId !== "string" || !data.workspaceId) throw new Error("Workspace identity was not returned by the API.");
         setWorkspaceId(data.workspaceId);
+        setWorkspaceLoading(false);
         const restored = readFiles(data.workspaceId);
         setFiles(restored);
         setSelectedPath(restored[0].path);
@@ -85,6 +88,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
       .catch(error => {
         if (controller.signal.aborted) return;
         setWorkspaceId(null);
+        setWorkspaceLoading(false);
         setFiles(DEFAULT_FILES);
         setSelectedPath(DEFAULT_FILES[0].path);
         setRuntimeStatus({
@@ -105,6 +109,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   }, []);
 
   const updateContent = (content: string) => {
+    if (workspaceLoading) return;
     setFiles(current => current.map(file => file.path === selectedPath ? { ...file, content } : file));
     setSaved(false);
   };
@@ -122,6 +127,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   };
 
   const addFile = () => {
+    if (workspaceLoading) return;
     if (files.length >= 30) {
       setOutput(current => [...current, "File limit reached (30 files)."]);
       return;
@@ -135,7 +141,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   };
 
   const deleteFile = () => {
-    if (!activeFile || files.length <= 1) return;
+    if (workspaceLoading || !activeFile || files.length <= 1) return;
     const remaining = files.filter(file => file.path !== selectedPath);
     setFiles(remaining);
     setSelectedPath(remaining[0].path);
@@ -253,13 +259,13 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     <div className="nexus-notice"><ShieldCheck size={17}/><div><b>Honest runtime status</b><span>JavaScript runs in a short-lived isolated browser frame. This is not Linux: it cannot run shell commands, background services, or access your Chromebook files.</span></div></div>
     <div className="nexus-layout">
       <aside className="nexus-files">
-        <div className="nexus-pane-title"><span><Folder size={15}/> FILES</span><button onClick={addFile} title="New file"><FilePlus2 size={16}/></button></div>
+        <div className="nexus-pane-title"><span><Folder size={15}/> FILES</span><button onClick={addFile} title="New file" disabled={workspaceLoading}><FilePlus2 size={16}/></button></div>
         {files.map(file => <button key={file.path} className={"nexus-file " + (file.path === selectedPath ? "active" : "")} onClick={() => setSelectedPath(file.path)}><FileCode2 size={15}/><span>{file.path}</span></button>)}
-        <div className="nexus-file-foot"><span>{files.length} files</span><button onClick={deleteFile} disabled={files.length <= 1} title="Delete selected file"><Trash2 size={14}/></button></div>
+        <div className="nexus-file-foot"><span>{files.length} files</span><button onClick={deleteFile} disabled={workspaceLoading || files.length <= 1} title="Delete selected file"><Trash2 size={14}/></button></div>
       </aside>
       <div className="nexus-workarea">
-        <div className="nexus-toolbar"><div className="nexus-current-file"><Code2 size={15}/>{activeFile?.path ?? "No file"} {!saved && <em>UNSAVED</em>}</div><div className="nexus-actions"><button className="nexus-save" onClick={saveFiles} disabled={!workspaceId}><Save size={14}/> Save</button><button className="nexus-run" onClick={runCode} disabled={running || !activeFile?.path.endsWith(".js")}><Play size={14}/> Run</button><button className="nexus-stop" onClick={stopRun} disabled={!running}><Square size={13}/></button></div></div>
-        <textarea className="nexus-editor" spellCheck={false} aria-label="Code editor" value={activeFile?.content ?? ""} onChange={event => updateContent(event.target.value)} />
+        <div className="nexus-toolbar"><div className="nexus-current-file"><Code2 size={15}/>{activeFile?.path ?? "No file"} {!saved && <em>UNSAVED</em>}</div><div className="nexus-actions"><button className="nexus-save" onClick={saveFiles} disabled={!workspaceId}><Save size={14}/> Save</button><button className="nexus-run" onClick={runCode} disabled={workspaceLoading || running || !activeFile?.path.endsWith(".js")}><Play size={14}/> Run</button><button className="nexus-stop" onClick={stopRun} disabled={!running}><Square size={13}/></button></div></div>
+        <textarea className="nexus-editor" spellCheck={false} aria-label="Code editor" disabled={workspaceLoading} value={activeFile?.content ?? ""} onChange={event => updateContent(event.target.value)} />
         <div className="nexus-output-head"><span><Terminal size={14}/> OUTPUT</span><button onClick={() => setOutput([])}>Clear</button></div>
         <pre className="nexus-output" aria-live="polite">{output.map((line, index) => <span key={index}>{line}\n</span>)}</pre>
       </div>
