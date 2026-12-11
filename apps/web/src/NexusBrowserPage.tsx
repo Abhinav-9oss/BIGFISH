@@ -4,14 +4,15 @@ import { Cloud, Code2, FileCode2, FilePlus2, Folder, Laptop, Play, Save, ShieldC
 
 type WorkspaceFile = { path: string; content: string };
 const STORAGE_KEY = "bigfish.nexus.workspace.v1";
+const storageKeyFor = (workspaceId: string) => `${STORAGE_KEY}.${encodeURIComponent(workspaceId)}`;
 const DEFAULT_FILES: WorkspaceFile[] = [
   { path: "hello.js", content: '// Your first BIGFISH NEXUS program\nconsole.log("Hello from BIGFISH NEXUS!");\n\nconst platform = "Chromebook";\nconsole.log("Running locally in your browser on", platform);' },
   { path: "README.md", content: "# My NEXUS workspace\n\nFiles are saved in this browser on this device.\n\nThe local JavaScript runner is a limited browser sandbox, not a Linux terminal." }
 ];
 
-function readFiles(): WorkspaceFile[] {
+function readFiles(workspaceId: string): WorkspaceFile[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKeyFor(workspaceId));
     if (!raw) return DEFAULT_FILES;
     const value: unknown = JSON.parse(raw);
     if (!Array.isArray(value) || value.length < 1 || value.length > 30) return DEFAULT_FILES;
@@ -38,6 +39,7 @@ type RuntimeUiState = {
 
 export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: string }) {
   const [files, setFiles] = useState<WorkspaceFile[]>(DEFAULT_FILES);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [selectedPath, setSelectedPath] = useState("hello.js");
   const [output, setOutput] = useState<string[]>(["NEXUS browser sandbox ready.", "Select hello.js and press Run to test local JavaScript."]);
   const [running, setRunning] = useState(false);
@@ -48,14 +50,6 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   const messageHandlerRef = useRef<((event: MessageEvent) => void) | null>(null);
   const timerRef = useRef<number | null>(null);
   const activeFile = useMemo(() => files.find(file => file.path === selectedPath) ?? files[0], [files, selectedPath]);
-
-  useEffect(() => {
-    const restored = readFiles();
-    setFiles(restored);
-    if (!restored.some(file => file.path === selectedPath)) setSelectedPath(restored[0].path);
-  // Restore once when the page opens.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -69,11 +63,19 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
       })
       .then(data => {
         if (controller.signal.aborted) return;
+        if (typeof data.workspaceId !== "string" || !data.workspaceId) throw new Error("Workspace identity was not returned by the API.");
+        setWorkspaceId(data.workspaceId);
+        const restored = readFiles(data.workspaceId);
+        setFiles(restored);
+        setSelectedPath(restored[0].path);
         setRuntimeStatus(data.runtimes ?? {});
         setRuntimeStatusMessage("Runtime capabilities are up to date.");
       })
       .catch(error => {
         if (controller.signal.aborted) return;
+        setWorkspaceId(null);
+        setFiles(DEFAULT_FILES);
+        setSelectedPath(DEFAULT_FILES[0].path);
         setRuntimeStatus({
           browserJavaScript: { status: "available" },
           cloudLinux: { status: "unavailable" },
@@ -97,7 +99,8 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
 
   const saveFiles = () => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(files));
+      if (!workspaceId) throw new Error("Workspace identity is not ready.");
+      localStorage.setItem(storageKeyFor(workspaceId), JSON.stringify(files));
       setSaved(true);
       setOutput(current => [...current, "Workspace saved in this browser."]);
     } catch {
@@ -127,6 +130,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   };
 
   const stopRun = () => {
+    frameRef.current?.contentWindow?.postMessage({ __bigfishNexusControl: "stop" }, "*");
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = null;
     frameRef.current?.remove();
@@ -156,27 +160,31 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     const encodedCode = JSON.stringify(activeFile.content).replace(/</g, "\\u003c");
     const runnerHtml = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; connect-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-src 'none'; form-action 'none'; base-uri 'none'"><script>
       const source = ${encodedCode};
+      let activeWorker = null;
+      window.addEventListener("message", event => {
+        if (event.data && event.data.__bigfishNexusControl === "stop") activeWorker?.terminate();
+      });
       const workerSource = [
         "self.onmessage = ({ data }) => {",
         "  let outputCount = 0;",
         "  const send = (type, value) => { if (type === 'log' || type === 'warn' || type === 'error') { if (outputCount >= 80) return; outputCount += 1; } self.postMessage({ type, value: String(value).slice(0, 2000) }); }",
         "  const format = value => { if (typeof value === 'string') return value; try { return JSON.stringify(value); } catch { return String(value); } };",
-        "  const safeConsole = { log: (...values) => send('log', values.map(format).join(' ')), info: (...values) => send('log', values.map(format).join(' ')), warn: (...values) => send('warn', values.map(format).join(' ')), error: (...values) => send('error', values.map(format).join(' ')) };",
+        "  const safeConsole = { log: (...values) => send('log', values.map(format).join(' ')), info: (...values) => send('log', values.map(format).join(' ')), warn: (...values) => send('warn', values.map(format).join(' ')), error: (...values) => send('console_error', values.map(format).join(' ')) };",
         "  try {",
         "    const execute = new Function('console', '\"use strict\"; return (async () => {' + String.fromCharCode(10) + data.source + String.fromCharCode(10) + '})();');",
-        "    Promise.resolve(execute(safeConsole)).then(() => send('done', 'Execution completed.')).catch(error => send('error', error && error.message ? error.message : String(error)));",
-        "  } catch (error) { send('error', error && error.message ? error.message : String(error)); }",
+        "    Promise.resolve(execute(safeConsole)).then(() => send('done', 'Execution completed.')).catch(error => send('fatal', error && error.message ? error.message : String(error)));",
+        "  } catch (error) { send('fatal', error && error.message ? error.message : String(error)); }",
         "};"
       ].join(String.fromCharCode(10));
       try {
         const workerUrl = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
-        const worker = new Worker(workerUrl);
+        activeWorker = new Worker(workerUrl);
         const revokeWorkerUrl = () => URL.revokeObjectURL(workerUrl);
-        worker.addEventListener("message", revokeWorkerUrl, { once: true });
-        worker.addEventListener("error", revokeWorkerUrl, { once: true });
-        worker.onmessage = event => parent.postMessage({ __bigfishNexus: true, ...event.data }, '*');
-        worker.onerror = event => parent.postMessage({ __bigfishNexus: true, type: 'error', value: event.message || 'Worker execution failed.' }, '*');
-        worker.postMessage({ source });
+        activeWorker.addEventListener("message", revokeWorkerUrl, { once: true });
+        activeWorker.addEventListener("error", revokeWorkerUrl, { once: true });
+        activeWorker.onmessage = event => parent.postMessage({ __bigfishNexus: true, ...event.data }, '*');
+        activeWorker.onerror = event => parent.postMessage({ __bigfishNexus: true, type: 'fatal', value: event.message || 'Worker execution failed.' }, '*');
+        activeWorker.postMessage({ source });
       } catch (error) {
         parent.postMessage({ __bigfishNexus: true, type: 'error', value: error && error.message ? error.message : 'Browser worker is unavailable.' }, '*');
       }
@@ -186,12 +194,13 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frame.contentWindow || !event.data || event.data.__bigfishNexus !== true) return;
       const line = String(event.data.value ?? "").slice(0, 2000);
-      if (event.data.type === "log" || event.data.type === "warn" || event.data.type === "error") {
+      if (event.data.type === "log" || event.data.type === "warn" || event.data.type === "console_error" || event.data.type === "fatal") {
         setOutput(current => [...current, line].slice(-80));
       }
-      if (event.data.type === "done" || event.data.type === "error") finish();
+      if (event.data.type === "done" || event.data.type === "fatal") finish();
     };
     const finish = () => {
+      frame.contentWindow?.postMessage({ __bigfishNexusControl: "stop" }, "*");
       window.removeEventListener("message", onMessage);
       if (messageHandlerRef.current === onMessage) messageHandlerRef.current = null;
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
@@ -235,21 +244,32 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
         <div className="nexus-file-foot"><span>{files.length} files</span><button onClick={deleteFile} disabled={files.length <= 1} title="Delete selected file"><Trash2 size={14}/></button></div>
       </aside>
       <div className="nexus-workarea">
-        <div className="nexus-toolbar"><div className="nexus-current-file"><Code2 size={15}/>{activeFile?.path ?? "No file"} {!saved && <em>UNSAVED</em>}</div><div className="nexus-actions"><button className="nexus-save" onClick={saveFiles}><Save size={14}/> Save</button><button className="nexus-run" onClick={runCode} disabled={running || !activeFile?.path.endsWith(".js")}><Play size={14}/> Run</button><button className="nexus-stop" onClick={stopRun} disabled={!running}><Square size={13}/></button></div></div>
+        <div className="nexus-toolbar"><div className="nexus-current-file"><Code2 size={15}/>{activeFile?.path ?? "No file"} {!saved && <em>UNSAVED</em>}</div><div className="nexus-actions"><button className="nexus-save" onClick={saveFiles} disabled={!workspaceId}><Save size={14}/> Save</button><button className="nexus-run" onClick={runCode} disabled={running || !activeFile?.path.endsWith(".js")}><Play size={14}/> Run</button><button className="nexus-stop" onClick={stopRun} disabled={!running}><Square size={13}/></button></div></div>
         <textarea className="nexus-editor" spellCheck={false} aria-label="Code editor" value={activeFile?.content ?? ""} onChange={event => updateContent(event.target.value)} />
         <div className="nexus-output-head"><span><Terminal size={14}/> OUTPUT</span><button onClick={() => setOutput([])}>Clear</button></div>
         <pre className="nexus-output" aria-live="polite">{output.map((line, index) => <span key={index}>{line}\n</span>)}</pre>
       </div>
       <aside className="nexus-runtime">
         <div className="nexus-pane-title"><span><ActivityIcon/> RUNTIMES</span></div>
-        <div className="nexus-runtime-card active"><div><Laptop size={17}/><b>Browser local</b></div><span className="nexus-pill good">{runtimeStatus?.browserJavaScript?.status === "available" ? "AVAILABLE" : "CHECKING"}</span><p>JavaScript sandbox · current tab</p></div>
-        <div className="nexus-runtime-card"><div><Cloud size={17}/><b>Cloud Linux</b></div><span className="nexus-pill pending">{runtimeStatus?.cloudLinux?.status === "not_configured" ? "NOT CONFIGURED" : runtimeStatus?.cloudLinux?.status === "loading" ? "CHECKING" : "UNAVAILABLE"}</span><p>{runtimeStatus?.cloudLinux?.reason ?? "A separate isolated execution host is not enabled."}</p></div>
-        <div className="nexus-runtime-card"><div><Terminal size={17}/><b>Chromebook agent</b></div><span className="nexus-pill pending">{runtimeStatus?.deviceRuntime?.status === "not_connected" ? "NOT CONNECTED" : runtimeStatus?.deviceRuntime?.status === "loading" ? "CHECKING" : "UNAVAILABLE"}</span><p>{runtimeStatus?.deviceRuntime?.reason ?? "Requires an administrator-approved local service."}</p></div>
+        <div className="nexus-runtime-card active"><div><Laptop size={17}/><b>Browser local</b></div><span className="nexus-pill good">{runtimeLabel(runtimeStatus?.browserJavaScript?.status)}</span><p>JavaScript sandbox · current tab</p></div>
+        <div className="nexus-runtime-card"><div><Cloud size={17}/><b>Cloud Linux</b></div><span className="nexus-pill pending">{runtimeLabel(runtimeStatus?.cloudLinux?.status)}</span><p>{runtimeStatus?.cloudLinux?.reason ?? "A separate isolated execution host is not enabled."}</p></div>
+        <div className="nexus-runtime-card"><div><Terminal size={17}/><b>Chromebook agent</b></div><span className="nexus-pill pending">{runtimeLabel(runtimeStatus?.deviceRuntime?.status)}</span><p>{runtimeStatus?.deviceRuntime?.reason ?? "Requires an administrator-approved local service."}</p></div>
         <div className="nexus-storage"><b>Storage</b><span>Saved in this browser only</span><small>Cloud sync is not connected yet. Use Save before leaving this page.</small></div>
       </aside>
     </div>
     <div className="nexus-footer"><span><ShieldCheck size={14}/> Isolated execution · No network access from the code frame · {runtimeStatusMessage}</span><span>{running ? "RUNNING" : "READY"}</span></div>
   </section>;
+}
+
+function runtimeLabel(status?: RuntimeUiStatus): string {
+  switch (status) {
+    case "available": return "AVAILABLE";
+    case "not_configured": return "NOT CONFIGURED";
+    case "not_connected": return "NOT CONNECTED";
+    case "unavailable": return "UNAVAILABLE";
+    case "loading": return "CHECKING";
+    default: return "UNKNOWN";
+  }
 }
 
 function ActivityIcon() {
