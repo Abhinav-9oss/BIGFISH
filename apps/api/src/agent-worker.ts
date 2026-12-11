@@ -104,7 +104,7 @@ async function enqueueDueSchedules(db: D1Database): Promise<number> {
     const marker = new Date().toISOString();
     const batch = await db.batch([
       db.prepare(
-        "UPDATE agent_schedules SET last_run_at=?,next_run_at=datetime(next_run_at,'+' || interval_minutes || ' minutes'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
+        "UPDATE agent_schedules SET last_run_at=?,next_run_at=datetime('now','+' || interval_minutes || ' minutes'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
         "WHERE id=? AND status='active' AND next_run_at=?",
       ).bind(marker, schedule.id, schedule.next_run_at),
       db.prepare(
