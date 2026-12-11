@@ -427,8 +427,8 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
     let body: { files?: unknown };
     try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
-    if (!Array.isArray(body.files) || body.files.length < 1 || body.files.length > 30) {
-      return json({ error: "INVALID_NEXUS_FILE_SET", message: "A workspace must contain between 1 and 30 files." }, 400, corsOrigin);
+    if (!Array.isArray(body.files) || body.files.length < 1 || body.files.length > 100) {
+      return json({ error: "INVALID_NEXUS_FILE_SET", message: "A workspace must contain between 1 and 100 files." }, 400, corsOrigin);
     }
 
     const files: Array<{ path: string; content: string }> = [];
@@ -439,11 +439,15 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       const record = item as Record<string, unknown>;
       const path = typeof record.path === "string" ? record.path.trim() : "";
       const content = typeof record.content === "string" ? record.content : "";
-      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(path) || seenPaths.has(path) || content.length > 50000) {
-        return json({ error: "INVALID_NEXUS_FILE", message: "File names must be unique, simple names, and each file must be at most 50,000 characters." }, 400, corsOrigin);
+      const segments = path.split("/");
+      const validPath = path.length <= 240 && segments.length <= 8 && segments.every(segment =>
+        segment === ".keep" || /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(segment)
+      );
+      if (!validPath || seenPaths.has(path) || content.length > 100000) {
+        return json({ error: "INVALID_NEXUS_FILE", message: "Use unique workspace paths with up to 8 folders; each text file is limited to 100,000 characters." }, 400, corsOrigin);
       }
       totalBytes += new TextEncoder().encode(content).byteLength;
-      if (totalBytes > 500000) return json({ error: "NEXUS_FILE_SET_TOO_LARGE", message: "The workspace file set is limited to 500 KB." }, 413, corsOrigin);
+      if (totalBytes > 2000000) return json({ error: "NEXUS_FILE_SET_TOO_LARGE", message: "The workspace file set is limited to 2 MB." }, 413, corsOrigin);
       seenPaths.add(path);
       files.push({ path, content });
     }
