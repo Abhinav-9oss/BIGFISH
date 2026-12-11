@@ -1,31 +1,101 @@
-import { Hono } from "hono";
-import { cors } from "hono/cors";
-import { secureHeaders } from "hono/secure-headers";
-import type { PlatformStatus } from "@bigfish/contracts";
+interface Env {
+  DB: D1Database;
+  APP_ENV?: string;
+  ALLOWED_ORIGIN?: string;
+}
 
-type Env = { Bindings: { APP_ENV?: string; ALLOWED_ORIGIN?: string; PROVIDER_API_KEY?: string } };
-const app = new Hono<Env>();
-app.use("*", secureHeaders());
-app.use("/v1/*", async (c, next) => {
-  const allowedOrigin = c.env.ALLOWED_ORIGIN ?? "http://localhost:5173";
-  return cors({ origin: allowedOrigin, allowMethods: ["GET", "POST", "OPTIONS"], allowHeaders: ["Content-Type", "Authorization"], maxAge: 600 })(c, next);
-});
-app.get("/health", (c) => c.json({ ok: true, service: "bigfish-api", environment: c.env.APP_ENV ?? "development" }));
-app.get("/v1/status", (c) => {
-  const status: PlatformStatus = {
-    platform: "BIGFISH", stage: "foundation",
-    services: { api: "online", authentication: "not_configured", persistence: "not_configured", intelligence: "planned", providers: "not_configured", localModels: "planned", agents: "planned", memory: "planned" }
-  };
-  return c.json(status);
-});
-// Fail closed until authenticated identity, provider adapters, quotas and spend controls exist.
-app.post("/v1/intelligence/requests", (c) => c.json({
-  error: "INTELLIGENCE_NOT_CONFIGURED",
-  message: "The BIGFISH intelligence gateway is not connected yet."
-}, 503));
-app.notFound((c) => c.json({ error: "NOT_FOUND" }, 404));
-app.onError((error, c) => {
-  console.error("BIGFISH API error", error);
-  return c.json({ error: "INTERNAL_ERROR" }, 500);
-});
-export default app;
+const json = (body: unknown, status = 200, origin?: string | null) => {
+  const headers = new Headers({
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  });
+  if (origin) {
+    headers.set("Access-Control-Allow-Origin", origin);
+    headers.set("Vary", "Origin");
+  }
+  return new Response(JSON.stringify(body), { status, headers });
+};
+
+async function fetchHandler(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const requestOrigin = request.headers.get("Origin");
+  const allowedOrigin = env.ALLOWED_ORIGIN ?? "http://localhost:5173";
+  const corsOrigin = requestOrigin === allowedOrigin ? allowedOrigin : null;
+
+  if (requestOrigin && !corsOrigin) {
+    return json({ error: "ORIGIN_NOT_ALLOWED" }, 403);
+  }
+
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        ...(corsOrigin ? { "Access-Control-Allow-Origin": corsOrigin, Vary: "Origin" } : {}),
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization",
+        "Access-Control-Max-Age": "600",
+      },
+    });
+  }
+
+  if (request.method === "GET" && url.pathname === "/health") {
+    try {
+      await env.DB.prepare("SELECT 1 AS ok").first();
+      return json({ ok: true, service: "bigfish-api", database: "connected", environment: env.APP_ENV ?? "production" }, 200, corsOrigin);
+    } catch {
+      return json({ ok: false, service: "bigfish-api", database: "unavailable" }, 503, corsOrigin);
+    }
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/status") {
+    try {
+      const tables = await env.DB.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+      ).all<{ name: string }>();
+      const tableNames = new Set((tables.results ?? []).map((row) => row.name));
+      const count = async (table: string): Promise<number> => {
+        if (!tableNames.has(table)) return 0;
+        const row = await env.DB.prepare(`SELECT COUNT(*) AS total FROM ${table}`).first<{ total: number }>();
+        return Number(row?.total ?? 0);
+      };
+      const [workspaces, projects, agents, tasks, memories] = await Promise.all([
+        count("workspaces"), count("projects"), count("agents"), count("tasks"), count("memories"),
+      ]);
+      return json({
+        platform: "BIGFISH",
+        stage: "foundation",
+        services: {
+          api: "online",
+          persistence: "online",
+          authentication: "not_configured",
+          intelligence: "planned",
+          providers: "not_configured",
+          localModels: "planned",
+          agents: "planned",
+          memory: "schema_ready",
+        },
+        metrics: { workspaces, projects, agents, tasks, memories },
+        database: { connected: true, tables: tableNames.size },
+      }, 200, corsOrigin);
+    } catch {
+      return json({ error: "STATUS_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
+  // This route deliberately remains disabled until authentication, workspace
+  // authorization, provider secrets, quotas and spend controls are implemented.
+  if (request.method === "POST" && url.pathname === "/v1/intelligence/requests") {
+    return json({
+      error: "INTELLIGENCE_NOT_CONFIGURED",
+      message: "The BIGFISH intelligence gateway is not connected yet.",
+    }, 503, corsOrigin);
+  }
+
+  return json({ error: "NOT_FOUND" }, 404, corsOrigin);
+}
+
+export default { fetch: fetchHandler };
