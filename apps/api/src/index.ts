@@ -1,4 +1,5 @@
 import { runAgentWorker } from "./agent-worker.js";
+import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
 
 interface Env {
   DB: D1Database;
@@ -724,7 +725,130 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
   }
 
+  const browserRuntimeRoute = url.pathname.match(/^\/v1\/agent-os\/runtime\/(claim|heartbeat|complete|fail)$/);
+  if (browserRuntimeRoute && request.method === "POST") {
+    let session;
+    try { session = await requireSession(request, env); } catch {
+      return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    if (session.membership.role !== "owner" && session.membership.role !== "admin") {
+      return json({ error: "FORBIDDEN" }, 403, corsOrigin);
+    }
+    const action = browserRuntimeRoute[1];
+    let body: Record<string, unknown> = {};
+    if (action !== "claim") {
+      try {
+        const parsed = await request.json() as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "INVALID_JSON" }, 400, corsOrigin);
+        body = parsed as Record<string, unknown>;
+      } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    }
+    if (action === "claim") {
+      try {
+        const claim = await claimBrowserTask(env.DB, session.membership.workspace_id, session.membership.id);
+        return json({ claim }, 200, corsOrigin);
+      } catch { return json({ error: "TASK_CLAIM_FAILED" }, 503, corsOrigin); }
+    }
+    const taskId = typeof body.taskId === "string" ? body.taskId : "";
+    const leaseToken = typeof body.leaseToken === "string" ? body.leaseToken : "";
+    if (!taskId || taskId.length > 80 || !leaseToken || leaseToken.length > 200) {
+      return json({ error: "INVALID_TASK_LEASE" }, 400, corsOrigin);
+    }
+    if (action === "heartbeat") {
+      try {
+        const extended = await extendBrowserTaskLease(env.DB, session.membership.workspace_id, taskId, leaseToken);
+        return extended ? json({ renewed: true }, 200, corsOrigin) : json({ error: "TASK_LEASE_LOST" }, 409, corsOrigin);
+      } catch { return json({ error: "TASK_LEASE_RENEWAL_FAILED" }, 503, corsOrigin); }
+    }
+    if (action === "fail") {
+      const errorCode = typeof body.errorCode === "string" ? body.errorCode.slice(0, 80) : "BROWSER_EXECUTION_FAILED";
+      try {
+        const status = await failBrowserTask(env.DB, session.membership.workspace_id, taskId, leaseToken, errorCode);
+        return json({ status }, status === "lease_lost" ? 409 : 200, corsOrigin);
+      } catch { return json({ error: "TASK_FAILURE_UPDATE_FAILED" }, 503, corsOrigin); }
+    }
+    const content = typeof body.content === "string" ? body.content : "";
+    const modelId = typeof body.modelId === "string" ? body.modelId.slice(0, 120) : "";
+    const rawDelegations = Array.isArray(body.delegations) ? body.delegations : [];
+    if (!content.trim() || content.length > 12000 || !modelId || rawDelegations.length > 3) {
+      return json({ error: "INVALID_TASK_RESULT" }, 400, corsOrigin);
+    }
+    const delegations: Array<{agentId:string;title:string;instructions:string}> = [];
+    for (const item of rawDelegations) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const value = item as Record<string, unknown>;
+      if (typeof value.agentId === "string" && typeof value.title === "string" && typeof value.instructions === "string") {
+        delegations.push({ agentId: value.agentId.slice(0, 80), title: value.title.slice(0, 160), instructions: value.instructions.slice(0, 8000) });
+      }
+    }
+    try {
+      const result = await completeBrowserTask(env.DB, session.membership.workspace_id, taskId, leaseToken, content, delegations, modelId);
+      return result.completed
+        ? json({ status: "succeeded", delegatedTaskIds: result.delegatedTaskIds }, 200, corsOrigin)
+        : json({ error: "TASK_LEASE_LOST" }, 409, corsOrigin);
+    } catch { return json({ error: "TASK_COMPLETION_FAILED" }, 503, corsOrigin); }
+  }
+
+  const intelligenceRequestMatch = url.pathname.match(/^\/v1\/intelligence\/requests\/([^/]+)$/);
+  if (intelligenceRequestMatch && request.method === "GET") {
+    let session;
+    try { session = await requireSession(request, env); } catch {
+      return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    const taskId = decodeURIComponent(intelligenceRequestMatch[1]);
+    const task = await env.DB.prepare(
+      "SELECT id,status,result_json,last_error,created_at,updated_at FROM tasks WHERE id=? AND workspace_id=? LIMIT 1",
+    ).bind(taskId, session.membership.workspace_id).first<{id:string;status:string;result_json:string|null;last_error:string|null;created_at:string;updated_at:string}>();
+    if (!task) return json({ error: "INTELLIGENCE_REQUEST_NOT_FOUND" }, 404, corsOrigin);
+    let result: unknown = null;
+    if (task.result_json) {
+      try { result = JSON.parse(task.result_json) as unknown; } catch { result = null; }
+    }
+    return json({ requestId: task.id, status: task.status, result, errorCode: task.last_error, createdAt: task.created_at, updatedAt: task.updated_at }, 200, corsOrigin);
+  }
+
   if (request.method === "POST" && url.pathname === "/v1/intelligence/requests") {
+    let session;
+    try { session = await requireSession(request, env); } catch {
+      return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    let body: { messages?: unknown; agentId?: unknown; taskType?: unknown };
+    try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    const agentId = typeof body.agentId === "string" ? body.agentId : "";
+    if (!agentId || !Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > 30) {
+      return json({ error: "INVALID_INTELLIGENCE_REQUEST" }, 400, corsOrigin);
+    }
+    const messages: Array<{role:string;content:string}> = [];
+    for (const item of body.messages) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return json({ error: "INVALID_INTELLIGENCE_MESSAGE" }, 400, corsOrigin);
+      const message = item as Record<string, unknown>;
+      if (!["system","user","assistant"].includes(String(message.role)) || typeof message.content !== "string" || !message.content.trim() || message.content.length > 8000) {
+        return json({ error: "INVALID_INTELLIGENCE_MESSAGE" }, 400, corsOrigin);
+      }
+      messages.push({ role: String(message.role), content: message.content });
+    }
+    const instructions = messages.map((message) => message.role.toUpperCase() + ": " + message.content).join("\n\n");
+    if (instructions.length > 12000) return json({ error: "INTELLIGENCE_INPUT_TOO_LARGE" }, 413, corsOrigin);
+    const agent = await env.DB.prepare("SELECT id FROM agents WHERE id=? AND workspace_id=? AND status='active' LIMIT 1")
+      .bind(agentId, session.membership.workspace_id).first<{id:string}>();
+    if (!agent) return json({ error: "ACTIVE_AGENT_NOT_FOUND" }, 404, corsOrigin);
+    const id = crypto.randomUUID();
+    const taskType = ["chat","analysis","coding","agent"].includes(String(body.taskType)) ? String(body.taskType) : "chat";
+    try {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority) VALUES (?,?,?,?,?,?)")
+          .bind(id, session.membership.workspace_id, agentId, "Intelligence " + taskType + " request", JSON.stringify({ instructions, taskType }), 3),
+        env.DB.prepare("INSERT INTO task_events (id,workspace_id,task_id,actor_id,event_type,payload_json) VALUES (?,?,?,?,?,?)")
+          .bind(crypto.randomUUID(), session.membership.workspace_id, id, session.membership.id, "intelligence.request_queued", JSON.stringify({ agentId, taskType })),
+      ]);
+      return json({ requestId: id, taskId: id, status: "queued", execution: "browser_local_runtime" }, 202, corsOrigin);
+    } catch { return json({ error: "INTELLIGENCE_REQUEST_QUEUE_FAILED" }, 503, corsOrigin); }
+  }
+
+
     return json({
       error: "INTELLIGENCE_NOT_CONFIGURED",
       message: "The BIGFISH intelligence gateway is not connected yet.",
