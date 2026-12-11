@@ -5,7 +5,7 @@ import { selectModelRoute, canExecuteTool, mayUseForTraining } from "../dist/ind
 const capabilities = { streaming: true, tools: true, vision: false, embeddings: false };
 const request = { messages: [], taskType: "chat", preferredMode: "automatic" };
 const policy = { mode: "automatic", allowManagedProviders: true, allowExternalFallback: true, maxCostPerRequestUsd: 1, maxDailySpendUsd: 10 };
-const usage = { spendTodayUsd: 0, estimatedInputTokens: 1000, maxOutputTokens: 1000 };
+const usage = { spendTodayUsd: 0, maxInputTokens: 1000, maxOutputTokens: 1000 };
 const model = (id, kind, extra = {}) => ({
   id, providerId: id, modelId: id, kind, enabled: true, health: "ready",
   managedCredentialReady: kind !== "local", userApiKeyRequired: false,
