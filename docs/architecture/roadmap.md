@@ -66,3 +66,14 @@
 - [ ] Add data export and deletion workflows
 - [ ] Add production monitoring, alerting and incident procedures
 - [ ] Review accessibility, responsive behavior and operational documentation
+
+## Phase 8 — NEXUS Browser and dual runtimes
+- [x] Add NEXUS Browser to the authenticated workspace
+- [x] Add browser-local file editing and browser storage
+- [x] Add isolated JavaScript execution with a hard timeout
+- [ ] Verify browser execution and UI in CI/preview
+- [ ] Add runtime capability and execution contracts
+- [ ] Add authenticated execution records, quotas and cancellation
+- [ ] Build an authorized local device connector
+- [ ] Select a cloud Linux execution provider only after cost and isolation review
+- [ ] Add secure cloud file sync and agent-to-runtime integration
