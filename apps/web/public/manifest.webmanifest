@@ -1,0 +1,11 @@
+{
+  "name": "BIGFISH Intelligence Workspace",
+  "short_name": "BIGFISH",
+  "description": "A local-first AI workspace and compute runtime.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#090b12",
+  "theme_color": "#090b12",
+  "icons": []
+}
