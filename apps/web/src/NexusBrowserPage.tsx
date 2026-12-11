@@ -11,14 +11,14 @@ const DEFAULT_FILES: WorkspaceFile[] = [
 const LEGACY_STORAGE_KEY = "bigfish.nexus.workspace.v1";
 
 function parseFiles(value: unknown): WorkspaceFile[] | null {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 30) return null;
+  if (!Array.isArray(value) || value.length < 1 || value.length > 100) return null;
   const files: WorkspaceFile[] = [];
   const seenPaths = new Set<string>();
   for (const item of value) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const file = item as WorkspaceFile;
     const path = typeof file.path === "string" ? file.path.trim() : "";
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(path) || seenPaths.has(path) || typeof file.content !== "string" || file.content.length > 50000) continue;
+    const segments = path.split("/");\n    const validPath = path.length <= 240 && segments.length <= 8 && segments.every(segment => segment === ".keep" || /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(segment));\n    if (!validPath || seenPaths.has(path) || typeof file.content !== "string" || file.content.length > 100000) continue;
     seenPaths.add(path);
     files.push({ path, content: file.content });
   }
@@ -57,7 +57,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
   const [runtimeStatusMessage, setRuntimeStatusMessage] = useState("Checking connected runtime capabilities…");
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<number | null>(null);
-  const activeFile = useMemo(() => files.find(file => file.path === selectedPath) ?? files[0], [files, selectedPath]);
+  const activeFile = useMemo(() => files.find(file => file.path === selectedPath) ?? files.find(file => !file.path.endsWith("/.keep")) ?? files[0], [files, selectedPath]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -92,7 +92,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
         const restored = hasCloudFiles ? validateFiles(cloudData.files) : legacyFiles ?? DEFAULT_FILES;
         setWorkspaceId(data.workspaceId);
         setFiles(restored);
-        setSelectedPath(restored[0].path);
+        setSelectedPath(restored.find(file => !file.path.endsWith("/.keep"))?.path ?? restored[0].path);
         setSaved(hasCloudFiles);
         setWorkspaceLoading(false);
         setOutput(legacyFiles
@@ -265,7 +265,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     <div className="nexus-layout">
       <aside className="nexus-files">
         <div className="nexus-pane-title"><span><Folder size={15}/> FILES</span><button onClick={addFile} title="New file" disabled={workspaceLoading}><FilePlus2 size={16}/></button></div>
-        {files.map(file => <button key={file.path} className={"nexus-file " + (file.path === selectedPath ? "active" : "")} onClick={() => setSelectedPath(file.path)}><FileCode2 size={15}/><span>{file.path}</span></button>)}
+        {files.filter(file => !file.path.endsWith("/.keep")).map(file => <button key={file.path} className={"nexus-file " + (file.path === selectedPath ? "active" : "")} onClick={() => setSelectedPath(file.path)}><FileCode2 size={15}/><span>{file.path}</span></button>)}
         <div className="nexus-file-foot"><span>{files.length} files</span><button onClick={deleteFile} disabled={workspaceLoading || files.length <= 1} title="Delete selected file"><Trash2 size={14}/></button></div>
       </aside>
       <div className="nexus-workarea">
@@ -279,7 +279,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
         <div className="nexus-runtime-card active"><div><Laptop size={17}/><b>Browser local</b></div><span className="nexus-pill good">{runtimeLabel(runtimeStatus?.browserJavaScript?.status)}</span><p>JavaScript sandbox · current tab</p></div>
         <div className="nexus-runtime-card"><div><Cloud size={17}/><b>Cloud Linux</b></div><span className="nexus-pill pending">{runtimeLabel(runtimeStatus?.cloudLinux?.status)}</span><p>{runtimeStatus?.cloudLinux?.reason ?? "A separate isolated execution host is not enabled."}</p></div>
         <div className="nexus-runtime-card"><div><Terminal size={17}/><b>Chromebook agent</b></div><span className="nexus-pill pending">{runtimeLabel(runtimeStatus?.deviceRuntime?.status)}</span><p>{runtimeStatus?.deviceRuntime?.reason ?? "Requires an administrator-approved local service."}</p></div>
-        <div className="nexus-storage"><b>Storage</b><span>Saved in this browser only</span><small>Cloud sync is not connected yet. Use Save before leaving this page.</small></div>
+        <div className="nexus-storage"><b>Storage</b><span>BIGFISH cloud workspace</span><small>Save syncs your text files to your authenticated account. The code runner still executes locally in this tab.</small></div>
       </aside>
     </div>
     <div className="nexus-footer"><span><ShieldCheck size={14}/> Isolated execution · No network access from the code worker · {runtimeStatusMessage}</span><span>{running ? "RUNNING" : "READY"}</span></div>
