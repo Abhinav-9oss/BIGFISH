@@ -16,13 +16,16 @@ function readFiles(workspaceId: string): WorkspaceFile[] {
     if (!raw) return DEFAULT_FILES;
     const value: unknown = JSON.parse(raw);
     if (!Array.isArray(value) || value.length < 1 || value.length > 30) return DEFAULT_FILES;
-    const files = value.filter((item): item is WorkspaceFile =>
-      !!item && typeof item === "object" &&
-      typeof (item as WorkspaceFile).path === "string" &&
-      typeof (item as WorkspaceFile).content === "string" &&
-      (item as WorkspaceFile).path.length <= 80 &&
-      (item as WorkspaceFile).content.length <= 50000
-    );
+    const files: WorkspaceFile[] = [];
+    const seenPaths = new Set<string>();
+    for (const item of value) {
+      if (!item || typeof item !== "object") continue;
+      const file = item as WorkspaceFile;
+      const path = typeof file.path === "string" ? file.path.trim() : "";
+      if (!path || path.length > 80 || seenPaths.has(path) || typeof file.content !== "string" || file.content.length > 50000) continue;
+      seenPaths.add(path);
+      files.push({ path, content: file.content });
+    }
     return files.length ? files : DEFAULT_FILES;
   } catch {
     return DEFAULT_FILES;
@@ -56,6 +59,10 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     setWorkspaceId(null);
     setFiles(DEFAULT_FILES);
     setSelectedPath(DEFAULT_FILES[0].path);
+    setSaved(true);
+    setOutput(["NEXUS browser sandbox ready.", "Loading your authenticated workspace…"]);
+    setRuntimeStatus({ browserJavaScript: { status: "available" }, cloudLinux: { status: "loading" }, deviceRuntime: { status: "loading" } });
+    setRuntimeStatusMessage("Checking connected runtime capabilities…");
     fetch(apiBase + "/v1/runtime/status", {
       headers: { Authorization: "Bearer " + token, Accept: "application/json" },
       signal: controller.signal,
@@ -71,6 +78,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
         const restored = readFiles(data.workspaceId);
         setFiles(restored);
         setSelectedPath(restored[0].path);
+        setSaved(true);
         setRuntimeStatus(data.runtimes ?? {});
         setRuntimeStatusMessage("Runtime capabilities are up to date.");
       })
@@ -108,7 +116,8 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
       setSaved(true);
       setOutput(current => [...current, "Workspace saved in this browser."]);
     } catch {
-      setOutput(current => [...current, "Save failed: browser storage may be full or disabled."]);
+      setSaved(false);
+      setOutput(current => [...current, "Save failed: workspace is not ready, or browser storage is full or disabled."]);
     }
   };
 
