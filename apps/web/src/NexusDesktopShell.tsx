@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
-  AppWindow, Battery, Bell, Browser, Code2, Cloud, Download, FileText, Folder, FolderPlus, LayoutGrid, Maximize2,
+  AppWindow, Battery, Bell, Globe, Code2, Cloud, Download, FileText, Folder, FolderPlus, LayoutGrid, Maximize2,
   Minus, Monitor, Pencil, Search, Settings2, Store, Terminal, Trash2, Upload, Wifi, X,
   type LucideIcon,
 } from "lucide-react";
@@ -25,7 +25,7 @@ const APP_META: Record<AppId, { title: string; description: string; icon: Lucide
   files: { title: "Cloud Files", description: "Your files stored in BIGFISH", icon: Folder },
   settings: { title: "Settings", description: "Personalize your NEXUS desktop", icon: Settings2 },
   system: { title: "System Info", description: "Runtime and cloud status", icon: Monitor },
-  browser: { title: "Browser", description: "Browse the web in a protected window", icon: Browser },
+  browser: { title: "Browser", description: "Browse the web in a protected window", icon: Globe },
   appstore: { title: "App Library", description: "Install and manage NEXUS apps", icon: Store },
   notifications: { title: "Notifications", description: "Manage desktop notifications", icon: Bell },
   runtime: { title: "Runtime Manager", description: "Inspect execution environments", icon: Terminal },
@@ -631,7 +631,35 @@ function RuntimeManagerApp({ apiBase, token }: { apiBase: string; token: string 
   </div>;
 }
 
-function SettingsApp({ wallpaper, preferenceStatus, onWallpaperChange }: { wallpaper: Wallpaper; preferenceStatus: "loading" | "synced" | "saving" | "local-only"; onWallpaperChange: (value: Wallpaper) => void }) {
+function SettingsApp({ wallpaper, preferenceStatus, onWallpaperChange, apiBase, token }: { wallpaper: Wallpaper; preferenceStatus: "loading" | "synced" | "saving" | "local-only"; onWallpaperChange: (value: Wallpaper) => void; apiBase: string; token: string }) {
+  const [dataStatus, setDataStatus] = useState("");
+  const exportWorkspace = async () => {
+    setDataStatus("Preparing your export…");
+    try {
+      const response = await fetch(apiBase + "/v1/nexus/export", { headers: { Authorization: "Bearer " + token, Accept: "application/json" } });
+      if (!response.ok) throw new Error("Workspace export is unavailable.");
+      const data = await response.json();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "nexus-workspace-export.json";
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setDataStatus("Your NEXUS workspace export was downloaded.");
+    } catch (reason) { setDataStatus(reason instanceof Error ? reason.message : "Export failed."); }
+  };
+  const deleteWorkspace = async () => {
+    const confirmation = window.prompt("This permanently deletes NEXUS cloud files and desktop preferences for this account. Type DELETE to confirm.");
+    if (confirmation !== "DELETE") return;
+    setDataStatus("Deleting NEXUS workspace data…");
+    try {
+      const response = await fetch(apiBase + "/v1/nexus/workspace", { method: "DELETE", headers: { Authorization: "Bearer " + token } });
+      if (!response.ok) throw new Error("Workspace data could not be deleted.");
+      setDataStatus("NEXUS workspace data deleted. Reloading…");
+      window.location.reload();
+    } catch (reason) { setDataStatus(reason instanceof Error ? reason.message : "Deletion failed."); }
+  };
   const options: Array<{ id: Wallpaper; label: string; description: string }> = [
     { id: "aurora", label: "Aurora", description: "Deep blue and teal" },
     { id: "violet", label: "Violet", description: "Purple glow" },
@@ -647,6 +675,7 @@ function SettingsApp({ wallpaper, preferenceStatus, onWallpaperChange }: { wallp
       </button>)}
     </div>
     <div className="nexus-settings-note"><Cloud size={15}/> {preferenceStatus === "loading" ? "Loading your cloud preferences…" : preferenceStatus === "saving" ? "Saving wallpaper to your BIGFISH account…" : preferenceStatus === "synced" ? "Wallpaper synced to your BIGFISH account. It will follow you to other devices." : "Cloud sync is unavailable. This wallpaper is only applied in this browser session."}</div>
+    <section className="nexus-data-tools"><h3>Workspace data</h3><p>Export a copy of your NEXUS files and settings, or delete NEXUS data without deleting your BIGFISH account.</p><div><button type="button" onClick={() => void exportWorkspace()}>Export workspace</button><button type="button" className="danger" onClick={() => void deleteWorkspace()}>Delete NEXUS data</button></div>{dataStatus && <small role="status">{dataStatus}</small>}</section>
   </div>;
 }
 
