@@ -145,3 +145,7 @@
 .nexus-runtime-quota b{font-size:11px;color:#dce8ff}
 .nexus-runtime-quota span{font-size:10px;color:#9badcc}
 .nexus-runtime-app h3{margin:8px 0 0;font-size:12px;color:#dce8ff}
+
+
+.nexus-restore-button{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;padding:8px 11px;border:1px solid rgba(137,168,230,.25);border-radius:8px;background:rgba(87,119,189,.16);color:#e5edff;font-size:10px;cursor:pointer}
+.nexus-restore-button input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
