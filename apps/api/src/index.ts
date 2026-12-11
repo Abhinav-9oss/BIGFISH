@@ -259,15 +259,27 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   }
 
   if (request.method === "GET" && url.pathname === "/v1/runtime/status") {
-    let session;
-    try {
-      session = await requireSession(request, env);
-    } catch {
-      return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
+    let authReason = "unknown";
+    const claims = await verifyBearer(request, env, (reason) => { authReason = reason; });
+    if (!claims) {
+      const verifierUnavailable = ["auth_config_missing", "verifier_exception", "signing_key_not_found"].includes(authReason);
+      return verifierUnavailable
+        ? json({ error: "AUTH_VERIFIER_UNAVAILABLE" }, 503, corsOrigin)
+        : json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
     }
-    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+
+    let membership;
+    try {
+      membership = await env.DB.prepare(
+        "SELECT workspace_id, role FROM workspace_members WHERE user_id = ? AND workspace_id = ?",
+      ).bind(claims.sub, workspaceIdFor(claims.sub)).first<{ workspace_id: string; role: string }>();
+    } catch {
+      return json({ error: "WORKSPACE_LOOKUP_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!membership) return json({ error: "WORKSPACE_ACCESS_DENIED" }, 403, corsOrigin);
+
     const status: RuntimeStatusResponse = {
-      workspaceId: session.membership.workspace_id,
+      workspaceId: membership.workspace_id,
       runtimes: {
         browserJavaScript: {
           status: "available",
