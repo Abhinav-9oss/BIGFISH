@@ -161,6 +161,10 @@ export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: 
         files: { width: 650, height: 500 },
         settings: { width: 620, height: 510 },
         system: { width: 560, height: 430 },
+        browser: { width: 1040, height: 690 },
+        appstore: { width: 760, height: 620 },
+        notifications: { width: 560, height: 480 },
+        runtime: { width: 700, height: 620 },
       };
       const size = sizes[id];
       const width = Math.min(size.width, Math.max(360, availableWidth - 36));
