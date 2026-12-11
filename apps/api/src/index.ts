@@ -476,9 +476,11 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
     try {
       const row = await env.DB.prepare(
-        "SELECT wallpaper FROM nexus_settings WHERE workspace_id = ? AND user_id = ?",
-      ).bind(session.membership.workspace_id, session.membership.id).first<{ wallpaper: string }>();
-      return json({ wallpaper: row?.wallpaper ?? "aurora" }, 200, corsOrigin);
+        "SELECT wallpaper,desktop_state_json FROM nexus_settings WHERE workspace_id = ? AND user_id = ?",
+      ).bind(session.membership.workspace_id, session.membership.id).first<{ wallpaper: string; desktop_state_json: string }>();
+      let desktopState: unknown = {};
+      try { desktopState = JSON.parse(row?.desktop_state_json ?? "{}"); } catch { desktopState = {}; }
+      return json({ wallpaper: row?.wallpaper ?? "aurora", desktopState }, 200, corsOrigin);
     } catch {
       return json({ error: "NEXUS_SETTINGS_UNAVAILABLE" }, 503, corsOrigin);
     }
@@ -488,22 +490,70 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     let session;
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
-    let body: { wallpaper?: unknown };
+    let body: { wallpaper?: unknown; desktopState?: unknown };
     try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
     const wallpaper = body.wallpaper;
-    if (wallpaper !== "aurora" && wallpaper !== "violet" && wallpaper !== "ocean" && wallpaper !== "sunset") {
+    if (wallpaper !== undefined && wallpaper !== "aurora" && wallpaper !== "violet" && wallpaper !== "ocean" && wallpaper !== "sunset") {
       return json({ error: "INVALID_NEXUS_SETTING" }, 400, corsOrigin);
     }
+
+    let desktopStateJson: string | null = null;
+    if (body.desktopState !== undefined) {
+      const state = body.desktopState;
+      if (!state || typeof state !== "object" || Array.isArray(state)) return json({ error: "INVALID_NEXUS_DESKTOP_STATE" }, 400, corsOrigin);
+      const record = state as Record<string, unknown>;
+      if (!Array.isArray(record.windows) || record.windows.length > 4) return json({ error: "INVALID_NEXUS_DESKTOP_STATE" }, 400, corsOrigin);
+      const allowedApps = new Set(["code", "files", "settings", "system"]);
+      const windows: Array<{ id: string; x: number; y: number; width: number; height: number; zIndex: number; minimized: boolean; maximized: boolean }> = [];
+      const seenApps = new Set<string>();
+      for (const item of record.windows) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return json({ error: "INVALID_NEXUS_DESKTOP_STATE" }, 400, corsOrigin);
+        const windowState = item as Record<string, unknown>;
+        const id = typeof windowState.id === "string" ? windowState.id : "";
+        const x = windowState.x;
+        const y = windowState.y;
+        const width = windowState.width;
+        const height = windowState.height;
+        const zIndex = windowState.zIndex;
+        if (!allowedApps.has(id) || seenApps.has(id) ||
+          ![x, y, width, height, zIndex].every(value => typeof value === "number" && Number.isFinite(value)) ||
+          (width as number) < 280 || (width as number) > 1600 ||
+          (height as number) < 200 || (height as number) > 1200 ||
+          Math.abs(x as number) > 3000 || Math.abs(y as number) > 3000 ||
+          (zIndex as number) < 0 || (zIndex as number) > 10000 ||
+          typeof windowState.minimized !== "boolean" || typeof windowState.maximized !== "boolean") {
+          return json({ error: "INVALID_NEXUS_DESKTOP_STATE" }, 400, corsOrigin);
+        }
+        seenApps.add(id);
+        windows.push({
+          id, x: x as number, y: y as number, width: width as number, height: height as number,
+          zIndex: zIndex as number, minimized: windowState.minimized, maximized: windowState.maximized,
+        });
+      }
+      const activeWindow = record.activeWindow === null || record.activeWindow === undefined
+        ? null
+        : typeof record.activeWindow === "string" && allowedApps.has(record.activeWindow) && seenApps.has(record.activeWindow)
+          ? record.activeWindow
+          : null;
+      desktopStateJson = JSON.stringify({ windows, activeWindow });
+      if (desktopStateJson.length > 5000) return json({ error: "NEXUS_DESKTOP_STATE_TOO_LARGE" }, 413, corsOrigin);
+    }
+
     try {
+      const current = await env.DB.prepare(
+        "SELECT wallpaper,desktop_state_json FROM nexus_settings WHERE workspace_id = ? AND user_id = ?",
+      ).bind(session.membership.workspace_id, session.membership.id).first<{ wallpaper: string; desktop_state_json: string }>();
+      const nextWallpaper = typeof wallpaper === "string" ? wallpaper : current?.wallpaper ?? "aurora";
+      const nextDesktopState = desktopStateJson ?? current?.desktop_state_json ?? "{}";
       await env.DB.batch([
         env.DB.prepare(
-          "INSERT INTO nexus_settings (workspace_id,user_id,wallpaper) VALUES (?,?,?) ON CONFLICT(workspace_id,user_id) DO UPDATE SET wallpaper=excluded.wallpaper,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-        ).bind(session.membership.workspace_id, session.membership.id, wallpaper),
+          "INSERT INTO nexus_settings (workspace_id,user_id,wallpaper,desktop_state_json) VALUES (?,?,?,?) ON CONFLICT(workspace_id,user_id) DO UPDATE SET wallpaper=excluded.wallpaper,desktop_state_json=excluded.desktop_state_json,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        ).bind(session.membership.workspace_id, session.membership.id, nextWallpaper, nextDesktopState),
         env.DB.prepare(
           "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)",
-        ).bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "nexus.settings.updated", "nexus_settings", session.membership.workspace_id),
+        ).bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, body.desktopState !== undefined ? "nexus.desktop_state.updated" : "nexus.settings.updated", "nexus_settings", session.membership.workspace_id),
       ]);
-      return json({ saved: true, wallpaper, updatedAt: new Date().toISOString() }, 200, corsOrigin);
+      return json({ saved: true, wallpaper: nextWallpaper, desktopState: JSON.parse(nextDesktopState), updatedAt: new Date().toISOString() }, 200, corsOrigin);
     } catch {
       return json({ error: "NEXUS_SETTINGS_SAVE_FAILED" }, 503, corsOrigin);
     }
