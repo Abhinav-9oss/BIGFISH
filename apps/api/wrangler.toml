@@ -14,3 +14,6 @@ binding = "DB"
 database_name = "bigfish-db"
 database_id = "37693bf8-2cb4-4fa5-9960-9d84bdc7b694"
 migrations_dir = "migrations"
+
+[triggers]
+crons = ["*/5 * * * *"]
