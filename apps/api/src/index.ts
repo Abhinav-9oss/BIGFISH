@@ -257,6 +257,38 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }, 200, corsOrigin);
   }
 
+  if (request.method === "GET" && url.pathname === "/v1/runtime/status") {
+    let session;
+    try {
+      session = await requireSession(request, env);
+    } catch {
+      return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    return json({
+      workspaceId: session.membership.workspace_id,
+      runtimes: {
+        browserJavaScript: {
+          status: "available",
+          scope: "current_browser_tab",
+          capabilities: ["javascript"],
+          limitations: ["no_shell", "no_background_processes", "no_host_filesystem", "no_network", "no_cloud_sync"],
+        },
+        cloudLinux: {
+          status: "not_configured",
+          capabilities: [],
+          reason: "No isolated cloud execution provider is configured.",
+        },
+        deviceRuntime: {
+          status: "not_connected",
+          capabilities: [],
+          reason: "No administrator-approved local device connector is paired.",
+        },
+      },
+      updatedAt: new Date().toISOString(),
+    }, 200, corsOrigin);
+  }
+
   if (url.pathname === "/v1/projects" && request.method === "GET") {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
