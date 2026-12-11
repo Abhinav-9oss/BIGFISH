@@ -407,6 +407,39 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     return json(status, 200, corsOrigin);
   }
 
+  if (url.pathname === "/v1/nexus/export" && request.method === "GET") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    try {
+      const [files, settings] = await Promise.all([
+        env.DB.prepare("SELECT path,content,revision,created_at,updated_at FROM nexus_files WHERE workspace_id = ? AND user_id = ? ORDER BY path LIMIT 100").bind(session.membership.workspace_id, session.membership.id).all(),
+        env.DB.prepare("SELECT wallpaper,desktop_state_json,updated_at FROM nexus_settings WHERE workspace_id = ? AND user_id = ?").bind(session.membership.workspace_id, session.membership.id).first<{ wallpaper: string; desktop_state_json: string; updated_at: string }>(),
+      ]);
+      let desktopState: unknown = {};
+      try { desktopState = JSON.parse(settings?.desktop_state_json ?? "{}"); } catch { desktopState = {}; }
+      return json({ schemaVersion: 1, exportedAt: new Date().toISOString(), files: files.results ?? [], settings: { wallpaper: settings?.wallpaper ?? "aurora", desktopState, updatedAt: settings?.updated_at ?? null } }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_EXPORT_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
+  if (url.pathname === "/v1/nexus/workspace" && request.method === "DELETE") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    try {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM nexus_files WHERE workspace_id = ? AND user_id = ?").bind(session.membership.workspace_id, session.membership.id),
+        env.DB.prepare("DELETE FROM nexus_settings WHERE workspace_id = ? AND user_id = ?").bind(session.membership.workspace_id, session.membership.id),
+        env.DB.prepare("INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)").bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "nexus.workspace.deleted", "nexus_workspace", session.membership.workspace_id),
+      ]);
+      return json({ deleted: true, scope: "nexus_workspace_data" }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_WORKSPACE_DELETE_FAILED" }, 503, corsOrigin);
+    }
+  }
+
   if (url.pathname === "/v1/nexus/files" && request.method === "GET") {
     let session;
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
@@ -502,8 +535,8 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       const state = body.desktopState;
       if (!state || typeof state !== "object" || Array.isArray(state)) return json({ error: "INVALID_NEXUS_DESKTOP_STATE" }, 400, corsOrigin);
       const record = state as Record<string, unknown>;
-      if (!Array.isArray(record.windows) || record.windows.length > 4) return json({ error: "INVALID_NEXUS_DESKTOP_STATE" }, 400, corsOrigin);
-      const allowedApps = new Set(["code", "files", "settings", "system"]);
+      if (!Array.isArray(record.windows) || record.windows.length > 8) return json({ error: "INVALID_NEXUS_DESKTOP_STATE" }, 400, corsOrigin);
+      const allowedApps = new Set(["code", "files", "settings", "system", "browser", "appstore", "notifications", "runtime"]);
       const windows: Array<{ id: string; x: number; y: number; width: number; height: number; zIndex: number; minimized: boolean; maximized: boolean }> = [];
       const seenApps = new Set<string>();
       for (const item of record.windows) {
@@ -535,8 +568,15 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         : typeof record.activeWindow === "string" && allowedApps.has(record.activeWindow) && seenApps.has(record.activeWindow)
           ? record.activeWindow
           : null;
-      desktopStateJson = JSON.stringify({ windows, activeWindow });
-      if (desktopStateJson.length > 5000) return json({ error: "NEXUS_DESKTOP_STATE_TOO_LARGE" }, 413, corsOrigin);
+      const installedApps = record.installedApps === undefined
+        ? ["code", "files", "settings", "system", "browser", "appstore"]
+        : Array.isArray(record.installedApps) && record.installedApps.length <= 8 &&
+          record.installedApps.every((app): app is string => typeof app === "string" && allowedApps.has(app))
+          ? Array.from(new Set(["appstore", ...record.installedApps as string[]]))
+          : null;
+      if (!installedApps || windows.some(item => !installedApps.includes(item.id))) return json({ error: "INVALID_NEXUS_INSTALLED_APPS" }, 400, corsOrigin);
+      desktopStateJson = JSON.stringify({ windows, activeWindow, installedApps });
+      if (desktopStateJson.length > 8000) return json({ error: "NEXUS_DESKTOP_STATE_TOO_LARGE" }, 413, corsOrigin);
     }
 
     try {
