@@ -394,7 +394,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         cloudLinux: {
           status: "not_configured",
           capabilities: [],
-          reason: "No isolated cloud execution provider is configured.",
+          reason: "No isolated cloud execution provider is configured. Cloudflare Containers requires a paid Workers plan and has not been enabled.",
         },
         deviceRuntime: {
           status: "not_connected",
