@@ -402,6 +402,34 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
   }
 
+  const agentPolicyMatch = url.pathname.match(/^\/v1\/agents\/([^/]+)\/policy$/);
+  if (request.method === "POST" && agentPolicyMatch) {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({error:"AUTH_VERIFICATION_UNAVAILABLE"},503,corsOrigin); }
+    if (!session) return json({error:"UNAUTHORIZED"},401,corsOrigin);
+    if (session.membership.role !== "owner" && session.membership.role !== "admin") return json({error:"FORBIDDEN"},403,corsOrigin);
+    const agentId=decodeURIComponent(agentPolicyMatch[1]);
+    let body:{allowDelegation?:unknown;allowScheduling?:unknown;maxConcurrency?:unknown};
+    try { body=await request.json() as typeof body; } catch { return json({error:"INVALID_JSON"},400,corsOrigin); }
+    if (typeof body.allowDelegation!=="boolean" || typeof body.allowScheduling!=="boolean" ||
+        !Number.isInteger(body.maxConcurrency) || Number(body.maxConcurrency)<1 || Number(body.maxConcurrency)>5) {
+      return json({error:"INVALID_AGENT_POLICY"},400,corsOrigin);
+    }
+    const agent=await env.DB.prepare("SELECT configuration_json FROM agents WHERE id=? AND workspace_id=?")
+      .bind(agentId,session.membership.workspace_id).first<{configuration_json:string}>();
+    if (!agent) return json({error:"AGENT_NOT_FOUND"},404,corsOrigin);
+    let config:Record<string,unknown>={};
+    try { config=JSON.parse(agent.configuration_json) as Record<string,unknown>; } catch { return json({error:"AGENT_CONFIGURATION_INVALID"},409,corsOrigin); }
+    const updatedConfig={...config,allowDelegation:body.allowDelegation,allowScheduling:body.allowScheduling,maxConcurrency:Number(body.maxConcurrency)};
+    await env.DB.batch([
+      env.DB.prepare("UPDATE agents SET configuration_json=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=?")
+        .bind(JSON.stringify(updatedConfig),agentId,session.membership.workspace_id),
+      env.DB.prepare("INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,?,?,?,?)")
+        .bind(crypto.randomUUID(),session.membership.workspace_id,session.membership.id,"agent.policy_updated","agent",agentId,JSON.stringify(updatedConfig)),
+    ]);
+    return json({agentId,allow_delegation:body.allowDelegation,allow_scheduling:body.allowScheduling,max_concurrency:Number(body.maxConcurrency)},200,corsOrigin);
+  }
+
   const agentActionMatch = url.pathname.match(/^\/v1\/agents\/([^/]+)\/(activate|pause)$/);
   if (request.method === "POST" && agentActionMatch) {
     let session;
