@@ -30,6 +30,10 @@ test.beforeEach(async ({ page }) => {
     await route.fulfill({ status: 405, body: "Method not allowed" });
   });
   await page.route("**/mock-api/v1/nexus/executions", async route => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ quota: { runsUsed24Hours: 0, runsLimit24Hours: 30, concurrentRuns: 0, concurrentLimit: 1, timeoutMs: 3000 }, recent: [] }) });
+      return;
+    }
     const body = route.request().postDataJSON();
     await route.fulfill({
       status: body.action === "start" ? 202 : 200,
@@ -208,4 +212,26 @@ test("Settings can export workspace data and require typed confirmation before d
   page.once("dialog", dialog => dialog.accept("DELETE"));
   await page.getByRole("button", { name: "Delete NEXUS data" }).click();
   await expect.poll(() => deletionRequested).toBe(true);
+});
+
+
+test("Code Studio reserves and records a bounded browser execution", async ({ page }) => {
+  const events = [];
+  await page.route("**/mock-api/v1/nexus/executions", async route => {
+    const body = route.request().postDataJSON();
+    events.push(body.action);
+    await route.fulfill({ status: body.action === "start" ? 202 : 200, contentType: "application/json", body: JSON.stringify({ accepted: true, executionId: body.executionId }) });
+  });
+  await page.getByRole("button", { name: "Open Code Studio" }).click();
+  await page.getByRole("button", { name: "Run" }).click();
+  await expect(page.locator(".nexus-output")).toContainText("Hello from BIGFISH NEXUS!");
+  await expect.poll(() => events).toContain("completed");
+});
+
+test("Runtime Manager displays execution quotas and the real cloud Linux status", async ({ page }) => {
+  await page.getByRole("button", { name: "Open App Library" }).click();
+  await page.locator(".nexus-library-item").filter({ hasText: "Runtime Manager" }).getByRole("button", { name: "Install" }).click();
+  await page.getByRole("button", { name: "Open Runtime Manager" }).click();
+  await expect(page.locator(".nexus-runtime-app")).toContainText("30 runs in the last 24 hours");
+  await expect(page.locator(".nexus-runtime-app")).toContainText("not_configured");
 });
