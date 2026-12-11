@@ -34,6 +34,20 @@ let jwksCache: { keys: AuthJwk[]; expiresAt: number } | null = null;
 const allowedOrigins = (env: Env) =>
   (env.ALLOWED_ORIGINS ?? "http://localhost:5173").split(",").map((value) => value.trim()).filter(Boolean);
 
+function isAllowedOrigin(origin: string, env: Env): boolean {
+  if (allowedOrigins(env).includes(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    // Cloudflare Pages branch/deployment previews for this project use
+    // subdomains of bigfish-web.pages.dev. Do not allow arbitrary origins.
+    return parsed.protocol === "https:"
+      && parsed.hostname.endsWith(".bigfish-web.pages.dev")
+      && parsed.hostname.length > "bigfish-web.pages.dev".length;
+  } catch {
+    return false;
+  }
+}
+
 const responseHeaders = (origin?: string | null) => {
   const headers = new Headers({
     "Content-Type": "application/json; charset=utf-8",
@@ -172,7 +186,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const requestOrigin = request.headers.get("Origin");
   const allowed = allowedOrigins(env);
-  const corsOrigin = requestOrigin && allowed.includes(requestOrigin) ? requestOrigin : null;
+  const corsOrigin = requestOrigin && isAllowedOrigin(requestOrigin, env) ? requestOrigin : null;
 
   if (requestOrigin && !corsOrigin) return json({ error: "ORIGIN_NOT_ALLOWED" }, 403);
   if (request.method === "OPTIONS") {
