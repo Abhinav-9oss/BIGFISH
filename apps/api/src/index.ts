@@ -414,7 +414,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     try {
       const [daily, active, recent] = await Promise.all([
         env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
-        env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND status = 'running'").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
+        env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND status = 'running' AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
         env.DB.prepare("SELECT id,status,duration_ms,created_at,updated_at FROM nexus_executions WHERE workspace_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 10").bind(session.membership.workspace_id, session.membership.id).all(),
       ]);
       return json({ quota: { runsUsed24Hours: daily?.count ?? 0, runsLimit24Hours: 30, concurrentRuns: active?.count ?? 0, concurrentLimit: 1, timeoutMs: 3000 }, recent: recent.results ?? [] }, 200, corsOrigin);
@@ -435,6 +435,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       return json({ error: "INVALID_EXECUTION_EVENT" }, 400, corsOrigin);
     }
     try {
+      await env.DB.prepare("UPDATE nexus_executions SET status = 'timed_out',updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE workspace_id = ? AND user_id = ? AND status = 'running' AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')").bind(session.membership.workspace_id, session.membership.id).run();
       if (action === "start") {
         const [daily, active] = await Promise.all([
           env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
