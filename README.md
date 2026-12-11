@@ -11,17 +11,35 @@ An independent AI platform foundation.
 - Design local-model support as a pluggable runtime.
 - Treat memory, agent execution, permissions, and auditability as core platform services.
 
-## Initial architecture
+## Architecture
 
 - `apps/web`: React + TypeScript OS-style workspace.
-- `apps/api`: Cloudflare Worker API foundation.
+- `apps/api`: Cloudflare Worker API.
+- `apps/api/migrations`: versioned D1 schema migrations.
 - `packages/contracts`: shared API contracts and domain types.
-- `docs/architecture`: architecture decisions and phased roadmap.
+- `docs/architecture`: architecture decisions, security model and delivery roadmap.
 
-## Status
+## Infrastructure provisioned
 
-Phase 1: repository and application foundation. Provider integrations, persistent storage, authentication, local inference, and model training are intentionally staged behind explicit configuration and security work.
+- Cloudflare Pages project: `bigfish-web` — `https://bigfish-web.pages.dev`.
+- Cloudflare Worker: `bigfish-api` — `https://bigfish-api.qurix-ai.workers.dev`.
+- Cloudflare D1 database: `bigfish-db` (EU jurisdiction).
+- The API exposes read-only health and platform-status routes. Inference and user-data mutations remain disabled until identity, workspace authorization, quotas and spend controls are implemented.
 
 ## Development
 
-The web application and API are separate deployable units. See each app's README for local development and deployment requirements.
+Requirements: Node.js 20+ and npm 10+.
+
+```sh
+npm install
+npm run dev:web
+npm run dev:api
+npm run typecheck
+npm run build
+```
+
+Set `VITE_API_BASE_URL` to the API origin when running the web app. Never place provider secrets in `VITE_*` variables.
+
+## Status
+
+The platform shell, API Worker, D1 schema and CI foundation are in place. Authentication, provider integrations, local inference, agent execution, persistent memory APIs and training workflows remain staged work. See `docs/architecture/roadmap.md`.
