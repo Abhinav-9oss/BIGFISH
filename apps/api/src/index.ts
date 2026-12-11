@@ -849,11 +849,6 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   }
 
 
-    return json({
-      error: "INTELLIGENCE_NOT_CONFIGURED",
-      message: "The BIGFISH intelligence gateway is not connected yet.",
-    }, 503, corsOrigin);
-  }
 
   return json({ error: "NOT_FOUND" }, 404, corsOrigin);
 }
