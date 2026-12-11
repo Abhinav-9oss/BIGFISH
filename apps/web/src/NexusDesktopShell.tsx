@@ -344,7 +344,8 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
       setError("A folder with that name already exists.");
       return;
     }
-    const baseFiles = files.length ? files : [{ path: "README.md", content: "# My NEXUS workspace\\n\\nYour cloud files live here." }];\n    const ok = await saveSnapshot([...baseFiles, { path: marker, content: "" }]);
+    const baseFiles = files.length ? files : [{ path: "README.md", content: "# My NEXUS workspace\n\nYour cloud files live here." }];
+    const ok = await saveSnapshot([...baseFiles, { path: marker, content: "" }]);
     if (ok) {
       setFolderName("");
       setShowFolderInput(false);
