@@ -680,18 +680,18 @@ function SettingsApp({ wallpaper, preferenceStatus, onWallpaperChange, apiBase, 
       const filesResponse = await fetch(apiBase + "/v1/nexus/files", {
         method: "PUT",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-        body: JSON.stringify({ files: backup.files.map(item => {
+        body: JSON.stringify({ files: backup.files.length ? backup.files.map(item => {
           if (!item || typeof item !== "object") return item;
           const record = item as Record<string, unknown>;
           return { path: record.path, content: record.content };
-        }) }),
+        }) : [{ path: "README.md", content: "# Restored NEXUS workspace\\n\\nNo files were present in the selected backup." }] }),
       });
       if (!filesResponse.ok) throw new Error("The file restore was rejected. Check the backup and workspace limits.");
       setDataStatus("Files restored. Restoring desktop preferences…");
       const settingsResponse = await fetch(apiBase + "/v1/nexus/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-        body: JSON.stringify({ wallpaper: backup.settings.wallpaper, desktopState: backup.settings.desktopState }),
+        body: JSON.stringify({ wallpaper: ["aurora", "violet", "ocean", "sunset"].includes(String(backup.settings.wallpaper)) ? backup.settings.wallpaper : "aurora", desktopState: backup.settings.desktopState && typeof backup.settings.desktopState === "object" && Array.isArray((backup.settings.desktopState as { windows?: unknown }).windows) ? backup.settings.desktopState : { windows: [], activeWindow: null, installedApps: DEFAULT_INSTALLED_APPS } }),
       });
       if (!settingsResponse.ok) throw new Error("Files were restored, but desktop preferences could not be restored. You can retry this backup.");
       setDataStatus("Workspace restored. Reloading…");
