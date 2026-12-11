@@ -259,3 +259,16 @@ test("Settings restores files and desktop preferences from a workspace backup", 
   });
   await expect(page.getByLabel("NEXUS cloud desktop")).toHaveClass(/nexus-wallpaper-violet/);
 });
+
+
+test("Code Studio keeps working in a preview before the cloud quota API is deployed", async ({ page }) => {
+  await page.route("**/mock-api/v1/nexus/files", route => route.fulfill({
+    status: 200, contentType: "application/json",
+    body: JSON.stringify({ files: [{ path: "hello.js", content: 'console.log("Preview fallback works");' }] }),
+  }));
+  await page.route("**/mock-api/v1/nexus/executions", route => route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "NOT_FOUND" }) }));
+  await page.getByRole("button", { name: "Open Code Studio" }).click();
+  await page.getByRole("button", { name: "Run" }).click();
+  await expect(page.locator(".nexus-output")).toContainText("local 30-runs/day safety limit");
+  await expect(page.locator(".nexus-output")).toContainText("Preview fallback works");
+});
