@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
-  AppWindow, Battery, Code2, Cloud, Download, FileText, Folder, FolderPlus, LayoutGrid, Maximize2,
-  Minus, Monitor, Pencil, Search, Settings2, Trash2, Upload, Wifi, X,
+  AppWindow, Battery, Bell, Browser, Code2, Cloud, Download, FileText, Folder, FolderPlus, LayoutGrid, Maximize2,
+  Minus, Monitor, Pencil, Search, Settings2, Store, Terminal, Trash2, Upload, Wifi, X,
   type LucideIcon,
 } from "lucide-react";
 import { NexusBrowserPage } from "./NexusBrowserPage";
 import "./NexusDesktopShell.css";
 
-type AppId = "code" | "files" | "settings" | "system";
+type AppId = "code" | "files" | "settings" | "system" | "browser" | "appstore" | "notifications" | "runtime";
 type Wallpaper = "aurora" | "violet" | "ocean" | "sunset";
 type DesktopWindow = {
   id: AppId;
@@ -25,8 +25,13 @@ const APP_META: Record<AppId, { title: string; description: string; icon: Lucide
   files: { title: "Cloud Files", description: "Your files stored in BIGFISH", icon: Folder },
   settings: { title: "Settings", description: "Personalize your NEXUS desktop", icon: Settings2 },
   system: { title: "System Info", description: "Runtime and cloud status", icon: Monitor },
+  browser: { title: "Browser", description: "Browse the web in a protected window", icon: Browser },
+  appstore: { title: "App Library", description: "Install and manage NEXUS apps", icon: Store },
+  notifications: { title: "Notifications", description: "Manage desktop notifications", icon: Bell },
+  runtime: { title: "Runtime Manager", description: "Inspect execution environments", icon: Terminal },
 };
-const APP_ORDER: AppId[] = ["code", "files", "settings", "system"];
+const APP_ORDER: AppId[] = ["code", "files", "settings", "system", "browser", "appstore", "notifications", "runtime"];
+const DEFAULT_INSTALLED_APPS: AppId[] = ["code", "files", "settings", "system", "browser", "appstore"];
 
 export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: string }) {
   const [windows, setWindows] = useState<DesktopWindow[]>([]);
@@ -36,6 +41,7 @@ export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: 
   const [wallpaper, setWallpaper] = useState<Wallpaper>("aurora");
   const [preferenceStatus, setPreferenceStatus] = useState<"loading" | "synced" | "saving" | "local-only">("loading");
   const [desktopStateLoaded, setDesktopStateLoaded] = useState(false);
+  const [installedApps, setInstalledApps] = useState<AppId[]>(DEFAULT_INSTALLED_APPS);
   const [clock, setClock] = useState(() => new Date());
   const desktopRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ id: AppId; pointerId: number; x: number; y: number; left: number; top: number } | null>(null);
@@ -56,11 +62,18 @@ export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: 
       signal: controller.signal,
     }).then(async response => {
       if (!response.ok) throw new Error("Cloud preferences are not available.");
-      return response.json() as Promise<{ wallpaper?: unknown; desktopState?: { windows?: unknown; activeWindow?: unknown } }>;
+      return response.json() as Promise<{ wallpaper?: unknown; desktopState?: { windows?: unknown; activeWindow?: unknown; installedApps?: unknown } }>;
     }).then(data => {
       if (controller.signal.aborted) return;
       if (data.wallpaper === "aurora" || data.wallpaper === "violet" || data.wallpaper === "ocean" || data.wallpaper === "sunset") {
         setWallpaper(data.wallpaper);
+      }
+      const savedApps = data.desktopState?.installedApps;
+      if (Array.isArray(savedApps)) {
+        const validApps = savedApps.filter((value): value is AppId => typeof value === "string" && APP_ORDER.includes(value as AppId));
+        setInstalledApps(Array.from(new Set(["appstore" as AppId, ...validApps])));
+      } else {
+        setInstalledApps(DEFAULT_INSTALLED_APPS);
       }
       const rawWindows = data.desktopState?.windows;
       if (Array.isArray(rawWindows)) {
@@ -104,14 +117,14 @@ export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: 
       fetch(apiBase + "/v1/nexus/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-        body: JSON.stringify({ desktopState: { windows, activeWindow } }),
+        body: JSON.stringify({ desktopState: { windows, activeWindow, installedApps } }),
       }).then(response => {
         if (!response.ok) throw new Error("Desktop session sync failed.");
         setPreferenceStatus("synced");
       }).catch(() => setPreferenceStatus("local-only"));
     }, 650);
     return () => window.clearTimeout(timer);
-  }, [windows, activeWindow, desktopStateLoaded, apiBase, token]);
+  }, [windows, activeWindow, installedApps, desktopStateLoaded, apiBase, token]);
 
   const changeWallpaper = async (value: Wallpaper) => {
     setWallpaper(value);
@@ -206,7 +219,7 @@ export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: 
     if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
   };
 
-  const filteredApps = APP_ORDER.filter(id => {
+  const filteredApps = APP_ORDER.filter(id => installedApps.includes(id)).filter(id => {
     const query = search.trim().toLowerCase();
     return !query || APP_META[id].title.toLowerCase().includes(query) || APP_META[id].description.toLowerCase().includes(query);
   });
@@ -219,7 +232,7 @@ export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: 
 
     <div className="nexus-desktop-area" ref={desktopRef} onPointerDown={() => setStartOpen(false)}>
       <div className="nexus-desktop-icons" onPointerDown={event => event.stopPropagation()}>
-        {APP_ORDER.map(id => {
+        {APP_ORDER.filter(id => installedApps.includes(id)).map(id => {
           const Icon = APP_META[id].icon;
           return <button className="nexus-desktop-icon" key={id} onClick={() => openApp(id)} aria-label={"Open " + APP_META[id].title}>
             <span><Icon size={25}/></span><b>{APP_META[id].title}</b>
@@ -261,8 +274,8 @@ export function NexusDesktopShell({ apiBase, token }: { apiBase: string; token: 
           <div className="nexus-app-window-content">
             {item.id === "code" && <NexusBrowserPage apiBase={apiBase} token={token}/>}
             {item.id === "files" && <CloudFilesApp apiBase={apiBase} token={token} onOpenCode={() => openApp("code")}/>}
-            {item.id === "settings" && <SettingsApp wallpaper={wallpaper} preferenceStatus={preferenceStatus} onWallpaperChange={changeWallpaper}/>}
-            {item.id === "system" && <SystemInfoApp/>}
+            {item.id === "settings" && <SettingsApp wallpaper={wallpaper} preferenceStatus={preferenceStatus} onWallpaperChange={changeWallpaper} apiBase={apiBase} token={token}/>}
+            {item.id === "system" && <SystemInfoApp/>}\n            {item.id === "browser" && <BrowserApp/>}\n            {item.id === "appstore" && <AppLibraryApp installedApps={installedApps} onInstall={id => setInstalledApps(current => Array.from(new Set([...current, id])))} onUninstall={id => { setInstalledApps(current => current.filter(value => value !== id)); setWindows(current => current.filter(value => value.id !== id)); if (activeWindow === id) setActiveWindow(null); }}/>}\n            {item.id === "notifications" && <NotificationsApp/>}\n            {item.id === "runtime" && <RuntimeManagerApp apiBase={apiBase} token={token}/> }
           </div>
         </section>;
       })}
@@ -511,6 +524,113 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
     <div className="nexus-files-foot"><Cloud size={14}/> Private to your signed-in BIGFISH workspace · text files up to 100 KB each</div>
   </div>;
 }
+
+const INSTALLABLE_APPS: Array<{ id: AppId; title: string; description: string }> = [
+  { id: "notifications", title: "Notifications", description: "Browser-powered desktop notifications and permission controls." },
+  { id: "runtime", title: "Runtime Manager", description: "Inspect runtime availability, limits and security boundaries." },
+];
+
+function AppLibraryApp({ installedApps, onInstall, onUninstall }: { installedApps: AppId[]; onInstall: (id: AppId) => void; onUninstall: (id: AppId) => void }) {
+  return <div className="nexus-app-library">
+    <div className="nexus-app-eyebrow">NEXUS ECOSYSTEM</div><h2>App Library</h2>
+    <p>Manage built-in apps. Core workspace apps cannot be removed.</p>
+    <div className="nexus-library-list">
+      {APP_ORDER.map(id => {
+        const item = { id, title: APP_META[id].title, description: APP_META[id].description };
+        const core = ["code", "files", "settings", "system", "appstore", "browser"].includes(id);
+        const installed = installedApps.includes(id);
+        return <div className="nexus-library-item" key={id}>
+          <div className="nexus-library-icon">{(() => { const Icon = APP_META[id].icon; return <Icon size={18}/>; })()}</div>
+          <div><b>{item.title}</b><small>{item.description}</small></div>
+          {core ? <span className="nexus-library-core">Core</span> : installed
+            ? <button type="button" onClick={() => onUninstall(id)}>Remove</button>
+            : <button type="button" onClick={() => onInstall(id)}>Install</button>}
+        </div>;
+      })}
+    </div>
+    <p className="nexus-library-note">Apps run inside the browser and only receive the permissions their browser APIs allow.</p>
+  </div>;
+}
+
+function BrowserApp() {
+  const [address, setAddress] = useState("https://example.com");
+  const [currentUrl, setCurrentUrl] = useState("https://example.com");
+  const [error, setError] = useState("");
+  const navigate = (event: FormEvent) => {
+    event.preventDefault();
+    let candidate = address.trim();
+    if (!candidate) return;
+    if (!/^https?:\\/\\//i.test(candidate)) candidate = "https://" + candidate;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Only HTTP and HTTPS addresses are supported.");
+      setCurrentUrl(parsed.toString());
+      setAddress(parsed.toString());
+      setError("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Enter a valid web address.");
+    }
+  };
+  return <div className="nexus-browser-app">
+    <form className="nexus-browser-toolbar" onSubmit={navigate}>
+      <input aria-label="Web address" value={address} onChange={event => setAddress(event.target.value)} placeholder="https://example.com"/>
+      <button type="submit">Go</button>
+      <button type="button" onClick={() => window.open(currentUrl, "_blank", "noopener,noreferrer")}>Open tab</button>
+      <button type="button" onClick={() => navigator.clipboard?.writeText(currentUrl).catch(() => setError("Clipboard access was denied by the browser."))}>Copy link</button>
+    </form>
+    {error && <p className="nexus-browser-error" role="alert">{error}</p>}
+    <iframe title="NEXUS protected browser view" src={currentUrl} sandbox="allow-forms allow-scripts" referrerPolicy="no-referrer"/>
+    <p className="nexus-browser-note">Some websites block embedded views. Use Open tab when a site does not allow framing. This browser cannot access your Chromebook files.</p>
+  </div>;
+}
+
+function NotificationsApp() {
+  const [permission, setPermission] = useState<NotificationPermission>(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
+  const [message, setMessage] = useState("NEXUS is ready.");
+  const [status, setStatus] = useState("");
+  const enable = async () => {
+    if (typeof Notification === "undefined") { setStatus("Notifications are not supported in this browser."); return; }
+    const result = await Notification.requestPermission();
+    setPermission(result);
+    setStatus(result === "granted" ? "Notifications enabled for this browser." : "Permission was not granted.");
+  };
+  const send = () => {
+    if (permission !== "granted" || typeof Notification === "undefined") { setStatus("Enable notifications first."); return; }
+    new Notification("NEXUS", { body: message.slice(0, 180) });
+    setStatus("Test notification sent.");
+  };
+  return <div className="nexus-notifications-app">
+    <div className="nexus-app-eyebrow">DESKTOP SERVICES</div><h2>Notifications</h2>
+    <p>Notifications use the browser's own permission system.</p>
+    <div className="nexus-notification-status">Permission: <b>{permission}</b></div>
+    <button type="button" onClick={enable}>Enable notifications</button>
+    <label>Test message<input value={message} maxLength={180} onChange={event => setMessage(event.target.value)}/></label>
+    <button type="button" onClick={send} disabled={permission !== "granted"}>Send test notification</button>
+    {status && <p role="status">{status}</p>}
+  </div>;
+}
+
+function RuntimeManagerApp({ apiBase, token }: { apiBase: string; token: string }) {
+  const [data, setData] = useState<{ runtimes?: Record<string, { status?: string; reason?: string; scope?: string; capabilities?: string[]; limitations?: string[] }> } | null>(null);
+  const [error, setError] = useState("");
+  const refresh = async () => {
+    setError("");
+    try {
+      const response = await fetch(apiBase + "/v1/runtime/status", { headers: { Authorization: "Bearer " + token, Accept: "application/json" } });
+      if (!response.ok) throw new Error(response.status === 401 ? "Sign in again to inspect runtimes." : "Runtime status is unavailable.");
+      setData(await response.json());
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Runtime check failed."); }
+  };
+  useEffect(() => { void refresh(); }, [apiBase, token]);
+  return <div className="nexus-runtime-app">
+    <div className="nexus-app-eyebrow">EXECUTION CONTROL PLANE</div><h2>Runtime Manager</h2>
+    <p>Runtime status is reported by BIGFISH. No shell is exposed unless an isolated provider is configured.</p>
+    <button type="button" onClick={() => void refresh()}>Refresh status</button>
+    {error && <p role="alert">{error}</p>}
+    {Object.entries(data?.runtimes ?? {}).map(([key, value]) => <div className="nexus-runtime-row" key={key}><b>{key}</b><span>{value.status ?? "unknown"}</span><small>{value.reason ?? value.scope ?? (value.capabilities ?? []).join(", ")}</small></div>)}
+  </div>;
+}
+
 function SettingsApp({ wallpaper, preferenceStatus, onWallpaperChange }: { wallpaper: Wallpaper; preferenceStatus: "loading" | "synced" | "saving" | "local-only"; onWallpaperChange: (value: Wallpaper) => void }) {
   const options: Array<{ id: Wallpaper; label: string; description: string }> = [
     { id: "aurora", label: "Aurora", description: "Deep blue and teal" },
