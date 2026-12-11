@@ -1,4 +1,4 @@
-export type ServiceState = "online" | "not_configured" | "planned" | "degraded";
+export type ServiceState = "online" | "not_configured" | "planned" | "degraded" | "verified" | "disabled" | "awaiting_configuration" | "ready";
 export interface PlatformStatus {
   platform: "BIGFISH";
   stage: "foundation" | "private_alpha" | "beta" | "stable";

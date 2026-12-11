@@ -18,6 +18,7 @@
 - [x] Add task create/list persistence APIs
 - [x] Add private memory create/list/delete APIs
 - [x] Keep training consent off by default and record memory provenance
+- [x] Add shared Global Chat with central D1 persistence, reporting and rate limits
 
 ## Phase 3 — Independent AI brain
 - [x] Define provider-neutral model routing contracts
@@ -25,15 +26,17 @@
 - [x] Add capability-aware routing and fallback selection
 - [x] Add per-request and daily cost-budget enforcement
 - [x] Define agent tool grants and approval checks
-- [ ] Implement concrete provider adapters and response streaming
-- [ ] Add usage metering, provider quotas and a kill switch
-- [ ] Connect an approved managed inference provider
+- [x] Implement Workers AI, OpenAI-compatible, Anthropic and local runtime adapter interfaces
+- [ ] Add response streaming
+- [x] Add D1 usage records, reservations and budget kill switch
+- [ ] Keep all paid provider routes disabled unless the platform owner explicitly approves a future change
 
 ## Phase 4 — Local AI foundation
 - [x] Define a provider-neutral adapter interface
 - [x] Add health-checked local runtime adapter and model readiness checks
-- [ ] Select and deploy a local inference runtime
-- [ ] Add model health, capability and resource checks
+- [x] Define a self-hosted local runtime HTTP contract
+- [ ] Select and deploy a self-hosted local inference runtime
+- [ ] Add model health, capability and resource checks at runtime deployment
 - [ ] Add local model management and versioning
 
 ## Phase 5 — Agent execution
@@ -41,8 +44,10 @@
 - [x] Define execution context and tool permission contracts
 - [x] Add D1 task leases, retries, cancellation and event history
 - [x] Define provider-neutral agent execution engine
-- [ ] Add durable queue consumer and connect the worker runtime
-- [ ] Add cancellation, retries, deadlines and dead-letter handling
+- [x] Add bounded scheduled D1 task dispatcher, gated on a configured self-hosted local runtime
+- [ ] Deploy and verify the scheduled Worker in production
+- [ ] Run end-to-end task execution against the self-hosted local runtime
+- [ ] Add execution deadlines, dead-letter handling and lease renewal
 - [ ] Add approval gates for consequential tool actions
 - [ ] Add execution traces and replayable task events
 
