@@ -103,6 +103,21 @@ test("enforces the three-second execution deadline", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
 });
 
+test("preserves older browser files for one-time cloud migration", async ({ page }) => {
+  await page.evaluate(() => {
+    localStorage.setItem("bigfish.nexus.workspace.v1.workspace-a", JSON.stringify([
+      { path: "hello.js", content: 'console.log("legacy browser file");' },
+    ]));
+  });
+  await page.reload();
+  const editor = page.getByLabel("Code editor");
+  await expect(editor).toBeEnabled();
+  await expect(editor).toHaveValue(/legacy browser file/);
+  await expect(page.locator(".nexus-output")).toContainText("Older browser-saved files were found.");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator(".nexus-output")).toContainText("Workspace saved to BIGFISH cloud storage.");
+});
+
 test("syncs workspace files to cloud storage and isolates authenticated users", async ({ page }) => {
   const editor = page.getByLabel("Code editor");
   await editor.fill('console.log("private workspace A");');
