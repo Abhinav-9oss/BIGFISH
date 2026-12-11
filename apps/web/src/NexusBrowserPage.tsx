@@ -281,7 +281,7 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
         <div className="nexus-runtime-card active"><div><Laptop size={17}/><b>Browser local</b></div><span className="nexus-pill good">{runtimeLabel(runtimeStatus?.browserJavaScript?.status)}</span><p>JavaScript sandbox · current tab</p></div>
         <div className="nexus-runtime-card"><div><Cloud size={17}/><b>Cloud Linux</b></div><span className="nexus-pill pending">{runtimeLabel(runtimeStatus?.cloudLinux?.status)}</span><p>{runtimeStatus?.cloudLinux?.reason ?? "A separate isolated execution host is not enabled."}</p></div>
         <div className="nexus-runtime-card"><div><Terminal size={17}/><b>Chromebook agent</b></div><span className="nexus-pill pending">{runtimeLabel(runtimeStatus?.deviceRuntime?.status)}</span><p>{runtimeStatus?.deviceRuntime?.reason ?? "Requires an administrator-approved local service."}</p></div>
-        <div className="nexus-storage"><b>Storage</b><span>BIGFISH cloud workspace</span><small>Save syncs your text files to your authenticated account. The code runner still executes locally in this tab.</small></div>
+        <div className="nexus-storage"><b>Storage</b><span>BIGFISH cloud storage</span><small>Files sync to your authenticated account. JavaScript still executes locally in this browser tab.</small></div>
       </aside>
     </div>
     <div className="nexus-footer"><span><ShieldCheck size={14}/> Isolated execution · No network access from the code worker · {runtimeStatusMessage}</span><span>{running ? "RUNNING" : "READY"}</span></div>
