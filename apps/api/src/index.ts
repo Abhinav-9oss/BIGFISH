@@ -257,6 +257,70 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }, 200, corsOrigin);
   }
 
+  if (url.pathname === "/v1/agent-os/status" && request.method === "GET") {
+    let session;
+    try { session = await requireSession(request, env); } catch {
+      return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    try {
+      const workspaceId = session.membership.workspace_id;
+      const [agentRows, taskRows, eventRows] = await Promise.all([
+        env.DB.prepare(
+          "SELECT id,name,description,role,status,created_at FROM agents WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50",
+        ).bind(workspaceId).all<{
+          id: string; name: string; description: string; role: string; status: string; created_at: string;
+        }>(),
+        env.DB.prepare(
+          "SELECT status,COUNT(*) AS total FROM tasks WHERE workspace_id = ? GROUP BY status",
+        ).bind(workspaceId).all<{ status: string; total: number }>(),
+        env.DB.prepare(
+          "SELECT e.id,e.event_type,e.created_at,t.title FROM task_events e JOIN tasks t ON t.id = e.task_id AND t.workspace_id = e.workspace_id WHERE e.workspace_id = ? ORDER BY e.created_at DESC LIMIT 12",
+        ).bind(workspaceId).all<{
+          id: string; event_type: string; created_at: string; title: string;
+        }>(),
+      ]);
+      const taskCounts: Record<string, number> = {
+        queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0,
+      };
+      for (const row of taskRows.results ?? []) {
+        if (Object.prototype.hasOwnProperty.call(taskCounts, row.status)) {
+          taskCounts[row.status] = Number(row.total) || 0;
+        }
+      }
+      const agents = agentRows.results ?? [];
+      const runtimeConfigured = Boolean(
+        env.LOCAL_RUNTIME_URL?.trim() && env.LOCAL_RUNTIME_TOKEN?.trim() && env.LOCAL_MODEL_ID?.trim(),
+      );
+      return json({
+        agentOs: { name: "BIGFISH AGENT OS", version: 1 },
+        workspace: { id: workspaceId, role: session.membership.role },
+        agents: {
+          total: agents.length,
+          active: agents.filter((agent) => agent.status === "active").length,
+          draft: agents.filter((agent) => agent.status === "draft").length,
+          paused: agents.filter((agent) => agent.status === "paused").length,
+          items: agents,
+        },
+        tasks: taskCounts,
+        recentEvents: eventRows.results ?? [],
+        scheduler: {
+          configured: true,
+          intervalMinutes: 5,
+          executionRequiresLocalRuntime: true,
+        },
+        runtime: {
+          configured: runtimeConfigured,
+          status: runtimeConfigured ? "configured_health_check_pending" : "awaiting_local_runtime",
+          providerPolicy: "local_only",
+          paidFallbackEnabled: false,
+        },
+      }, 200, corsOrigin);
+    } catch {
+      return json({ error: "AGENT_OS_STATUS_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
   if (url.pathname === "/v1/projects" && request.method === "GET") {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
