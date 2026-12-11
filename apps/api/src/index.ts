@@ -1,7 +1,7 @@
 interface Env {
   DB: D1Database;
   APP_ENV?: string;
-  ALLOWED_ORIGIN?: string;
+  ALLOWED_ORIGINS?: string;
 }
 
 const json = (body: unknown, status = 200, origin?: string | null) => {
@@ -23,8 +23,8 @@ const json = (body: unknown, status = 200, origin?: string | null) => {
 async function fetchHandler(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const requestOrigin = request.headers.get("Origin");
-  const allowedOrigin = env.ALLOWED_ORIGIN ?? "http://localhost:5173";
-  const corsOrigin = requestOrigin === allowedOrigin ? allowedOrigin : null;
+  const allowedOrigins = (env.ALLOWED_ORIGINS ?? "http://localhost:5173").split(",").map((value) => value.trim()).filter(Boolean);
+  const corsOrigin = requestOrigin && allowedOrigins.includes(requestOrigin) ? requestOrigin : null;
 
   if (requestOrigin && !corsOrigin) {
     return json({ error: "ORIGIN_NOT_ALLOWED" }, 403);
