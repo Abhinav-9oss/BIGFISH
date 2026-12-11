@@ -451,8 +451,8 @@ function CloudFilesApp({ apiBase, token, onOpenCode }: { apiBase: string; token:
   const deleteFile = async (path: string) => {
     if (!window.confirm("Delete " + path + "?")) return;
     const next = files.filter(file => file.path !== path);
-    if (next.length === 0) {
-      setError("The last workspace item cannot be deleted. Keep a file in your cloud workspace.");
+    if (next.filter(file => !file.path.endsWith("/.keep")).length === 0) {
+      setError("Keep at least one regular file in your cloud workspace.");
       return;
     }
     await saveSnapshot(next);
