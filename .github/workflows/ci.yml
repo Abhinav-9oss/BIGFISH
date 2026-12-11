@@ -78,11 +78,13 @@ jobs:
           db.executescript(nexus_migration.read_text())
           nexus_sessions_migration = Path("apps/api/agent-os-migrations/0003_nexus_desktop_sessions.sql")
           db.executescript(nexus_sessions_migration.read_text())
+          nexus_executions_migration = Path("apps/api/agent-os-migrations/0004_nexus_execution_events.sql")
+          db.executescript(nexus_executions_migration.read_text())
           columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
           assert {"parent_task_id", "delegated_by_agent_id", "delegation_depth",
                   "delegation_key", "schedule_id"} <= columns
           tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-          assert {"agent_schedules", "agent_runtime_heartbeats", "nexus_files", "nexus_settings"} <= tables
+          assert {"agent_schedules", "agent_runtime_heartbeats", "nexus_files", "nexus_settings", "nexus_executions"} <= tables
           nexus_columns = {row[1] for row in db.execute("PRAGMA table_info(nexus_files)")}
           assert {"workspace_id", "user_id", "path", "content", "revision", "created_at", "updated_at"} <= nexus_columns
           settings_columns = {row[1] for row in db.execute("PRAGMA table_info(nexus_settings)")}
