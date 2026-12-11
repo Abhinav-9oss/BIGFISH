@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useState} from "react";
-import {Activity,AlertTriangle,Bot,CheckCircle2,Clock3,Cpu,RefreshCw,ShieldCheck,Workflow} from "lucide-react";
+import {Activity,AlertTriangle,Bot,CheckCircle2,Clock3,RefreshCw,ShieldCheck,Workflow} from "lucide-react";
 
 type Agent={id:string;name:string;description:string;role:string;status:string;created_at:string};
 type Event={id:string;event_type:string;created_at:string;title:string};
@@ -30,7 +30,6 @@ export function AgentOSPage({apiBase,token}:Props){
  },[apiBase,token]);
  useEffect(()=>{void load();},[load]);
  const refresh=()=>{setRefreshing(true);void load();};
- const counts=data?.tasks;
  return <section className="resource-page">
   <div className="resource-heading">
    <div><div className="eyebrow">NATIVE AGENT CONTROL PLANE</div><h2>BIGFISH Agent OS</h2><p>Manage your agent workforce, task flow, execution readiness and operational health.</p></div>
@@ -41,8 +40,8 @@ export function AgentOSPage({apiBase,token}:Props){
   {loading?<div className="panel loading-panel">Loading Agent OS…</div>:data&&<>
    <div className="resource-grid agent-os-section">
     <article className="resource-card agent-os-stat"><div className="resource-card-top"><span className="agent-os-muted">AGENTS</span><Bot size={17}/></div><strong>{data.agents.total}</strong><small>{data.agents.active} active · {data.agents.draft} draft · {data.agents.paused} paused</small></article>
-    <article className="resource-card agent-os-stat"><div className="resource-card-top"><span className="agent-os-muted">QUEUED TASKS</span><Workflow size={17}/></div><strong>{counts.queued}</strong><small>{counts.running} currently running</small></article>
-    <article className="resource-card agent-os-stat"><div className="resource-card-top"><span className="agent-os-muted">COMPLETED</span><CheckCircle2 size={17}/></div><strong>{counts.succeeded}</strong><small>{counts.failed} failed · {counts.cancelled} cancelled</small></article>
+    <article className="resource-card agent-os-stat"><div className="resource-card-top"><span className="agent-os-muted">QUEUED TASKS</span><Workflow size={17}/></div><strong>{data.tasks.queued}</strong><small>{data.tasks.running} currently running</small></article>
+    <article className="resource-card agent-os-stat"><div className="resource-card-top"><span className="agent-os-muted">COMPLETED</span><CheckCircle2 size={17}/></div><strong>{data.tasks.succeeded}</strong><small>{data.tasks.failed} failed · {data.tasks.cancelled} cancelled</small></article>
    </div>
    <div className="resource-grid agent-os-section">
     <article className="resource-card"><div className="resource-card-top"><b>Scheduler</b><span className={"agent-os-status "+(data.scheduler.configured?"ready":"waiting")}><i/>{data.scheduler.configured?"Configured":"Not configured"}</span></div><p>Cloudflare scheduled checks are configured for every {data.scheduler.intervalMinutes} minutes.</p><small>Scheduled checks do not guarantee inference availability.</small></article>
