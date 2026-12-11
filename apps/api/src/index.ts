@@ -90,8 +90,12 @@ async function verifyBearer(request: Request, env: Env, onFailure?: (reason: str
   let claims: AuthClaims;
   let signature: Uint8Array;
   try {
-    header = decodeJwtPart<{ alg?: string; kid?: string; typ?: string }>(parts[0]);
-    claims = decodeJwtPart<AuthClaims>(parts[1]);
+    const decodedHeader: unknown = decodeJwtPart<unknown>(parts[0]);
+    const decodedClaims: unknown = decodeJwtPart<unknown>(parts[1]);
+    if (!decodedHeader || typeof decodedHeader !== "object" || Array.isArray(decodedHeader)) throw new Error("JWT header must be an object");
+    if (!decodedClaims || typeof decodedClaims !== "object" || Array.isArray(decodedClaims)) throw new Error("JWT claims must be an object");
+    header = decodedHeader as { alg?: string; kid?: string; typ?: string };
+    claims = decodedClaims as AuthClaims;
     signature = decodeBase64Url(parts[2]);
   } catch {
     return fail("malformed_jwt");
