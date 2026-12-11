@@ -10,7 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - run: npm install
       - run: npm run typecheck
       - run: npm run build
@@ -31,5 +31,7 @@ jobs:
         run: |
           npm audit --json > /tmp/npm-audit.json || true
           node -e "const a=require('/tmp/npm-audit.json');for(const [name,v] of Object.entries(a.vulnerabilities||{})){console.log(name+': '+v.severity+'; direct='+v.isDirect+'; fix='+JSON.stringify(v.fixAvailable))}"
+      - name: Check all dependency advisories
+        run: npm audit --audit-level=high
       - name: Check production dependency advisories
         run: npm audit --omit=dev --audit-level=high
