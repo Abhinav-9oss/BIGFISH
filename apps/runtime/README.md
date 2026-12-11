@@ -13,11 +13,11 @@ A school Chromebook is not a suitable always-on inference host. Cloudflare's sch
 
 ## Setup
 
-1. Copy `.env.example` to `.env`.
+1. Copy `.env.runtime.example` to `.env`.
 2. Generate a long random `LOCAL_RUNTIME_TOKEN` and keep it private.
 3. Create a Cloudflare Tunnel in the Cloudflare dashboard. Configure its public hostname to forward to `http://runtime:8788` from this Compose network (or run cloudflared separately with a private network route).
 4. Put the tunnel token in `CLOUDFLARE_TUNNEL_TOKEN`.
-5. Start with `docker compose up -d`.
+5. Start with `docker compose -f docker-compose.runtime.yml up -d`.
 6. Set these secrets on the BIGFISH API Worker using the Cloudflare dashboard or Wrangler secrets: `LOCAL_RUNTIME_URL` (the HTTPS tunnel hostname), `LOCAL_RUNTIME_TOKEN` (same secret), and `LOCAL_MODEL_ID` (exact Ollama model tag).
 7. Redeploy the BIGFISH API Worker. The scheduled worker checks runtime health every five minutes and will not use any paid provider if the runtime is offline.
 
