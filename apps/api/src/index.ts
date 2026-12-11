@@ -262,7 +262,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     let authReason = "unknown";
     const claims = await verifyBearer(request, env, (reason) => { authReason = reason; });
     if (!claims) {
-      const verifierUnavailable = ["auth_config_missing", "jwks_unavailable", "signature_verifier_unavailable"].includes(authReason);
+      const verifierUnavailable = ["auth_config_missing", "jwks_unavailable", "signature_verifier_unavailable", "verifier_exception"].includes(authReason);
       return verifierUnavailable
         ? json({ error: "AUTH_VERIFIER_UNAVAILABLE" }, 503, corsOrigin)
         : json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
