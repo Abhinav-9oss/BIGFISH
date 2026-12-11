@@ -1,0 +1,63 @@
+import {useCallback,useEffect,useState} from "react";
+import {Activity,AlertTriangle,Bot,CheckCircle2,Clock3,Cpu,RefreshCw,ShieldCheck,Workflow} from "lucide-react";
+
+type Agent={id:string;name:string;description:string;role:string;status:string;created_at:string};
+type Event={id:string;event_type:string;created_at:string;title:string};
+type Snapshot={
+ agentOs:{name:string;version:number};
+ agents:{total:number;active:number;draft:number;paused:number;items:Agent[]};
+ tasks:{queued:number;running:number;succeeded:number;failed:number;cancelled:number};
+ recentEvents:Event[];
+ scheduler:{configured:boolean;intervalMinutes:number;executionRequiresLocalRuntime:boolean};
+ runtime:{configured:boolean;status:string;providerPolicy:string;paidFallbackEnabled:boolean};
+};
+type Props={apiBase:string;token:string};
+
+export function AgentOSPage({apiBase,token}:Props){
+ const[data,setData]=useState<Snapshot|null>(null);
+ const[loading,setLoading]=useState(true);
+ const[refreshing,setRefreshing]=useState(false);
+ const[error,setError]=useState("");
+ const load=useCallback(async()=>{
+  setError("");
+  try{
+   const response=await fetch(apiBase+"/v1/agent-os/status",{headers:{Authorization:"Bearer "+token}});
+   const body=await response.json();
+   if(!response.ok)throw new Error(body.error||"Could not load Agent OS status.");
+   setData(body as Snapshot);
+  }catch(e){setError(e instanceof Error?e.message:"Could not load Agent OS status.");}
+  finally{setLoading(false);setRefreshing(false);}
+ },[apiBase,token]);
+ useEffect(()=>{void load();},[load]);
+ const refresh=()=>{setRefreshing(true);void load();};
+ const counts=data?.tasks;
+ return <section className="resource-page">
+  <div className="resource-heading">
+   <div><div className="eyebrow">NATIVE AGENT CONTROL PLANE</div><h2>BIGFISH Agent OS</h2><p>Manage your agent workforce, task flow, execution readiness and operational health.</p></div>
+   <button className="secondary" onClick={refresh} disabled={loading||refreshing}><RefreshCw size={15}/>{refreshing?"Refreshing…":"Refresh"}</button>
+  </div>
+  <div className="agent-os-intro"><div className="metric-icon"><Bot size={19}/></div><div><b>Built inside BIGFISH — no Paperclip dependency.</b><p className="agent-os-muted">The control plane is native. It uses BIGFISH authentication, workspace isolation, D1 task records and the local-only intelligence policy.</p></div></div>
+  {error&&<div className="notice error-notice"><AlertTriangle size={15}/><span>{error}</span></div>}
+  {loading?<div className="panel loading-panel">Loading Agent OS…</div>:data&&<>
+   <div className="resource-grid agent-os-section">
+    <article className="resource-card agent-os-stat"><div className="resource-card-top"><span className="agent-os-muted">AGENTS</span><Bot size={17}/></div><strong>{data.agents.total}</strong><small>{data.agents.active} active · {data.agents.draft} draft · {data.agents.paused} paused</small></article>
+    <article className="resource-card agent-os-stat"><div className="resource-card-top"><span className="agent-os-muted">QUEUED TASKS</span><Workflow size={17}/></div><strong>{counts.queued}</strong><small>{counts.running} currently running</small></article>
+    <article className="resource-card agent-os-stat"><div className="resource-card-top"><span className="agent-os-muted">COMPLETED</span><CheckCircle2 size={17}/></div><strong>{counts.succeeded}</strong><small>{counts.failed} failed · {counts.cancelled} cancelled</small></article>
+   </div>
+   <div className="resource-grid agent-os-section">
+    <article className="resource-card"><div className="resource-card-top"><b>Scheduler</b><span className={"agent-os-status "+(data.scheduler.configured?"ready":"waiting")}><i/>{data.scheduler.configured?"Configured":"Not configured"}</span></div><p>Cloudflare scheduled checks are configured for every {data.scheduler.intervalMinutes} minutes.</p><small>Scheduled checks do not guarantee inference availability.</small></article>
+    <article className="resource-card"><div className="resource-card-top"><b>Local AI runtime</b><span className={"agent-os-status "+(data.runtime.configured?"ready":"waiting")}><i/>{data.runtime.configured?"Configured":"Awaiting setup"}</span></div><p>{data.runtime.configured?"Runtime settings are present. A live health check is still required.":"No local model runtime is connected. Tasks stay safely queued."}</p><small>Provider policy: local only · Paid fallback: disabled</small></article>
+    <article className="resource-card"><div className="resource-card-top"><b>Workspace governance</b><span className="agent-os-status ready"><i/>Enforced</span></div><p>Workspace-scoped access, role checks and task event history remain enforced by the API.</p><small><ShieldCheck size={12}/> No secrets are shown in this dashboard.</small></article>
+   </div>
+   <div className="resource-grid agent-os-section">
+    <article className="panel"><div className="panel-head"><div><label>WORKFORCE</label><h3>Registered agents</h3></div><span className="pill">{data.agents.items.length} SHOWN</span></div>
+     {data.agents.items.length===0?<div className="empty-projects"><b>No agents registered</b><p>Create agents in the Agents workspace to build your workforce.</p></div>:data.agents.items.map(agent=><div className="agent-os-agent" key={agent.id}><div className="metric-icon"><Bot size={16}/></div><div className="agent-os-agent-copy"><b>{agent.name}</b><small>{agent.role.toUpperCase()} · {agent.description||"No description"}</small></div><span className={"pill "+(agent.status==="active"?"pill-green":"")}>{agent.status.toUpperCase()}</span></div>)}
+    </article>
+    <article className="panel"><div className="panel-head"><div><label>EXECUTION HISTORY</label><h3>Recent task events</h3></div><Activity size={17}/></div>
+     {data.recentEvents.length===0?<div className="empty-projects"><b>No execution events yet</b><p>Task activity will appear here as work is queued and processed.</p></div>:data.recentEvents.map(event=><div className="agent-os-event" key={event.id}><div><b>{event.event_type.replaceAll("."," ").toUpperCase()}</b><small>{event.title}</small></div><small>{new Date(event.created_at).toLocaleString()}</small></div>)}
+    </article>
+   </div>
+   <div className="notice"><Clock3 size={15}/><span>24/7 design note: the scheduler runs independently of your Chromebook, but actual AI execution requires an always-available self-hosted runtime. BIGFISH does not silently switch to a paid provider.</span></div>
+  </>}
+ </section>;
+}
