@@ -1,4 +1,5 @@
 import http from "node:http";
+import { timingSafeEqual } from "node:crypto";
 
 const PORT = Number(process.env.PORT || 8788);
 const TOKEN = process.env.LOCAL_RUNTIME_TOKEN || "";
@@ -30,7 +31,7 @@ function authorized(req) {
   const value = req.headers.authorization || "";
   const supplied = value.startsWith("Bearer ") ? value.slice(7) : "";
   if (supplied.length !== TOKEN.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(TOKEN));
+  return timingSafeEqual(Buffer.from(supplied), Buffer.from(TOKEN));
 }
 async function readJson(req) {
   const chunks = [];
