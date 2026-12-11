@@ -80,5 +80,5 @@ test("Cloud Files displays files returned by the authenticated cloud API", async
   const window = page.getByRole("dialog", { name: "Cloud Files window" });
   await expect(window).toBeVisible();
   await expect(window).toContainText("notes.md");
-  await expect(window).toContainText("Stored online.");
+  await expect(window).toContainText("Cloud storage");
 });
