@@ -89,3 +89,17 @@ The API must derive the workspace from the verified session, never trust a works
 - [ ] Connect agent tasks to approved runtime adapters.
 - [ ] Add execution traces, replayable events and recovery.
 - [ ] Add export and deletion workflows.
+
+## Browser desktop shell
+
+NEXUS Cloud Desktop is a desktop-style web environment rendered inside the authenticated BIGFISH page. It does not replace Chrome, ChromeOS, or the Chromebook operating system.
+
+The first shell provides:
+- A desktop surface with launchable app icons and a searchable Start menu.
+- Independent app windows with focus, drag-to-move, minimize, maximize/restore, close, and browser-native resize controls.
+- A taskbar with running-app switching and a live local clock.
+- A Settings app for session-level wallpaper selection.
+- A Cloud Files app that reads the signed-in user's workspace files through the authenticated cloud API.
+- Code Studio, which hosts the existing isolated browser JavaScript runner.
+
+The shell's windows and app state exist in the browser session. Workspace file content is persisted by BIGFISH in D1. Desktop appearance preferences are currently session-only and must not be described as cloud-synced until a dedicated settings API is implemented. No host OS controls, arbitrary Linux shell, or direct Chromebook filesystem access are provided.
