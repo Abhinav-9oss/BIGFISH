@@ -21,10 +21,18 @@ jobs:
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/health/auth | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(v.jwks!=='available')process.exit(1);console.log('AUTHCORE JWKS is reachable')})"
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/v1/status | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(v.platform!=='BIGFISH'||v.services?.persistence!=='online')process.exit(1);console.log('BIGFISH API and persistence are reachable')})"
           curl --fail --silent --show-error https://bigfish-web.pages.dev | grep -q "BIGFISH"
+          curl --silent --show-error --dump-header /tmp/bigfish-pages-headers.txt --output /dev/null https://bigfish-web.pages.dev
+          grep -qi "Content-Security-Policy" /tmp/bigfish-pages-headers.txt
           status_code=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/memories)
           test "$status_code" = "401"
           usage_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/usage)
           test "$usage_status" = "401"
+          tasks_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/tasks)
+          test "$tasks_status" = "401"
+          events_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/tasks/test/events)
+          test "$events_status" = "401"
+          cancel_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" --request POST https://bigfish-api.qurix-ai.workers.dev/v1/tasks/test/cancel)
+          test "$cancel_status" = "401"
           curl --silent --show-error --dump-header /tmp/bigfish-headers.txt --output /dev/null --header "Origin: https://bigfish-web.pages.dev" https://bigfish-api.qurix-ai.workers.dev/v1/status
           grep -qi "Access-Control-Allow-Origin: https://bigfish-web.pages.dev" /tmp/bigfish-headers.txt
       - name: Report full dependency advisories
