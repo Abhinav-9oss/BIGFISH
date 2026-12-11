@@ -16,6 +16,19 @@ test.beforeEach(async ({ page }) => {
     contentType: "application/json",
     body: JSON.stringify(runtimeStatus),
   }));
+  let cloudSettings = { wallpaper: "aurora" };
+  await page.route("**/mock-api/v1/nexus/settings", async route => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(cloudSettings) });
+      return;
+    }
+    if (route.request().method() === "PUT") {
+      cloudSettings = route.request().postDataJSON();
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ saved: true, ...cloudSettings }) });
+      return;
+    }
+    await route.fulfill({ status: 405, body: "Method not allowed" });
+  });
   await page.route("**/mock-api/v1/nexus/files", async route => {
     if (route.request().method() === "GET") {
       await route.fulfill({
@@ -85,12 +98,18 @@ test("Start menu search filters and launches Settings", async ({ page }) => {
   await expect(page.getByRole("dialog", { name: "Settings window" })).toBeVisible();
 });
 
-test("Settings changes the desktop wallpaper", async ({ page }) => {
+test("Settings syncs the desktop wallpaper across browser sessions", async ({ page }) => {
   await page.getByRole("button", { name: "Open Settings" }).click();
   const violet = page.locator(".nexus-wallpaper-options button").filter({ hasText: "Violet" });
   await violet.click();
   await expect(page.getByLabel("NEXUS cloud desktop")).toHaveClass(/nexus-wallpaper-violet/);
   await expect(violet).toHaveClass(/selected/);
+  await expect(page.locator(".nexus-settings-note")).toContainText("Wallpaper synced to your BIGFISH account");
+
+  await page.reload();
+  await expect(page.getByLabel("NEXUS cloud desktop")).toHaveClass(/nexus-wallpaper-violet/);
+  await page.getByRole("button", { name: "Open Settings" }).click();
+  await expect(page.locator(".nexus-wallpaper-options button").filter({ hasText: "Violet" })).toHaveClass(/selected/);
 });
 
 test("Cloud Files displays files returned by the authenticated cloud API", async ({ page }) => {
