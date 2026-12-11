@@ -85,3 +85,20 @@
 .nexus-system-disclaimer{margin-top:17px!important;padding:12px;border-left:2px solid #6b8fc9;background:rgba(91,140,214,.07);font-size:10px!important}
 @media(max-width:760px){.nexus-desktop-shell{height:calc(100vh - 150px);min-height:500px}.nexus-desktop-icons{grid-template-columns:repeat(2,76px);gap:4px}.nexus-app-window{min-width:280px}.nexus-window-code .nexus-app-window-content{padding:6px}.nexus-window-code .nexus-layout{grid-template-columns:1fr;min-height:0}.nexus-window-code .nexus-files,.nexus-window-code .nexus-runtime{display:none}.nexus-window-code .nexus-editor{min-height:220px}.nexus-taskbar{padding:0 7px;gap:5px}.nexus-taskbar-tray{gap:6px}.nexus-tray-cloud{display:none}.nexus-wallpaper-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:440px){.nexus-desktop-cloud{font-size:0}.nexus-desktop-cloud svg{width:16px;height:16px}.nexus-start-menu{left:7px;width:calc(100% - 14px)}.nexus-system-grid{grid-template-columns:1fr}.nexus-app-intro{flex-direction:column}.nexus-taskbar-tray>svg{display:none}}
+
+.nexus-files-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-8px 0 15px;color:#8798b7;font-size:9px}
+.nexus-files-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.nexus-files-actions button,.nexus-upload-button,.nexus-folder-form button{display:inline-flex;align-items:center;gap:6px;padding:8px 10px;border:1px solid rgba(137,168,230,.24);border-radius:8px;background:rgba(87,119,189,.12);color:#dce8ff;font-size:9px;cursor:pointer}
+.nexus-files-actions button:disabled,.nexus-folder-form button:disabled{opacity:.45;cursor:not-allowed}
+.nexus-upload-button{position:relative;overflow:hidden}
+.nexus-upload-button input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.nexus-folder-form{display:flex;gap:7px;margin:0 0 12px}
+.nexus-folder-form input{min-width:0;flex:1;padding:8px 10px;border:1px solid rgba(157,180,224,.2);border-radius:8px;background:#111a2b;color:#f1f5ff;font:inherit;font-size:10px}
+.nexus-cloud-file{min-width:0}
+.nexus-cloud-file>div:nth-child(2){min-width:0;flex:1}
+.nexus-cloud-file b{overflow-wrap:anywhere}
+.nexus-file-row-actions{display:flex;align-items:center;gap:3px}
+.nexus-file-row-actions button{width:29px;height:29px;display:grid;place-items:center;border:1px solid transparent;border-radius:7px;background:transparent;color:#9eb3d6;cursor:pointer}
+.nexus-file-row-actions button:hover{border-color:rgba(157,180,224,.2);background:rgba(255,255,255,.07);color:#fff}
+.nexus-file-row-actions button:disabled{opacity:.4;cursor:not-allowed}
+@media(max-width:540px){.nexus-files-toolbar{align-items:flex-start;flex-direction:column}.nexus-files-actions{width:100%}.nexus-cloud-file{gap:7px;padding:9px}.nexus-file-row-actions button{width:25px;height:27px}}
