@@ -267,7 +267,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       const workspaceId = session.membership.workspace_id;
       const [agentRows, taskRows, eventRows] = await Promise.all([
         env.DB.prepare(
-          "SELECT id,name,description,role,status,created_at,json_extract(configuration_json, '$.managerAgentId') AS manager_agent_id FROM agents WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50",
+          "SELECT id,name,description,role,status,created_at,json_extract(configuration_json, '$.managerAgentId') AS manager_agent_id,COALESCE(json_extract(configuration_json, '$.allowDelegation'),0) AS allow_delegation,COALESCE(json_extract(configuration_json, '$.allowScheduling'),0) AS allow_scheduling,COALESCE(json_extract(configuration_json, '$.maxConcurrency'),1) AS max_concurrency FROM agents WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50",
         ).bind(workspaceId).all<{
           id: string; name: string; description: string; role: string; status: string; created_at: string;
         }>(),
@@ -279,6 +279,12 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         ).bind(workspaceId).all<{
           id: string; event_type: string; created_at: string; title: string;
         }>(),
+        env.DB.prepare(
+          "SELECT id,agent_id,title,interval_minutes,next_run_at,last_run_at,status FROM agent_schedules WHERE workspace_id=? ORDER BY next_run_at ASC LIMIT 50",
+        ).bind(workspaceId).all<{id:string;agent_id:string;title:string;interval_minutes:number;next_run_at:string;last_run_at:string|null;status:string}>(),
+        env.DB.prepare(
+          "SELECT status,model_id,model_ready,available_memory_mb,last_checked_at,last_error_code FROM agent_runtime_heartbeats WHERE id='primary' LIMIT 1",
+        ).first<{status:string;model_id:string|null;model_ready:number;available_memory_mb:number|null;last_checked_at:string;last_error_code:string|null}>(),
       ]);
       const taskCounts: Record<string, number> = {
         queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0,
@@ -303,15 +309,22 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
           items: agents,
         },
         tasks: taskCounts,
+        schedules: scheduleRows.results ?? [],
         recentEvents: eventRows.results ?? [],
         scheduler: {
           configured: true,
           intervalMinutes: 5,
+          recurringSchedules: (scheduleRows.results ?? []).length,
           executionRequiresLocalRuntime: true,
         },
         runtime: {
           configured: runtimeConfigured,
-          status: runtimeConfigured ? "configured_health_check_pending" : "awaiting_local_runtime",
+          status: runtimeHeartbeat?.status ?? (runtimeConfigured ? "awaiting_first_health_check" : "awaiting_local_runtime"),
+          ready: runtimeHeartbeat?.model_ready === 1,
+          modelId: runtimeHeartbeat?.model_id ?? null,
+          availableMemoryMb: runtimeHeartbeat?.available_memory_mb ?? null,
+          lastCheckedAt: runtimeHeartbeat?.last_checked_at ?? null,
+          lastErrorCode: runtimeHeartbeat?.last_error_code ?? null,
           providerPolicy: "local_only",
           paidFallbackEnabled: false,
         },
@@ -356,7 +369,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
     const rows = await env.DB.prepare(
-      "SELECT id,name,description,role,status,created_at,json_extract(configuration_json, '$.managerAgentId') AS manager_agent_id FROM agents WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100",
+      "SELECT id,name,description,role,status,created_at,json_extract(configuration_json, '$.managerAgentId') AS manager_agent_id,COALESCE(json_extract(configuration_json, '$.allowDelegation'),0) AS allow_delegation,COALESCE(json_extract(configuration_json, '$.allowScheduling'),0) AS allow_scheduling,COALESCE(json_extract(configuration_json, '$.maxConcurrency'),1) AS max_concurrency FROM agents WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100",
     ).bind(session.membership.workspace_id).all();
     return json({ agents: rows.results ?? [] }, 200, corsOrigin);
   }
@@ -364,7 +377,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   if (url.pathname === "/v1/agents" && request.method === "POST") {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
-    let body: { name?: unknown; description?: unknown; role?: unknown; managerAgentId?: unknown };
+    let body: { name?: unknown; description?: unknown; role?: unknown; managerAgentId?: unknown; allowDelegation?: unknown; allowScheduling?: unknown; maxConcurrency?: unknown };
     try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
     const name = typeof body.name === "string" ? body.name.trim() : "";
     const description = typeof body.description === "string" ? body.description.trim() : "";
@@ -382,8 +395,8 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     const id = crypto.randomUUID();
     try {
       await env.DB.prepare("INSERT INTO agents (id,workspace_id,name,description,role,configuration_json,status) VALUES (?,?,?,?,?,?,'draft')")
-        .bind(id, session.membership.workspace_id, name, description, role, JSON.stringify({ managerAgentId })).run();
-      return json({ agent: { id, name, description, role, manager_agent_id: managerAgentId, status: "draft" } }, 201, corsOrigin);
+        .bind(id, session.membership.workspace_id, name, description, role, JSON.stringify({ managerAgentId, allowDelegation: body.allowDelegation === true, allowScheduling: body.allowScheduling === true, maxConcurrency: Number.isInteger(body.maxConcurrency) ? Math.min(5, Math.max(1, Number(body.maxConcurrency))) : 1 })).run();
+      return json({ agent: { id, name, description, role, manager_agent_id: managerAgentId, allow_delegation: body.allowDelegation === true, allow_scheduling: body.allowScheduling === true, max_concurrency: Number.isInteger(body.maxConcurrency) ? Math.min(5, Math.max(1, Number(body.maxConcurrency))) : 1, status: "draft" } }, 201, corsOrigin);
     } catch {
       return json({ error: "AGENT_CREATE_FAILED" }, 503, corsOrigin);
     }
@@ -406,11 +419,66 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     return json({ agentId, status }, 200, corsOrigin);
   }
 
+  if (url.pathname === "/v1/schedules" && request.method === "GET") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    const rows = await env.DB.prepare(
+      "SELECT s.id,s.agent_id,a.name AS agent_name,s.title,s.interval_minutes,s.next_run_at,s.last_run_at,s.status,s.created_at FROM agent_schedules s JOIN agents a ON a.id=s.agent_id AND a.workspace_id=s.workspace_id WHERE s.workspace_id=? ORDER BY s.next_run_at ASC LIMIT 100",
+    ).bind(session.membership.workspace_id).all();
+    return json({ schedules: rows.results ?? [] }, 200, corsOrigin);
+  }
+
+  if (url.pathname === "/v1/schedules" && request.method === "POST") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    if (session.membership.role !== "owner" && session.membership.role !== "admin") return json({ error: "FORBIDDEN" }, 403, corsOrigin);
+    let body: {agentId?:unknown;title?:unknown;instructions?:unknown;intervalMinutes?:unknown};
+    try { body = await request.json() as typeof body; } catch { return json({error:"INVALID_JSON"},400,corsOrigin); }
+    const agentId = typeof body.agentId === "string" ? body.agentId : "";
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    const instructions = typeof body.instructions === "string" ? body.instructions.trim() : "";
+    const intervalMinutes = Number(body.intervalMinutes);
+    if (!agentId || !title || title.length > 160 || instructions.length > 8000 ||
+        !Number.isInteger(intervalMinutes) || intervalMinutes < 5 || intervalMinutes > 10080) {
+      return json({error:"INVALID_SCHEDULE"},400,corsOrigin);
+    }
+    const agent = await env.DB.prepare(
+      "SELECT id,configuration_json FROM agents WHERE id=? AND workspace_id=? AND status='active'",
+    ).bind(agentId,session.membership.workspace_id).first<{id:string;configuration_json:string}>();
+    if (!agent) return json({error:"ACTIVE_AGENT_NOT_FOUND"},404,corsOrigin);
+    let config:Record<string,unknown>={};
+    try { config=JSON.parse(agent.configuration_json) as Record<string,unknown>; } catch { /* deny on malformed config */ }
+    if (config.allowScheduling !== true) return json({error:"AGENT_SCHEDULING_NOT_ALLOWED"},403,corsOrigin);
+    const id=crypto.randomUUID();
+    try {
+      await env.DB.prepare(
+        "INSERT INTO agent_schedules (id,workspace_id,agent_id,created_by,title,input_json,interval_minutes,next_run_at) VALUES (?,?,?,?,?,?,?,datetime('now','+' || ? || ' minutes'))",
+      ).bind(id,session.membership.workspace_id,agentId,session.membership.id,title,JSON.stringify({instructions}),intervalMinutes,intervalMinutes).run();
+      return json({schedule:{id,agent_id:agentId,title,interval_minutes:intervalMinutes,status:"active"},message:"The first run is scheduled after the selected interval."},201,corsOrigin);
+    } catch { return json({error:"SCHEDULE_CREATE_FAILED"},503,corsOrigin); }
+  }
+
+  const scheduleActionMatch=url.pathname.match(/^\/v1\/schedules\/([^/]+)\/(pause|resume)$/);
+  if (request.method === "POST" && scheduleActionMatch) {
+    let session;
+    try { session=await requireSession(request,env); } catch { return json({error:"AUTH_VERIFICATION_UNAVAILABLE"},503,corsOrigin); }
+    if (!session) return json({error:"UNAUTHORIZED"},401,corsOrigin);
+    if (session.membership.role !== "owner" && session.membership.role !== "admin") return json({error:"FORBIDDEN"},403,corsOrigin);
+    const scheduleId=decodeURIComponent(scheduleActionMatch[1]);
+    const status=scheduleActionMatch[2]==="pause"?"paused":"active";
+    const updated=await env.DB.prepare("UPDATE agent_schedules SET status=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=?")
+      .bind(status,scheduleId,session.membership.workspace_id).run();
+    if (updated.meta.changes!==1) return json({error:"SCHEDULE_NOT_FOUND"},404,corsOrigin);
+    return json({id:scheduleId,status},200,corsOrigin);
+  }
+
   if (url.pathname === "/v1/tasks" && request.method === "GET") {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
     const rows = await env.DB.prepare(
-      "SELECT id,agent_id,title,status,priority,attempt_count,max_attempts,last_error,created_at,updated_at FROM tasks WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100",
+      "SELECT id,agent_id,title,status,priority,attempt_count,max_attempts,last_error,parent_task_id,delegated_by_agent_id,delegation_depth,schedule_id,created_at,updated_at FROM tasks WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100",
     ).bind(session.membership.workspace_id).all();
     return json({ tasks: rows.results ?? [] }, 200, corsOrigin);
   }
