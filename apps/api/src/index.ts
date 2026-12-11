@@ -466,6 +466,45 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
   }
 
+  if (url.pathname === "/v1/nexus/settings" && request.method === "GET") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    try {
+      const row = await env.DB.prepare(
+        "SELECT wallpaper FROM nexus_settings WHERE workspace_id = ? AND user_id = ?",
+      ).bind(session.membership.workspace_id, session.membership.id).first<{ wallpaper: string }>();
+      return json({ wallpaper: row?.wallpaper ?? "aurora" }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_SETTINGS_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
+  if (url.pathname === "/v1/nexus/settings" && request.method === "PUT") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    let body: { wallpaper?: unknown };
+    try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    const wallpaper = body.wallpaper;
+    if (wallpaper !== "aurora" && wallpaper !== "violet" && wallpaper !== "ocean" && wallpaper !== "sunset") {
+      return json({ error: "INVALID_NEXUS_SETTING" }, 400, corsOrigin);
+    }
+    try {
+      await env.DB.batch([
+        env.DB.prepare(
+          "INSERT INTO nexus_settings (workspace_id,user_id,wallpaper) VALUES (?,?,?) ON CONFLICT(workspace_id,user_id) DO UPDATE SET wallpaper=excluded.wallpaper,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        ).bind(session.membership.workspace_id, session.membership.id, wallpaper),
+        env.DB.prepare(
+          "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)",
+        ).bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "nexus.settings.updated", "nexus_settings", session.membership.workspace_id),
+      ]);
+      return json({ saved: true, wallpaper, updatedAt: new Date().toISOString() }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_SETTINGS_SAVE_FAILED" }, 503, corsOrigin);
+    }
+  }
+
   if (url.pathname === "/v1/projects" && request.method === "GET") {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
