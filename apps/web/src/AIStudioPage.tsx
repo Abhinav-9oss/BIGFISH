@@ -119,6 +119,8 @@ export function AIStudioPage({ apiBase, token }: Props) {
         if (message.stage === "load") {
           setLoaded(false);
           setLoading(false);
+          runtimeEnabledRef.current=false;
+          setRuntimeActive(false);
           setStatus("Model could not be loaded");
         }
         const claim=activeClaimRef.current;
@@ -128,6 +130,8 @@ export function AIStudioPage({ apiBase, token }: Props) {
       }
     };
     worker.onerror = () => {
+      runtimeEnabledRef.current=false;
+      setRuntimeActive(false);
       setLoading(false);
       setGenerating(false);
       setLoaded(false);
@@ -252,7 +256,7 @@ export function AIStudioPage({ apiBase, token }: Props) {
           <button className="secondary" onClick={() => loadModel("wasm")} disabled={loading || loaded}>
             <BrainCircuit size={15} /> Load with CPU
           </button>
-          <button className="icon" onClick={resetModel} disabled={loading || generating} aria-label="Reset model" title="Reset model">
+          <button className="icon" onClick={resetModel} disabled={loading || generating || runtimeActive} aria-label="Reset model" title="Reset model">
             <RefreshCw size={16} />
           </button>
         </div>
