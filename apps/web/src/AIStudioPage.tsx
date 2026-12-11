@@ -2,6 +2,30 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowUp, BrainCircuit, Cpu, LoaderCircle, LockKeyhole, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
 
 type ChatMessage = { role: "user" | "assistant"; content: string };
+type BrowserClaim = {
+  task: { id: string; title: string; input: unknown; attempt: number; maxAttempts: number; delegationDepth: number };
+  leaseToken: string;
+  agent: { id: string; name: string; description: string; role: string; allowDelegation: boolean; directReports: Array<{id:string;name:string}> };
+};
+type Delegation = { agentId: string; title: string; instructions: string };
+type Props = { apiBase: string; token: string };
+const LOCAL_MODEL_ID = "onnx-community/Qwen3-0.6B-ONNX";
+
+function parseAgentOutput(raw: string): { content: string; delegations: Delegation[] } {
+  try {
+    const value = JSON.parse(raw.trim()) as Record<string, unknown>;
+    if (typeof value.content === "string" && value.content.trim()) {
+      const delegations = Array.isArray(value.delegations) ? value.delegations.flatMap((item): Delegation[] => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return [];
+        const row = item as Record<string, unknown>;
+        return typeof row.agentId === "string" && typeof row.title === "string" && typeof row.instructions === "string"
+          ? [{agentId:row.agentId,title:row.title,instructions:row.instructions}] : [];
+      }).slice(0,3) : [];
+      return {content:value.content.trim(),delegations};
+    }
+  } catch { /* Plain text remains a valid non-delegating result. */ }
+  return {content:raw.trim(),delegations:[]};
+}
 type DeviceMode = "webgpu" | "wasm";
 type WorkerEvent =
   | { type: "progress"; status?: string; file?: string; progress?: number | null }
@@ -9,8 +33,14 @@ type WorkerEvent =
   | { type: "response"; content: string }
   | { type: "error"; stage: "load" | "generate"; message: string };
 
-export function AIStudioPage() {
+export function AIStudioPage({ apiBase, token }: Props) {
   const workerRef = useRef<Worker | null>(null);
+  const runtimeEnabledRef = useRef(false);
+  const activeClaimRef = useRef<BrowserClaim | null>(null);
+  const resolveRuntimeRef = useRef<(() => void) | null>(null);
+  const [runtimeActive, setRuntimeActive] = useState(false);
+  const [runtimeStatus, setRuntimeStatus] = useState("Load the model to enable the task runner.");
+  const [completedTasks, setCompletedTasks] = useState(0);
   const [webGpuAvailable] = useState(() => typeof navigator !== "undefined" && "gpu" in navigator);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -22,7 +52,42 @@ export function AIStudioPage() {
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
 
-  useEffect(() => () => workerRef.current?.terminate(), []);
+  useEffect(() => () => {
+    runtimeEnabledRef.current = false;
+    resolveRuntimeRef.current?.();
+    workerRef.current?.terminate();
+  }, []);
+
+  const completeClaim = async (claim: BrowserClaim, raw: string) => {
+    const parsed = parseAgentOutput(raw);
+    try {
+      const response = await fetch(apiBase + "/v1/agent-os/runtime/complete", {
+        method:"POST", headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+        body:JSON.stringify({taskId:claim.task.id,leaseToken:claim.leaseToken,content:parsed.content || raw,
+          delegations:claim.agent.allowDelegation ? parsed.delegations : [],modelId:LOCAL_MODEL_ID}),
+      });
+      const body = await response.json().catch(()=>({}));
+      if (!response.ok) throw new Error(typeof body.error==="string" ? body.error : "TASK_COMPLETION_FAILED");
+      setCompletedTasks(v=>v+1);
+      const count=Array.isArray(body.delegatedTaskIds)?body.delegatedTaskIds.length:0;
+      setRuntimeStatus("Completed "+claim.task.title+(count?" · delegated "+count+" task(s)":""));
+    } catch (error) {
+      const code=error instanceof Error?error.message:"TASK_COMPLETION_FAILED";
+      await fetch(apiBase+"/v1/agent-os/runtime/fail",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+        body:JSON.stringify({taskId:claim.task.id,leaseToken:claim.leaseToken,errorCode:code})}).catch(()=>undefined);
+      setRuntimeStatus("Could not save task: "+code);
+    } finally {
+      activeClaimRef.current=null; setGenerating(false);
+      resolveRuntimeRef.current?.(); resolveRuntimeRef.current=null;
+    }
+  };
+
+  const failClaim = async (claim: BrowserClaim, code: string) => {
+    await fetch(apiBase+"/v1/agent-os/runtime/fail",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+      body:JSON.stringify({taskId:claim.task.id,leaseToken:claim.leaseToken,errorCode:code})}).catch(()=>undefined);
+    activeClaimRef.current=null; setGenerating(false); setRuntimeStatus("Task failed: "+code);
+    resolveRuntimeRef.current?.(); resolveRuntimeRef.current=null;
+  };
 
   const loadModel = (mode: DeviceMode) => {
     workerRef.current?.terminate();
@@ -47,15 +112,18 @@ export function AIStudioPage() {
         setProgress(1);
         setStatus(message.device === "webgpu" ? "Ready · WebGPU acceleration" : "Ready · CPU / WASM");
       } else if (message.type === "response") {
-        setMessages((current) => [...current, { role: "assistant", content: message.content }]);
-        setGenerating(false);
+        const claim=activeClaimRef.current;
+        if (claim) void completeClaim(claim,message.content);
+        else { setMessages((current) => [...current, { role: "assistant", content: message.content }]); setGenerating(false); }
       } else if (message.type === "error") {
         if (message.stage === "load") {
           setLoaded(false);
           setLoading(false);
           setStatus("Model could not be loaded");
         }
-        setGenerating(false);
+        const claim=activeClaimRef.current;
+        if (claim) void failClaim(claim,"LOCAL_MODEL_GENERATION_FAILED");
+        else setGenerating(false);
         setError(message.message);
       }
     };
@@ -69,10 +137,54 @@ export function AIStudioPage() {
     worker.postMessage({ type: "load", device: mode });
   };
 
+  const startTaskRunner = async () => {
+    if (!loaded || !workerRef.current || runtimeEnabledRef.current) return;
+    runtimeEnabledRef.current=true; setRuntimeActive(true); setRuntimeStatus("Connected · checking D1 for queued work…");
+    while (runtimeEnabledRef.current) {
+      try {
+        const response=await fetch(apiBase+"/v1/agent-os/runtime/claim",{method:"POST",headers:{Authorization:"Bearer "+token}});
+        const body=await response.json().catch(()=>({}));
+        if (!response.ok) throw new Error(response.status===403 ? "Only workspace owners or admins can run the browser task worker." : (body.error||"TASK_CLAIM_FAILED"));
+        const claim=body.claim as BrowserClaim|null;
+        if (!claim) { setRuntimeStatus("Connected · no queued tasks · checking again shortly…"); await new Promise(resolve=>window.setTimeout(resolve,3000)); continue; }
+        activeClaimRef.current=claim; setGenerating(true);
+        setRuntimeStatus("Running "+claim.task.title+" · attempt "+claim.task.attempt+"/"+claim.task.maxAttempts);
+        const heartbeat=window.setInterval(()=>{void fetch(apiBase+"/v1/agent-os/runtime/heartbeat",{method:"POST",
+          headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+          body:JSON.stringify({taskId:claim.task.id,leaseToken:claim.leaseToken})}).catch(()=>undefined);},60000);
+        const input=claim.task.input && typeof claim.task.input==="object" && "instructions" in claim.task.input
+          ? String((claim.task.input as {instructions:unknown}).instructions) : JSON.stringify(claim.task.input ?? {});
+        const delegation=claim.agent.allowDelegation && claim.agent.directReports.length
+          ? "Delegation may only target these direct reports: "+JSON.stringify(claim.agent.directReports)+". Delegate at most three useful subtasks."
+          : "Do not delegate.";
+        const prompt=["Agent: "+claim.agent.name,"Role: "+claim.agent.role,"Description: "+claim.agent.description,
+          "Task: "+claim.task.title,"Instructions: "+input,delegation,
+          "Return a JSON object with content (string) and delegations (array of {agentId,title,instructions}). Never invent agent IDs."].join("\n\n");
+        await new Promise<void>(resolve=>{
+          resolveRuntimeRef.current=resolve;
+          workerRef.current?.postMessage({type:"generate",messages:[
+            {role:"system",content:"You are a BIGFISH task agent. Follow instructions, be truthful, and never claim external actions. Return the requested JSON."},
+            {role:"user",content:prompt}],maxNewTokens:512});
+        });
+        window.clearInterval(heartbeat);
+      } catch (error) {
+        runtimeEnabledRef.current=false; setRuntimeActive(false);
+        setRuntimeStatus(error instanceof Error?error.message:"Browser task runner stopped.");
+      }
+    }
+    setRuntimeActive(false);
+    if (!activeClaimRef.current) setRuntimeStatus("Task runner stopped.");
+  };
+
+  const stopTaskRunner = () => {
+    runtimeEnabledRef.current=false; setRuntimeActive(false);
+    setRuntimeStatus(activeClaimRef.current?"Stopping after the current task finishes…":"Task runner stopped.");
+  };
+
   const sendMessage = (event: FormEvent) => {
     event.preventDefault();
     const content = draft.trim();
-    if (!content || !loaded || generating || !workerRef.current) return;
+    if (!content || !loaded || generating || runtimeActive || !workerRef.current) return;
     const nextMessages = [...messages, { role: "user" as const, content }];
     setMessages(nextMessages);
     setDraft("");
@@ -154,6 +266,21 @@ export function AIStudioPage() {
         {error && <div className="local-ai-error" role="alert">{error}</div>}
       </div>
 
+      <div className="local-ai-panel">
+        <div className="local-ai-panel-head">
+          <div><div className="local-ai-kicker">DURABLE AGENT EXECUTION</div><h2><Cpu size={18}/> Browser task runner</h2>
+            <p>Claims tasks from D1, runs Qwen locally in this tab, and saves results back to BIGFISH.</p></div>
+          <span className={"local-ai-state "+(runtimeActive?"ready":"idle")}>{runtimeActive?"CONNECTED":"STOPPED"}</span>
+        </div>
+        <div className="local-ai-controls">
+          <button className="primary" onClick={()=>void startTaskRunner()} disabled={!loaded||runtimeActive||loading||generating}>Start task runner</button>
+          <button className="secondary" onClick={stopTaskRunner} disabled={!runtimeActive}>Stop after current task</button>
+          <span className="pill">{completedTasks} completed this session</span>
+        </div>
+        <div className="local-ai-progress-row"><span>{runtimeStatus}</span><span>{runtimeActive?"POLLING D1":"IDLE"}</span></div>
+        <p className="local-ai-warning">Keep this browser tab open and signed in. Closing it stops execution; queued tasks remain in D1. Only workspace owners and admins can run the worker.</p>
+      </div>
+
       <div className="local-ai-chat-panel">
         <div className="local-ai-chat-head">
           <div><Sparkles size={16} /><b>Local conversation</b></div>
@@ -181,9 +308,9 @@ export function AIStudioPage() {
             placeholder={loaded ? "Message BIGFISH locally…" : "Load the model to start a local conversation"}
             maxLength={8000}
             rows={2}
-            disabled={!loaded || generating}
+            disabled={!loaded || generating || runtimeActive}
           />
-          <button className="primary" type="submit" disabled={!loaded || generating || !draft.trim()} aria-label="Send message">
+          <button className="primary" type="submit" disabled={!loaded || generating || runtimeActive || !draft.trim()} aria-label="Send message">
             <ArrowUp size={17} />
           </button>
         </form>
