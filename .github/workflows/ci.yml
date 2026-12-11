@@ -49,7 +49,7 @@ jobs:
           nexus_columns = {row[1] for row in db.execute("PRAGMA table_info(nexus_files)")}
           assert {"workspace_id", "user_id", "path", "content", "revision", "created_at", "updated_at"} <= nexus_columns
           settings_columns = {row[1] for row in db.execute("PRAGMA table_info(nexus_settings)")}
-          assert {"workspace_id", "user_id", "wallpaper", "updated_at"} <= settings_columns
+          assert {"workspace_id", "user_id", "wallpaper", "desktop_state_json", "updated_at"} <= settings_columns
           task_columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
           assert {"attempt_count", "max_attempts", "scheduled_at", "locked_until",
                   "worker_id", "last_error", "parent_task_id", "delegated_by_agent_id",
@@ -76,6 +76,8 @@ jobs:
           db.executescript(production_migration.read_text())
           nexus_migration = Path("apps/api/agent-os-migrations/0002_nexus_cloud_files.sql")
           db.executescript(nexus_migration.read_text())
+          nexus_sessions_migration = Path("apps/api/agent-os-migrations/0003_nexus_desktop_sessions.sql")
+          db.executescript(nexus_sessions_migration.read_text())
           columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
           assert {"parent_task_id", "delegated_by_agent_id", "delegation_depth",
                   "delegation_key", "schedule_id"} <= columns
