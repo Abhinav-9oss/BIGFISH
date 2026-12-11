@@ -14,15 +14,15 @@ BIGFISH keeps three execution targets behind one provider-neutral runtime interf
 
 The initial NEXUS Browser UI provides:
 
-- A small browser-local file workspace.
-- Save and restore of workspace text files in the current browser's local storage.
+- An authenticated cloud-backed file workspace scoped to the signed-in user.
+- Save and restore of workspace text files through authenticated BIGFISH cloud storage.
 - A JavaScript-only runner in an isolated iframe.
 - A restrictive iframe sandbox and Content Security Policy that blocks network connections and access to the parent origin.
 - A short execution deadline and explicit stop control.
 - Clear runtime labels distinguishing browser-local execution from cloud and device runtimes.
 - An authenticated `GET /v1/runtime/status` capability endpoint; it reports browser JavaScript as available and cloud/device runtimes as not configured/not connected without exposing secrets.
 
-The initial browser runtime is **not Linux**. It cannot run shell commands, install operating-system packages, expose long-lived services, access the host filesystem, or continue running after the browser tab is closed. Browser storage is device/browser-local and is not cloud sync.
+The initial browser runtime is **not Linux**. It cannot run shell commands, install operating-system packages, expose long-lived services, access the host filesystem, or continue running after the browser tab is closed. Workspace source files are stored in the authenticated BIGFISH cloud workspace; JavaScript execution remains local to the current browser tab.
 
 ## Cloud runtime economics
 
@@ -60,7 +60,7 @@ The API must derive the workspace from the verified session, never trust a works
 
 ### NEXUS-1 — Browser workspace foundation
 - [x] Add NEXUS Browser to the authenticated BIGFISH navigation.
-- [x] Add browser-local file editor and local save/restore.
+- [x] Add file editor with authenticated cloud save/restore.
 - [x] Add isolated JavaScript execution with a deadline and stop control.
 - [x] Label limitations and show cloud/device runtime states honestly.
 - [ ] Verify TypeScript build and browser behavior in CI/preview.
@@ -89,3 +89,17 @@ The API must derive the workspace from the verified session, never trust a works
 - [ ] Connect agent tasks to approved runtime adapters.
 - [ ] Add execution traces, replayable events and recovery.
 - [ ] Add export and deletion workflows.
+
+## Browser desktop shell
+
+NEXUS Cloud Desktop is a desktop-style web environment rendered inside the authenticated BIGFISH page. It does not replace Chrome, ChromeOS, or the Chromebook operating system.
+
+The first shell provides:
+- A desktop surface with launchable app icons and a searchable Start menu.
+- Independent app windows with focus, drag-to-move, minimize, maximize/restore, close, and browser-native resize controls.
+- A taskbar with running-app switching and a live local clock.
+- A Settings app for session-level wallpaper selection.
+- A Cloud Files app that reads the signed-in user's workspace files through the authenticated cloud API.
+- Code Studio, which hosts the existing isolated browser JavaScript runner.
+
+The shell's windows and app state exist in the browser session. Workspace file content is persisted by BIGFISH in D1. Desktop appearance preferences are currently session-only and must not be described as cloud-synced until a dedicated settings API is implemented. No host OS controls, arbitrary Linux shell, or direct Chromebook filesystem access are provided.

@@ -78,4 +78,13 @@
 - [ ] Add authenticated execution records, quotas and cancellation
 - [ ] Build an authorized local device connector
 - [ ] Select a cloud Linux execution provider only after cost and isolation review
-- [ ] Add secure cloud file sync and agent-to-runtime integration
+- [x] Add authenticated cloud file sync for NEXUS workspace files\n- [ ] Add file version history and agent-to-runtime integration
+
+### NEXUS-6 — Browser desktop shell
+- [x] Add a browser-rendered desktop surface and app launcher.
+- [x] Add desktop icons, searchable Start menu, taskbar and live clock.
+- [x] Add movable, minimizable, maximizable, closable and resizable app windows.
+- [x] Add session-level desktop wallpaper settings.
+- [x] Add Cloud Files and Code Studio app windows.
+- [ ] Persist desktop preferences through authenticated cloud settings.
+- [ ] Add more first-party web apps and app lifecycle controls.

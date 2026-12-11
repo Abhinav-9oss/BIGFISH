@@ -1,0 +1,87 @@
+.nexus-desktop-shell{height:min(820px,calc(100vh - 170px));min-height:560px;display:flex;flex-direction:column;position:relative;overflow:hidden;border:1px solid rgba(255,255,255,.13);border-radius:18px;color:#eef3ff;background:#0b1222;isolation:isolate;box-shadow:0 18px 55px rgba(0,0,0,.24)}
+.nexus-desktop-shell:before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 18% 20%,rgba(28,158,174,.34),transparent 42%),radial-gradient(ellipse at 80% 75%,rgba(86,65,191,.38),transparent 44%),linear-gradient(135deg,#0b1429,#111a36 55%,#111226)}
+.nexus-wallpaper-violet:before{background:radial-gradient(ellipse at 18% 20%,rgba(145,76,220,.42),transparent 42%),radial-gradient(ellipse at 80% 75%,rgba(82,67,191,.4),transparent 44%),linear-gradient(135deg,#17112f,#21173e 55%,#111226)}
+.nexus-wallpaper-ocean:before{background:radial-gradient(ellipse at 18% 20%,rgba(30,133,220,.4),transparent 42%),radial-gradient(ellipse at 80% 75%,rgba(32,178,180,.32),transparent 44%),linear-gradient(135deg,#081a35,#102b4c 55%,#0b172a)}
+.nexus-wallpaper-sunset:before{background:radial-gradient(ellipse at 18% 20%,rgba(240,130,91,.38),transparent 42%),radial-gradient(ellipse at 80% 75%,rgba(178,81,151,.36),transparent 44%),linear-gradient(135deg,#28162a,#3a1e35 55%,#1b1830)}
+.nexus-desktop-topbar{height:42px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 16px;background:rgba(7,11,22,.34);border-bottom:1px solid rgba(255,255,255,.1);backdrop-filter:blur(16px)}
+.nexus-desktop-brand{display:flex;align-items:center;gap:9px;font-size:12px}.nexus-desktop-brand b{letter-spacing:.13em}.nexus-desktop-brand>span:last-child{color:#a7b5cf;font-size:11px;border-left:1px solid rgba(255,255,255,.2);padding-left:9px}
+.nexus-brand-mark{width:24px;height:24px;display:grid;place-items:center;border-radius:7px;background:linear-gradient(135deg,#2c91a9,#7764d5);color:white}
+.nexus-desktop-cloud{display:flex;align-items:center;gap:7px;color:#b8c6df;font-size:10px}.nexus-desktop-cloud i{width:7px;height:7px;border-radius:50%;background:#48d6a0;box-shadow:0 0 10px #48d6a0}
+.nexus-desktop-area{position:relative;flex:1;min-height:0;overflow:hidden}
+.nexus-desktop-icons{position:absolute;left:15px;top:17px;display:grid;grid-template-columns:76px;gap:9px;z-index:1}
+.nexus-desktop-icon{width:76px;min-height:78px;border:1px solid transparent;border-radius:10px;background:transparent;color:#f4f6ff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;cursor:pointer;text-shadow:0 1px 5px rgba(0,0,0,.6)}
+.nexus-desktop-icon:hover,.nexus-desktop-icon:focus-visible{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.18);outline:none}
+.nexus-desktop-icon>span{width:42px;height:42px;display:grid;place-items:center;border-radius:12px;background:rgba(12,20,39,.48);border:1px solid rgba(255,255,255,.2);box-shadow:0 7px 18px rgba(0,0,0,.18);backdrop-filter:blur(10px)}
+.nexus-desktop-icon b{font-size:10px;font-weight:600;text-align:center;line-height:1.2}
+.nexus-taskbar{height:54px;flex:none;display:flex;align-items:center;gap:9px;padding:0 12px;background:rgba(8,12,25,.76);border-top:1px solid rgba(255,255,255,.12);backdrop-filter:blur(20px);z-index:80}
+.nexus-start-button,.nexus-taskbar-apps button{height:38px;min-width:40px;border:1px solid transparent;border-radius:10px;background:transparent;color:#e8efff;display:grid;place-items:center;cursor:pointer}
+.nexus-start-button:hover,.nexus-start-button.active,.nexus-taskbar-apps button:hover,.nexus-taskbar-apps button.active{background:rgba(117,143,214,.22);border-color:rgba(160,184,255,.22)}
+.nexus-taskbar-apps{display:flex;align-items:center;gap:4px;flex:1;min-width:0}
+.nexus-taskbar-apps button{position:relative}
+.nexus-taskbar-apps button.active:after{content:"";position:absolute;bottom:2px;left:12px;right:12px;height:2px;border-radius:2px;background:#7ccde2}
+.nexus-taskbar-apps button.minimized{opacity:.62}
+.nexus-taskbar-tray{display:flex;align-items:center;gap:10px;color:#c5d0e5;font-size:11px}
+.nexus-tray-cloud{display:flex;align-items:center;gap:5px;font-size:10px;color:#9be0c4}
+.nexus-taskbar-clock{min-width:60px;display:flex;flex-direction:column;align-items:flex-end;gap:1px;font-variant-numeric:tabular-nums}
+.nexus-taskbar-clock b{font-size:11px}.nexus-taskbar-clock small{font-size:9px;color:#a6b3ca}
+.nexus-start-menu{position:absolute;left:14px;bottom:12px;width:min(350px,calc(100% - 28px));max-height:calc(100% - 24px);display:flex;flex-direction:column;padding:14px;border:1px solid rgba(190,205,245,.22);border-radius:16px;background:rgba(12,18,35,.94);box-shadow:0 18px 60px rgba(0,0,0,.42);backdrop-filter:blur(24px);z-index:70}
+.nexus-start-search{height:38px;display:flex;align-items:center;gap:9px;padding:0 11px;border:1px solid rgba(190,205,245,.22);border-radius:9px;color:#9cabc5;background:rgba(255,255,255,.06)}
+.nexus-start-search input{width:100%;border:0;outline:0;background:transparent;color:#f5f7ff;font:inherit;font-size:11px}
+.nexus-start-label{padding:17px 3px 8px;color:#8292b1;font-size:9px;font-weight:800;letter-spacing:.13em}
+.nexus-start-apps{display:grid;gap:3px;overflow:auto}
+.nexus-start-apps button{display:flex;align-items:center;gap:11px;padding:9px;border:0;border-radius:9px;text-align:left;background:transparent;color:#edf2ff;cursor:pointer}
+.nexus-start-apps button:hover{background:rgba(255,255,255,.09)}
+.nexus-start-apps button>span{width:34px;height:34px;display:grid;place-items:center;border-radius:9px;background:rgba(115,145,220,.17);color:#a7c7ff}
+.nexus-start-apps button div{display:flex;flex-direction:column;gap:3px}.nexus-start-apps button b{font-size:11px}.nexus-start-apps button small{font-size:9px;color:#9aa8c2}
+.nexus-start-empty{padding:12px;color:#9aa8c2;font-size:11px}
+.nexus-start-footer{display:flex;justify-content:space-between;align-items:center;margin-top:12px;padding:12px 2px 0;border-top:1px solid rgba(255,255,255,.1);color:#9eabc2;font-size:9px}
+.nexus-start-footer>span:first-child{display:flex;align-items:center;gap:8px;color:#e4ebfa;font-size:10px}
+.nexus-start-avatar{width:25px;height:25px;display:grid;place-items:center;border-radius:50%;background:linear-gradient(135deg,#398fae,#7b61d5);font-weight:800}
+.nexus-app-window{position:absolute;min-width:320px;min-height:230px;max-width:calc(100% - 24px);max-height:calc(100% - 24px);display:flex;flex-direction:column;overflow:hidden;resize:both;border:1px solid rgba(190,205,245,.22);border-radius:13px;background:#0c1120;box-shadow:0 22px 65px rgba(0,0,0,.48);color:#eaf0ff}
+.nexus-app-window.is-active{border-color:rgba(145,188,255,.56);box-shadow:0 22px 70px rgba(0,0,0,.5),0 0 0 1px rgba(104,158,255,.16)}
+.nexus-app-window.is-maximized{resize:none}
+.nexus-window-titlebar{height:42px;min-height:42px;display:flex;align-items:center;justify-content:space-between;padding:0 8px 0 13px;background:#151d31;border-bottom:1px solid rgba(190,205,245,.13);cursor:grab;touch-action:none;user-select:none}
+.nexus-window-titlebar:active{cursor:grabbing}
+.nexus-window-title{display:flex;align-items:center;gap:8px;color:#c9d7f0;font-size:11px}
+.nexus-window-title svg{color:#8fb9ff}.nexus-window-title b{font-weight:650}
+.nexus-window-controls{display:flex;align-items:center;gap:3px}
+.nexus-window-controls button{width:30px;height:28px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:#b8c6df;cursor:pointer}
+.nexus-window-controls button:hover{background:rgba(255,255,255,.12);color:white}
+.nexus-window-controls button:last-child:hover{background:#bd4659}
+.nexus-app-window-content{flex:1;min-height:0;overflow:auto;background:#0b0f19}
+.nexus-window-code .nexus-app-window-content{padding:12px}
+.nexus-window-code .nexus-page{min-width:0}
+.nexus-window-files .nexus-app-window-content,.nexus-window-settings .nexus-app-window-content,.nexus-window-system .nexus-app-window-content{padding:22px}
+.nexus-files-app,.nexus-settings-app,.nexus-system-app{max-width:850px;margin:0 auto}
+.nexus-app-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:22px}
+.nexus-app-intro h2,.nexus-settings-app h2,.nexus-system-app h2{margin:5px 0 7px;color:#f1f5ff;font-size:22px;letter-spacing:-.04em}
+.nexus-app-intro p,.nexus-settings-app>p,.nexus-system-app p{margin:0;color:#9caac3;font-size:11px;line-height:1.6}
+.nexus-app-eyebrow{color:#7d91b5;font-size:9px;font-weight:800;letter-spacing:.13em}
+.nexus-app-intro button{display:flex;align-items:center;gap:7px;padding:9px 11px;border:1px solid rgba(137,168,230,.3);border-radius:8px;background:rgba(87,119,189,.16);color:#dce8ff;font-size:10px;cursor:pointer;white-space:nowrap}
+.nexus-files-state{padding:26px;border:1px dashed rgba(157,180,224,.24);border-radius:12px;color:#aebbd2;font-size:11px;line-height:1.6;background:rgba(255,255,255,.025)}
+.nexus-files-state.error{color:#f3a5ae;border-color:rgba(221,98,118,.35)}
+.nexus-cloud-file-list{display:grid;gap:7px}
+.nexus-cloud-file{display:flex;align-items:center;gap:11px;padding:12px;border:1px solid rgba(157,180,224,.15);border-radius:9px;background:rgba(255,255,255,.03)}
+.nexus-cloud-file>span{width:34px;height:34px;display:grid;place-items:center;border-radius:8px;background:rgba(91,140,214,.16);color:#9fc1ff}
+.nexus-cloud-file>div{display:flex;flex-direction:column;gap:4px}.nexus-cloud-file b{font-size:11px}.nexus-cloud-file small{color:#8e9db7;font-size:9px}
+.nexus-files-foot{display:flex;align-items:center;gap:7px;margin-top:20px;padding-top:13px;border-top:1px solid rgba(255,255,255,.08);color:#91a5c4;font-size:9px}
+.nexus-settings-app h3{margin:24px 0 11px;color:#dce6fa;font-size:12px}
+.nexus-wallpaper-options{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.nexus-wallpaper-options button{display:flex;flex-direction:column;gap:6px;padding:7px;border:1px solid rgba(157,180,224,.16);border-radius:10px;background:rgba(255,255,255,.035);color:#eaf0ff;text-align:left;cursor:pointer}
+.nexus-wallpaper-options button.selected{border-color:#82b5ff;background:rgba(91,140,214,.13)}
+.nexus-wallpaper-preview{height:70px;width:100%;border-radius:7px;background:radial-gradient(ellipse at 20% 20%,#2595a4,transparent 55%),linear-gradient(135deg,#0b1429,#111a36)}
+.nexus-wallpaper-preview.nexus-wallpaper-violet{background:radial-gradient(ellipse at 20% 20%,#9954d5,transparent 55%),linear-gradient(135deg,#17112f,#21173e)}
+.nexus-wallpaper-preview.nexus-wallpaper-ocean{background:radial-gradient(ellipse at 20% 20%,#267fd4,transparent 55%),linear-gradient(135deg,#081a35,#102b4c)}
+.nexus-wallpaper-preview.nexus-wallpaper-sunset{background:radial-gradient(ellipse at 20% 20%,#ee865c,transparent 55%),linear-gradient(135deg,#28162a,#3a1e35)}
+.nexus-wallpaper-options b{font-size:10px}.nexus-wallpaper-options small{font-size:9px;color:#9eabc2}
+.nexus-settings-note{display:flex;align-items:center;gap:8px;margin-top:24px;padding:12px;border-radius:9px;background:rgba(93,143,216,.1);color:#9eb8de;font-size:10px;line-height:1.5}
+.nexus-system-hero{display:flex;align-items:center;gap:14px;padding-bottom:18px;border-bottom:1px solid rgba(255,255,255,.1)}
+.nexus-system-hero>span{width:50px;height:50px;display:grid;place-items:center;border-radius:13px;background:linear-gradient(135deg,#2b8ea8,#7462cf)}
+.nexus-system-hero h2{margin:4px 0 5px;font-size:19px}
+.nexus-system-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:17px}
+.nexus-system-grid>div{display:flex;flex-direction:column;gap:5px;padding:14px;border:1px solid rgba(157,180,224,.15);border-radius:9px;background:rgba(255,255,255,.025)}
+.nexus-system-grid small{color:#7f91b2;font-size:8px;font-weight:800;letter-spacing:.12em}
+.nexus-system-grid b{color:#e5edfc;font-size:11px}.nexus-system-grid span{color:#94a4bf;font-size:9px}
+.nexus-system-disclaimer{margin-top:17px!important;padding:12px;border-left:2px solid #6b8fc9;background:rgba(91,140,214,.07);font-size:10px!important}
+@media(max-width:760px){.nexus-desktop-shell{height:calc(100vh - 150px);min-height:500px}.nexus-desktop-icons{grid-template-columns:repeat(2,76px);gap:4px}.nexus-app-window{min-width:280px}.nexus-window-code .nexus-app-window-content{padding:6px}.nexus-window-code .nexus-layout{grid-template-columns:1fr;min-height:0}.nexus-window-code .nexus-files,.nexus-window-code .nexus-runtime{display:none}.nexus-window-code .nexus-editor{min-height:220px}.nexus-taskbar{padding:0 7px;gap:5px}.nexus-taskbar-tray{gap:6px}.nexus-tray-cloud{display:none}.nexus-wallpaper-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:440px){.nexus-desktop-cloud{font-size:0}.nexus-desktop-cloud svg{width:16px;height:16px}.nexus-start-menu{left:7px;width:calc(100% - 14px)}.nexus-system-grid{grid-template-columns:1fr}.nexus-app-intro{flex-direction:column}.nexus-taskbar-tray>svg{display:none}}

@@ -3,32 +3,38 @@ import type { RuntimeAvailability, RuntimeStatusResponse } from "@bigfish/contra
 import { Cloud, Code2, FileCode2, FilePlus2, Folder, Laptop, Play, Save, ShieldCheck, Square, Terminal, Trash2 } from "lucide-react";
 
 type WorkspaceFile = { path: string; content: string };
-const STORAGE_KEY = "bigfish.nexus.workspace.v1";
-const storageKeyFor = (workspaceId: string) => `${STORAGE_KEY}.${encodeURIComponent(workspaceId)}`;
 const DEFAULT_FILES: WorkspaceFile[] = [
   { path: "hello.js", content: '// Your first BIGFISH NEXUS program\nconsole.log("Hello from BIGFISH NEXUS!");\n\nconst platform = "Chromebook";\nconsole.log("Running locally in your browser on", platform);' },
-  { path: "README.md", content: "# My NEXUS workspace\n\nFiles are saved in this browser on this device.\n\nThe local JavaScript runner is a limited browser sandbox, not a Linux terminal." }
+  { path: "README.md", content: "# My NEXUS workspace\n\nYour files are saved to your BIGFISH cloud workspace when you press Save.\n\nThe local JavaScript runner is a limited browser sandbox, not a Linux terminal." }
 ];
 
-function readFiles(workspaceId: string): WorkspaceFile[] {
+const LEGACY_STORAGE_KEY = "bigfish.nexus.workspace.v1";
+
+function parseFiles(value: unknown): WorkspaceFile[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 30) return null;
+  const files: WorkspaceFile[] = [];
+  const seenPaths = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const file = item as WorkspaceFile;
+    const path = typeof file.path === "string" ? file.path.trim() : "";
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(path) || seenPaths.has(path) || typeof file.content !== "string" || file.content.length > 50000) continue;
+    seenPaths.add(path);
+    files.push({ path, content: file.content });
+  }
+  return files.length ? files : null;
+}
+
+function validateFiles(value: unknown): WorkspaceFile[] {
+  return parseFiles(value) ?? DEFAULT_FILES;
+}
+
+function readLegacyFiles(workspaceId: string): WorkspaceFile[] | null {
   try {
-    const raw = localStorage.getItem(storageKeyFor(workspaceId));
-    if (!raw) return DEFAULT_FILES;
-    const value: unknown = JSON.parse(raw);
-    if (!Array.isArray(value) || value.length < 1 || value.length > 30) return DEFAULT_FILES;
-    const files: WorkspaceFile[] = [];
-    const seenPaths = new Set<string>();
-    for (const item of value) {
-      if (!item || typeof item !== "object") continue;
-      const file = item as WorkspaceFile;
-      const path = typeof file.path === "string" ? file.path.trim() : "";
-      if (!path || path.length > 80 || seenPaths.has(path) || typeof file.content !== "string" || file.content.length > 50000) continue;
-      seenPaths.add(path);
-      files.push({ path, content: file.content });
-    }
-    return files.length ? files : DEFAULT_FILES;
+    const raw = window.localStorage.getItem(LEGACY_STORAGE_KEY + "." + encodeURIComponent(workspaceId));
+    return raw ? parseFiles(JSON.parse(raw)) : null;
   } catch {
-    return DEFAULT_FILES;
+    return null;
   }
 }
 
@@ -59,8 +65,8 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     setWorkspaceLoading(true);
     setFiles(DEFAULT_FILES);
     setSelectedPath(DEFAULT_FILES[0].path);
-    setSaved(true);
-    setOutput(["NEXUS browser sandbox ready.", "Loading your authenticated workspace…"]);
+    setSaved(false);
+    setOutput(["NEXUS browser sandbox ready.", "Loading your authenticated cloud workspace…"]);
     setRuntimeStatus({ browserJavaScript: { status: "available" }, cloudLinux: { status: "loading" }, deviceRuntime: { status: "loading" } });
     setRuntimeStatusMessage("Checking connected runtime capabilities…");
     fetch(apiBase + "/v1/runtime/status", {
@@ -71,17 +77,29 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
         if (!response.ok) throw new Error(response.status === 401 ? "Your session needs to be refreshed." : "Runtime status is temporarily unavailable.");
         return response.json() as Promise<RuntimeStatusResponse>;
       })
-      .then(data => {
+      .then(async data => {
         if (controller.signal.aborted) return;
         if (typeof data.workspaceId !== "string" || !data.workspaceId) throw new Error("Workspace identity was not returned by the API.");
+        const filesResponse = await fetch(apiBase + "/v1/nexus/files", {
+          headers: { Authorization: "Bearer " + token, Accept: "application/json" },
+          signal: controller.signal,
+        });
+        if (!filesResponse.ok) throw new Error(filesResponse.status === 401 ? "Your session needs to be refreshed." : "Your cloud files are temporarily unavailable.");
+        const cloudData = await filesResponse.json() as { files?: unknown };
+        if (controller.signal.aborted) return;
+        const hasCloudFiles = Array.isArray(cloudData.files) && cloudData.files.length > 0;
+        const legacyFiles = hasCloudFiles ? null : readLegacyFiles(data.workspaceId);
+        const restored = hasCloudFiles ? validateFiles(cloudData.files) : legacyFiles ?? DEFAULT_FILES;
         setWorkspaceId(data.workspaceId);
-        setWorkspaceLoading(false);
-        const restored = readFiles(data.workspaceId);
         setFiles(restored);
         setSelectedPath(restored[0].path);
-        setSaved(true);
+        setSaved(hasCloudFiles);
+        setWorkspaceLoading(false);
+        setOutput(legacyFiles
+          ? ["Older browser-saved files were found.", "Press Save to move them into your BIGFISH cloud workspace."]
+          : ["NEXUS cloud workspace ready.", "Your saved files are loaded from BIGFISH cloud storage."]);
         setRuntimeStatus(data.runtimes ?? {});
-        setRuntimeStatusMessage("Runtime capabilities are up to date.");
+        setRuntimeStatusMessage("Cloud workspace and runtime capabilities are up to date.");
       })
       .catch(error => {
         if (controller.signal.aborted) return;
@@ -111,15 +129,24 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
     setSaved(false);
   };
 
-  const saveFiles = () => {
+  const saveFiles = async () => {
     try {
       if (!workspaceId) throw new Error("Workspace identity is not ready.");
-      localStorage.setItem(storageKeyFor(workspaceId), JSON.stringify(files));
+      const response = await fetch(apiBase + "/v1/nexus/files", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ files }),
+      });
+      const data = await response.json().catch(() => ({})) as { error?: unknown; message?: unknown };
+      if (!response.ok) {
+        const message = typeof data.message === "string" ? data.message : typeof data.error === "string" ? data.error : "Cloud save failed.";
+        throw new Error(message);
+      }
       setSaved(true);
-      setOutput(current => [...current, "Workspace saved in this browser."]);
-    } catch {
+      setOutput(current => [...current, "Workspace saved to BIGFISH cloud storage."]);
+    } catch (error) {
       setSaved(false);
-      setOutput(current => [...current, "Save failed: workspace is not ready, or browser storage is full or disabled."]);
+      setOutput(current => [...current, "Cloud save failed: " + (error instanceof Error ? error.message : "please try again.")]);
     }
   };
 
@@ -231,8 +258,8 @@ export function NexusBrowserPage({ apiBase, token }: { apiBase: string; token: s
 
   return <section className="nexus-page">
     <div className="nexus-heading">
-      <div><div className="nexus-eyebrow">BIGFISH WORKSPACE / RUNTIME</div><h1>NEXUS <span>Browser</span></h1><p>A browser-based coding workspace designed to work on restricted Chromebooks.</p></div>
-      <div className="nexus-state"><i/> LOCAL WORKSPACE READY</div>
+      <div><div className="nexus-eyebrow">BIGFISH WORKSPACE / RUNTIME</div><h1>NEXUS <span>Browser</span></h1><p>A cloud-synced browser workspace designed to work on restricted Chromebooks.</p></div>
+      <div className="nexus-state"><i/> CLOUD WORKSPACE</div>
     </div>
     <div className="nexus-notice"><ShieldCheck size={17}/><div><b>Honest runtime status</b><span>JavaScript runs in a short-lived isolated browser worker. This is not Linux: it cannot run shell commands, background services, or access your Chromebook files.</span></div></div>
     <div className="nexus-layout">
