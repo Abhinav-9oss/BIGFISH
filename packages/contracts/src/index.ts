@@ -10,3 +10,5 @@ export interface IntelligenceResponse { requestId: string; content: string; prov
 export interface ProviderCapabilities { streaming: boolean; tools: boolean; vision: boolean; embeddings: boolean; }
 export interface AgentTask { id: string; workspaceId: string; agentId: string; status: "queued" | "running" | "succeeded" | "failed" | "cancelled"; createdAt: string; }
 export interface AuditEvent { id: string; actorId: string; action: string; resourceType: string; resourceId: string; createdAt: string; }
+
+export * from "./compute.js";
