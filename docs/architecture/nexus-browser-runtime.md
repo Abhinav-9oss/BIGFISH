@@ -26,7 +26,7 @@ The initial browser runtime is **not Linux**. It cannot run shell commands, inst
 
 ## Cloud runtime economics
 
-Cloudflare Sandbox/Containers provides a real isolated Linux environment, but current Cloudflare documentation says it requires the Workers Paid plan. It is therefore not a mandatory dependency for the free-first BIGFISH baseline. Do not silently enable paid hosting or inference. Re-evaluate only after the owner explicitly approves a budget and the account's current limits are checked.
+Cloudflare Containers provides a real isolated Linux environment, but current Cloudflare documentation lists it as Workers Paid only, with a $5/month minimum Workers Paid plan and additional usage-based container charges. It is not available on the Free plan. It is therefore not a mandatory dependency for the free-first BIGFISH baseline. Do not silently enable paid hosting or inference. Re-evaluate only after the account owner and a parent/guardian explicitly approve a budget and the account's current limits are checked. No paid plan, container or billing change is enabled by this implementation.
 
 Cloudflare Workers are the control plane, not a general-purpose Linux host. Do not attempt to turn a normal Worker request into a persistent shell or long-running process.
 
