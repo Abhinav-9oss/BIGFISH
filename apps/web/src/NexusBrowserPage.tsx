@@ -18,7 +18,8 @@ function parseFiles(value: unknown): WorkspaceFile[] | null {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const file = item as WorkspaceFile;
     const path = typeof file.path === "string" ? file.path.trim() : "";
-    const segments = path.split("/");\n    const validPath = path.length <= 240 && segments.length <= 8 && segments.every(segment => segment === ".keep" || /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(segment));\n    if (!validPath || seenPaths.has(path) || typeof file.content !== "string" || file.content.length > 100000) continue;
+    const segments = path.split("/");
+    const validPath = path.length <= 240 && segments.length <= 8 && segments.every(segment => segment === ".keep" || /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(segment));\n    if (!validPath || seenPaths.has(path) || typeof file.content !== "string" || file.content.length > 100000) continue;
     seenPaths.add(path);
     files.push({ path, content: file.content });
   }
