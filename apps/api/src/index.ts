@@ -265,7 +265,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
     try {
       const workspaceId = session.membership.workspace_id;
-      const [agentRows, taskRows, eventRows] = await Promise.all([
+      const [agentRows, taskRows, eventRows, scheduleRows, runtimeHeartbeat] = await Promise.all([
         env.DB.prepare(
           "SELECT id,name,description,role,status,created_at,json_extract(configuration_json, '$.managerAgentId') AS manager_agent_id,COALESCE(json_extract(configuration_json, '$.allowDelegation'),0) AS allow_delegation,COALESCE(json_extract(configuration_json, '$.allowScheduling'),0) AS allow_scheduling,COALESCE(json_extract(configuration_json, '$.maxConcurrency'),1) AS max_concurrency FROM agents WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50",
         ).bind(workspaceId).all<{
