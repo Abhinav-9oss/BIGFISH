@@ -201,7 +201,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       status: 204,
       headers: {
         ...(corsOrigin ? { "Access-Control-Allow-Origin": corsOrigin, Vary: "Origin" } : {}),
-        "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, Authorization",
         "Access-Control-Max-Age": "600",
       },
@@ -407,18 +407,51 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     return json(status, 200, corsOrigin);
   }
 
+  if (url.pathname === "/v1/nexus/executions" && request.method === "POST") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    let body: { executionId?: unknown; action?: unknown; durationMs?: unknown; outputBytes?: unknown };
+    try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    const executionId = typeof body.executionId === "string" ? body.executionId : "";
+    const action = body.action;
+    if (!/^[0-9a-f-]{36}$/i.test(executionId) || !["start", "completed", "failed", "cancelled", "timed_out"].includes(String(action))) {
+      return json({ error: "INVALID_EXECUTION_EVENT" }, 400, corsOrigin);
+    }
+    try {
+      if (action === "start") {
+        const [daily, active] = await Promise.all([
+          env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
+          env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND status = 'running'").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
+        ]);
+        if ((daily?.count ?? 0) >= 30) return json({ error: "NEXUS_DAILY_EXECUTION_LIMIT", message: "The browser runtime allows 30 runs per 24 hours on this workspace." }, 429, corsOrigin);
+        if ((active?.count ?? 0) >= 1) return json({ error: "NEXUS_EXECUTION_ALREADY_RUNNING", message: "Only one browser execution may run at a time." }, 429, corsOrigin);
+        await env.DB.prepare("INSERT INTO nexus_executions (id,workspace_id,user_id,runtime,status) VALUES (?,?,?,'browser_javascript','running')").bind(executionId, session.membership.workspace_id, session.membership.id).run();
+        return json({ accepted: true, executionId, limits: { runsPer24Hours: 30, concurrentRuns: 1, timeoutMs: 3000, maxOutputBytes: 160000 } }, 202, corsOrigin);
+      }
+      const durationMs = typeof body.durationMs === "number" && Number.isFinite(body.durationMs) ? Math.max(0, Math.min(3000, Math.round(body.durationMs))) : 0;
+      const outputBytes = typeof body.outputBytes === "number" && Number.isFinite(body.outputBytes) ? Math.max(0, Math.min(160000, Math.round(body.outputBytes))) : 0;
+      const updated = await env.DB.prepare("UPDATE nexus_executions SET status = ?,duration_ms = ?,output_bytes = ?,updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND user_id = ? AND status = 'running'").bind(action, durationMs, outputBytes, executionId, session.membership.workspace_id, session.membership.id).run();
+      if (!updated.meta.changes) return json({ error: "EXECUTION_NOT_FOUND_OR_FINISHED" }, 404, corsOrigin);
+      return json({ accepted: true, executionId, status: action }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_EXECUTION_EVENT_FAILED" }, 503, corsOrigin);
+    }
+  }
+
   if (url.pathname === "/v1/nexus/export" && request.method === "GET") {
     let session;
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
     try {
-      const [files, settings] = await Promise.all([
+      const [files, settings, executions] = await Promise.all([
         env.DB.prepare("SELECT path,content,revision,created_at,updated_at FROM nexus_files WHERE workspace_id = ? AND user_id = ? ORDER BY path LIMIT 100").bind(session.membership.workspace_id, session.membership.id).all(),
         env.DB.prepare("SELECT wallpaper,desktop_state_json,updated_at FROM nexus_settings WHERE workspace_id = ? AND user_id = ?").bind(session.membership.workspace_id, session.membership.id).first<{ wallpaper: string; desktop_state_json: string; updated_at: string }>(),
+        env.DB.prepare("SELECT id,runtime,status,duration_ms,output_bytes,created_at,updated_at FROM nexus_executions WHERE workspace_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 100").bind(session.membership.workspace_id, session.membership.id).all(),
       ]);
       let desktopState: unknown = {};
       try { desktopState = JSON.parse(settings?.desktop_state_json ?? "{}"); } catch { desktopState = {}; }
-      return json({ schemaVersion: 1, exportedAt: new Date().toISOString(), files: files.results ?? [], settings: { wallpaper: settings?.wallpaper ?? "aurora", desktopState, updatedAt: settings?.updated_at ?? null } }, 200, corsOrigin);
+      return json({ schemaVersion: 1, exportedAt: new Date().toISOString(), files: files.results ?? [], executions: executions.results ?? [], settings: { wallpaper: settings?.wallpaper ?? "aurora", desktopState, updatedAt: settings?.updated_at ?? null } }, 200, corsOrigin);
     } catch {
       return json({ error: "NEXUS_EXPORT_UNAVAILABLE" }, 503, corsOrigin);
     }
@@ -432,6 +465,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       await env.DB.batch([
         env.DB.prepare("DELETE FROM nexus_files WHERE workspace_id = ? AND user_id = ?").bind(session.membership.workspace_id, session.membership.id),
         env.DB.prepare("DELETE FROM nexus_settings WHERE workspace_id = ? AND user_id = ?").bind(session.membership.workspace_id, session.membership.id),
+        env.DB.prepare("DELETE FROM nexus_executions WHERE workspace_id = ? AND user_id = ?").bind(session.membership.workspace_id, session.membership.id),
         env.DB.prepare("INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)").bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "nexus.workspace.deleted", "nexus_workspace", session.membership.workspace_id),
       ]);
       return json({ deleted: true, scope: "nexus_workspace_data" }, 200, corsOrigin);
