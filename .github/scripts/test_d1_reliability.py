@@ -150,6 +150,7 @@ def main() -> None:
     assert db.execute("SELECT published_at FROM outbox_events WHERE id='event-1'").fetchone()[0]
 
     # A domain write and its outbox event must roll back together on failure.
+    db.commit()
     try:
         with db:
             db.execute(
