@@ -197,43 +197,75 @@ async function closeSession(id) {
   return true;
 }
 
-async function inspectPage(page) {
-  return page.evaluate((maxText) => {
+async function inspectPage(page, sessionId) {
+  let timeoutId;
+  const evaluation = page.evaluate((maxText) => {
     const visible = (element) => {
       const style = window.getComputedStyle(element);
       const rect = element.getBoundingClientRect();
       return style.display !== "none" && style.visibility !== "hidden"
         && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
     };
-    const text = (element) => (element.innerText || element.textContent || "").trim().replace(/\s+/g, " ");
-    const links = Array.from(document.querySelectorAll("a[href]")).filter(visible).slice(0, 100).map((a) => ({
-      text: text(a).slice(0, 300),
-      href: a.href,
-      ariaLabel: a.getAttribute("aria-label") || "",
+    const text = (element) => (element.innerText ?? "").trim().replace(/\s+/g, " ");
+    const links = Array.from(document.querySelectorAll("a[href]")).filter(visible).slice(0, 25).map((a) => ({
+      text: text(a).slice(0, 150),
+      href: a.href.slice(0, 512),
+      ariaLabel: (a.getAttribute("aria-label") || "").slice(0, 120),
     }));
     const buttons = Array.from(document.querySelectorAll("button,[role=button],input[type=button],input[type=submit]"))
-      .filter(visible).slice(0, 80).map((button) => ({
+      .filter(visible).slice(0, 20).map((button) => ({
         text: text(button).slice(0, 200),
-        ariaLabel: button.getAttribute("aria-label") || "",
+        ariaLabel: (button.getAttribute("aria-label") || "").slice(0, 120),
         disabled: Boolean(button.disabled),
-        type: button.getAttribute("type") || "",
+        type: (button.getAttribute("type") || "").slice(0, 30),
       }));
-    const inputs = Array.from(document.querySelectorAll("input,textarea,select")).filter(visible).slice(0, 80).map((input) => ({
-      tag: input.tagName.toLowerCase(),
-      type: input.getAttribute("type") || "",
-      name: input.getAttribute("name") || "",
-      placeholder: input.getAttribute("placeholder") || "",
-      ariaLabel: input.getAttribute("aria-label") || "",
+    const inputs = Array.from(document.querySelectorAll("input,textarea,select")).filter(visible).slice(0, 20).map((input) => ({
+      tag: input.tagName.toLowerCase().slice(0, 20),
+      type: (input.getAttribute("type") || "").slice(0, 30),
+      name: (input.getAttribute("name") || "").slice(0, 100),
+      placeholder: (input.getAttribute("placeholder") || "").slice(0, 150),
+      ariaLabel: (input.getAttribute("aria-label") || "").slice(0, 120),
       disabled: Boolean(input.disabled),
       // Values are deliberately never collected.
     }));
-    const headings = Array.from(document.querySelectorAll("h1,h2,h3")).filter(visible).slice(0, 60).map((h) => ({
+    const headings = Array.from(document.querySelectorAll("h1,h2,h3")).filter(visible).slice(0, 30).map((h) => ({
       level: Number(h.tagName.slice(1)),
-      text: text(h).slice(0, 300),
+      text: text(h).slice(0, 200),
     }));
     const bodyText = document.body ? text(document.body).slice(0, maxText) : "";
-    return { title: document.title.slice(0, 300), url: location.href, headings, text: bodyText, links, buttons, inputs };
+    return {
+      title: document.title.slice(0, 300),
+      url: location.href.slice(0, 2048),
+      headings,
+      text: bodyText,
+      links,
+      buttons,
+      inputs,
+    };
   }, MAX_TEXT_CHARS);
+
+  try {
+    const snapshot = await Promise.race([
+      evaluation,
+      new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(Object.assign(new Error("PAGE_INSPECTION_TIMEOUT"), { code: "PAGE_INSPECTION_TIMEOUT" }));
+        }, PAGE_INSPECTION_TIMEOUT_MS);
+      }),
+    ]);
+    if (JSON.stringify(snapshot).length > MAX_SNAPSHOT_BYTES) {
+      throw Object.assign(new Error("PAGE_SNAPSHOT_TOO_LARGE"), { status: 413 });
+    }
+    return snapshot;
+  } catch (error) {
+    if (error?.code === "PAGE_INSPECTION_TIMEOUT") {
+      void closeSession(sessionId);
+      throw Object.assign(new Error("PAGE_INSPECTION_TIMEOUT"), { status: 504 });
+    }
+    throw error;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
 }
 
 async function handle(req, res) {
@@ -256,7 +288,7 @@ async function handle(req, res) {
       const session = getSession(body.sessionId);
       const response = await session.page.goto(target.href, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
       if (!response && !session.page.url().startsWith("http")) throw Object.assign(new Error("NAVIGATION_BLOCKED"), { status: 403 });
-      return send(res, 200, { status: response?.status() ?? 200, snapshot: await inspectPage(session.page) });
+      return send(res, 200, { status: response?.status() ?? 200, snapshot: await inspectPage(session.page, session.id) });
     }
     if (req.method === "POST" && url.pathname === "/v1/inspect") {
       const body = await readJson(req);
