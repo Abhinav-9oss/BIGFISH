@@ -279,6 +279,41 @@ async function inspectPage(page, sessionId) {
   }
 }
 
+
+async function getVisibleLinkHref(page, index) {
+  return page.evaluate((targetIndex) => {
+    const visible = (element) => {
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none" && style.visibility !== "hidden"
+        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
+    };
+    const links = Array.from(document.querySelectorAll("a[href]")).filter(visible).slice(0, 25);
+    const link = links[targetIndex];
+    if (!link || link.hasAttribute("download") || link.getAttribute("aria-disabled") === "true") return null;
+    return link.href;
+  }, index);
+}
+
+async function getGetSearchTarget(page) {
+  return page.evaluate(() => {
+    const visible = (element) => {
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none" && style.visibility !== "hidden"
+        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
+    };
+    const candidates = Array.from(document.querySelectorAll(
+      'input[type="search"],input[type="text"][name="q"],input[type="text"][name="query"],[role="searchbox"]',
+    )).filter(visible);
+    const input = candidates.find((candidate) => !candidate.disabled && candidate.form);
+    if (!input || !input.form || input.form.method.toLowerCase() !== "get") return null;
+    const name = input.getAttribute("name");
+    if (!name || name.length > 80) return null;
+    return { action: input.form.action || location.href, name };
+  });
+}
+
 async function handle(req, res) {
   if (!authorized(req)) return send(res, 401, { error: "UNAUTHORIZED" });
   const url = new URL(req.url || "/", "http://runtime.local");
@@ -300,6 +335,38 @@ async function handle(req, res) {
       const response = await session.page.goto(target.href, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
       if (!response && !session.page.url().startsWith("http")) throw Object.assign(new Error("NAVIGATION_BLOCKED"), { status: 403 });
       return send(res, 200, { status: response?.status() ?? 200, snapshot: await inspectPage(session.page, session.id) });
+    }
+    if (req.method === "POST" && url.pathname === "/v1/follow-link") {
+      const body = await readJson(req);
+      if (typeof body.sessionId !== "string" || !Number.isInteger(body.index) || body.index < 0 || body.index >= 25) {
+        return send(res, 400, { error: "SESSION_AND_LINK_INDEX_REQUIRED" });
+      }
+      const session = getSession(body.sessionId);
+      const href = await getVisibleLinkHref(session.page, body.index);
+      if (!href) return send(res, 404, { error: "BROWSER_LINK_NOT_FOUND" });
+      const target = await assertPublicHttpUrl(href);
+      const response = await session.page.goto(target.href, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
+      return send(res, 200, {
+        status: response?.status() ?? 200,
+        snapshot: await inspectPage(session.page, session.id),
+      });
+    }
+    if (req.method === "POST" && url.pathname === "/v1/search") {
+      const body = await readJson(req);
+      const query = typeof body.query === "string" ? body.query.trim() : "";
+      if (typeof body.sessionId !== "string" || !query || query.length > 300) {
+        return send(res, 400, { error: "SESSION_AND_SEARCH_QUERY_REQUIRED" });
+      }
+      const session = getSession(body.sessionId);
+      const searchTarget = await getGetSearchTarget(session.page);
+      if (!searchTarget) return send(res, 422, { error: "SAFE_GET_SEARCH_FORM_NOT_FOUND" });
+      const target = await assertPublicHttpUrl(searchTarget.action);
+      target.searchParams.set(searchTarget.name, query);
+      const response = await session.page.goto(target.href, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
+      return send(res, 200, {
+        status: response?.status() ?? 200,
+        snapshot: await inspectPage(session.page, session.id),
+      });
     }
     if (req.method === "POST" && url.pathname === "/v1/inspect") {
       const body = await readJson(req);
