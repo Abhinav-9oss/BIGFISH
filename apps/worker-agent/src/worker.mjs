@@ -128,6 +128,10 @@ export async function runOnce(client, options = {}) {
   let leaseLost = false;
   let heartbeatInFlight = false;
   const inferenceController = new AbortController();
+  const shutdownSignal = options.signal;
+  const abortForShutdown = () => inferenceController.abort();
+  if (shutdownSignal?.aborted) abortForShutdown();
+  else shutdownSignal?.addEventListener("abort", abortForShutdown, { once: true });
   const heartbeatTimer = setInterval(async () => {
     if (heartbeatInFlight || leaseLost) return;
     heartbeatInFlight = true;
@@ -167,6 +171,15 @@ export async function runOnce(client, options = {}) {
     return { status: "completed", taskId: claim.task.id, result };
   } catch (error) {
     if (leaseLost) return { status: "lease_lost", taskId: claim.task.id };
+    if (shutdownSignal?.aborted) {
+      try {
+        const result = await client.fail(claim, "WORKER_SHUTDOWN");
+        logger({ event: "worker.task.released", taskId: claim.task.id, result });
+        return { status: "stopped", taskId: claim.task.id, result };
+      } catch {
+        return { status: "lease_lost", taskId: claim.task.id };
+      }
+    }
     const code = error instanceof Error ? error.message.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 80) : "WORKER_EXECUTION_FAILED";
     try {
       const result = await client.fail(claim, code);
@@ -177,7 +190,22 @@ export async function runOnce(client, options = {}) {
     }
   } finally {
     clearInterval(heartbeatTimer);
+    shutdownSignal?.removeEventListener("abort", abortForShutdown);
   }
+}
+
+function waitForPoll(signal, delayMs) {
+  if (!signal) return new Promise((resolve) => setTimeout(resolve, delayMs));
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, delayMs);
+    signal.addEventListener("abort", finish, { once: true });
+  });
 }
 
 export async function runLoop(client, options = {}) {
@@ -190,6 +218,6 @@ export async function runLoop(client, options = {}) {
     } catch (error) {
       logger({ event: "worker.loop.error", error: error instanceof Error ? error.message : "UNKNOWN" });
     }
-    if (!signal?.aborted) await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+    if (!signal?.aborted) await waitForPoll(signal, pollIntervalMs);
   }
 }
