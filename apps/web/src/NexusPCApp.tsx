@@ -46,7 +46,8 @@ export default function NexusPCApp() {
       zRef.current = 10 + savedSettings.windows.length;
       const first = savedFiles.find(file => file.path.endsWith(".js")) ?? savedFiles[0];
       draftsRef.current = {};
-      if (first) { setSelectedPath(first.path); setSource(first.content); }
+      setSelectedPath(first?.path ?? "");
+      setSource(first?.content ?? "");
       setStatus("Local workspace ready · IndexedDB");
       setStorageReady(true);
     }).catch(reason => { if (alive) { setError(reason instanceof Error ? reason.message : "Could not open local storage."); setStatus("Storage unavailable"); } });
