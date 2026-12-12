@@ -154,6 +154,9 @@ export async function createPinnedEgressProxy({
     let upstream;
     try {
       const target = parseHttpTarget(request, allowLoopbackForTests);
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        throw Object.assign(new Error("EGRESS_HTTP_METHOD_NOT_ALLOWED"), { statusCode: 403 });
+      }
       const pinned = await resolvePinnedAddress(target.host, { resolver, allowLoopbackForTests });
       if (closing || request.aborted || response.destroyed) return;
       const headers = { ...request.headers, host: target.url.host };
