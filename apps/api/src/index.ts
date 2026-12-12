@@ -1,5 +1,6 @@
 import { runAgentWorker } from "./agent-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
+import { handleShadowEnvironmentRequest } from "./shadow-environments.js";
 
 interface Env {
   DB: D1Database;
@@ -199,6 +200,18 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         "Access-Control-Max-Age": "600",
       },
     });
+  }
+
+  if (url.pathname.startsWith("/v1/shadow/environments")) {
+    let session;
+    try { session = await requireSession(request, env); } catch {
+      return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    const shadowResponse = await handleShadowEnvironmentRequest(
+      request, env.DB, session.membership.workspace_id, session.membership.id, json, corsOrigin,
+    );
+    if (shadowResponse) return shadowResponse;
   }
 
   if (request.method === "GET" && url.pathname === "/health") {
