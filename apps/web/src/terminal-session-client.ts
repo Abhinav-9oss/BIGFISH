@@ -68,7 +68,7 @@ export async function restoreRuntimeCheckpoint(
 export async function openTerminalSocket(
   apiBase: string, token: string, sessionId: string,
 ): Promise<WebSocket> {
-  const base = apiBase.replace(/\\/+$/, "");
+  const base = apiBase.replace(/\/+$/, "");
   const ticketResponse = await fetch(base + "/v1/terminal/ticket", {
     method: "POST",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
