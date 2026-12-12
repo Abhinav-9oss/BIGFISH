@@ -18,6 +18,7 @@ const STATE_FILE = join(CHECKPOINT_ROOT, "runtime-checkpoints.json");
 const WORKSPACE_ROOT = join(CHECKPOINT_ROOT, "workspaces");
 const MAX_TERMINAL_OUTPUT = 8000;
 const MAX_TERMINAL_FILE_BYTES = 64 * 1024;
+const MAX_WORKSPACE_ENTRIES = 500;
 let active = 0;
 const activeTerminalSessions = new Set();
 let state = { runtimeId: process.env.RUNTIME_ID || randomUUID(), runtimeVersion: "1.1.0", modelIds: MODEL_IDS,
@@ -146,7 +147,7 @@ async function executeSafeCommand(workspaceId, command) {
   const name = match[1].toLowerCase(), arg = (match[2] || "").trim();
   const root = await workspaceDirectory(workspaceId), started = Date.now();
   let output = "";
-  if (name === "help") output = "Available commands: help, pwd, ls [path], cat <file>, mkdir <dir>, touch <file>, echo <text>, date, whoami";
+  if (name === "help") output = "Available commands: help, pwd, ls [path], cat <file>, mkdir <dir>, touch <file>, write <file> <text>, echo <text>, date, whoami";
   else if (name === "pwd") output = "/workspace";
   else if (name === "whoami") output = "bigfish";
   else if (name === "date") output = new Date().toISOString();
@@ -169,9 +170,26 @@ async function executeSafeCommand(workspaceId, command) {
     output = "Created directory " + arg;
   } else if (name === "touch") {
     if (!arg) throw new Error("FILE_REQUIRED");
-    const target = await safeNewFilePath(root, arg), handle = await open(target, "a", 0o600);
+    const target = await safeNewFilePath(root, arg);
+    try { await lstat(target); } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      if ((await readdir(root)).length >= MAX_WORKSPACE_ENTRIES) throw new Error("WORKSPACE_ENTRY_LIMIT");
+    }
+    const handle = await open(target, "a", 0o600);
     await handle.close();
     output = "Created file " + arg;
+  } else if (name === "write") {
+    const split = arg.indexOf(" ");
+    if (split < 1) throw new Error("USAGE: write <file> <text>");
+    const fileName = arg.slice(0, split), content = arg.slice(split + 1);
+    if (content.length > MAX_TERMINAL_FILE_BYTES) throw new Error("FILE_TOO_LARGE");
+    const target = await safeNewFilePath(root, fileName);
+    try { await lstat(target); } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      if ((await readdir(root)).length >= MAX_WORKSPACE_ENTRIES) throw new Error("WORKSPACE_ENTRY_LIMIT");
+    }
+    await writeFile(target, content, { mode: 0o600 });
+    output = "Wrote " + content.length + " characters to " + fileName;
   } else throw new Error("COMMAND_NOT_ALLOWED");
   if (Date.now() - started > 2000) throw new Error("COMMAND_TIME_LIMIT");
   return { output: String(output).slice(-MAX_TERMINAL_OUTPUT), exitCode: 0 };
