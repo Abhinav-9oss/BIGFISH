@@ -94,7 +94,7 @@ async function assertPublicHttpUrl(raw) {
   if (!["http:", "https:"].includes(url.protocol)) {
     throw Object.assign(new Error("UNSUPPORTED_URL_SCHEME"), { status: 400 });
   }
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (url.username || url.password || (url.port && !["80", "443"].includes(url.port))) {\n    throw Object.assign(new Error("URL_CREDENTIALS_OR_PORT_NOT_ALLOWED"), { status: 400 });\n  }\n  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")
       || host.endsWith(".internal") || host === "metadata.google.internal") {
     throw Object.assign(new Error("PRIVATE_NETWORK_TARGET_BLOCKED"), { status: 403 });
