@@ -201,3 +201,43 @@ test("closing the proxy destroys active CONNECT client and upstream sockets", as
     await proxy.close();
   }
 });
+
+
+test("CONNECT cancellation during DNS resolution never opens a late upstream socket", async () => {
+  for (const closeProxy of [false, true]) {
+    let releaseDns;
+    let markDnsStarted;
+    let connectCalls = 0;
+    const dnsStarted = new Promise((resolve) => { markDnsStarted = resolve; });
+    const pendingDns = new Promise((resolve) => { releaseDns = resolve; });
+    const proxy = await createPinnedEgressProxy({
+      resolver: async () => {
+        markDnsStarted();
+        return pendingDns;
+      },
+      connect: () => {
+        connectCalls += 1;
+        throw new Error("late upstream connection must not be opened");
+      },
+    });
+    const client = net.connect(Number(new URL(proxy.url).port), "127.0.0.1");
+    await once(client, "connect");
+    client.write("CONNECT cancel.example.test:443 HTTP/1.1\\r\\nHost: cancel.example.test:443\\r\\n\\r\\n");
+    await dnsStarted;
+
+    if (closeProxy) {
+      const clientClosed = once(client, "close");
+      await proxy.close();
+      await clientClosed;
+    } else {
+      const clientClosed = once(client, "close");
+      client.destroy();
+      await clientClosed;
+    }
+
+    releaseDns([{ address: "93.184.216.34", family: 4 }]);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(connectCalls, 0, closeProxy ? "proxy shutdown" : "client cancellation");
+    if (!closeProxy) await proxy.close();
+  }
+});
