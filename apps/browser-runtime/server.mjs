@@ -340,7 +340,8 @@ const cleanup = setInterval(() => {
 cleanup.unref();
 
 async function start() {
-  browser = await chromium.launch({ headless: true, chromiumSandbox: true, args: ["--disable-dev-shm-usage"] });
+  const testOnlyNoSandbox = process.env.NODE_ENV === "test" && process.env.BROWSER_RUNTIME_TEST_ALLOW_NO_SANDBOX === "1";
+  browser = await chromium.launch({ headless: true, chromiumSandbox: !testOnlyNoSandbox, args: ["--disable-dev-shm-usage"] });
   server.listen(PORT, "0.0.0.0", () => {
     console.log(JSON.stringify({ event: "bigfish.browser_runtime.started", port: PORT, maxSessions: MAX_SESSIONS }));
   });
