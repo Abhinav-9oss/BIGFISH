@@ -44,3 +44,22 @@ test("desktop wallpaper preference persists after reload", async ({ page }) => {
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
   await expect(page.locator(".nexus-pc")).toHaveClass(/nexus-wallpaper-violet/);
 });
+
+test("Code Studio worker cannot access network or the local workspace database", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).click();
+  await page.getByRole("textbox", { name: "Code editor" }).fill('console.log(typeof fetch, typeof indexedDB, typeof caches, typeof BroadcastChannel, typeof importScripts);');
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.locator(".nx-output")).toContainText("undefined undefined undefined undefined undefined", { timeout: 10000 });
+});
+
+test("Code Studio stops an infinite loop after its execution time limit", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).click();
+  await page.getByRole("textbox", { name: "Code editor" }).fill("while (true) {}");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.locator(".nx-output")).toContainText("Execution timed out after 3 seconds.", { timeout: 7000 });
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+});
