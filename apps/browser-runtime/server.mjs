@@ -306,10 +306,14 @@ async function getGetSearchTarget(page) {
     const candidates = Array.from(document.querySelectorAll(
       'input[type="search"],input[type="text"][name="q"],input[type="text"][name="query"],[role="searchbox"]',
     )).filter(visible);
-    const input = candidates.find((candidate) => !candidate.disabled && candidate.form);
-    if (!input || !input.form || input.form.method.toLowerCase() !== "get") return null;
+    const input = candidates.find((candidate) => {
+      const name = candidate.getAttribute("name");
+      return !candidate.disabled && !!candidate.form
+        && candidate.form.method.toLowerCase() === "get" && !!name && name.length <= 80;
+    });
+    if (!input || !input.form) return null;
     const name = input.getAttribute("name");
-    if (!name || name.length > 80) return null;
+    if (!name) return null;
     return { action: input.form.action || location.href, name };
   });
 }
