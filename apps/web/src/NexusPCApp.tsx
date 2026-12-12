@@ -132,6 +132,10 @@ export default function NexusPCApp() {
   const uploadFiles = async (event: ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files ?? []);
     try {
+      if (selected.length + files.length > 500) throw new Error("A workspace cannot contain more than 500 files.");
+      const existingBytes = files.reduce((total, file) => total + bytes(file.content), 0);
+      const selectedBytes = selected.reduce((total, file) => total + file.size, 0);
+      if (existingBytes + selectedBytes > 5_000_000) throw new Error("Workspace content cannot exceed 5 MB.");
       const selectedNames = new Set<string>();
       for (const file of selected) {
         const collision = files.some(item => item.path === file.name || item.path.startsWith(file.name + "/") || file.name.startsWith(item.path + "/"));
@@ -143,6 +147,8 @@ export default function NexusPCApp() {
         content: await file.text(),
         updatedAt: Date.now(),
       })));
+      const importedBytes = imported.reduce((total, file) => total + bytes(file.content), 0);
+      if (existingBytes + importedBytes > 5_000_000) throw new Error("Workspace content cannot exceed 5 MB.");
       await putFiles(imported);
       setFiles(current => [...current, ...imported].sort((a,b) => a.path.localeCompare(b.path)));
       setStatus("Imported files into local workspace");
