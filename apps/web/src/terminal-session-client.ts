@@ -13,10 +13,10 @@ function manifest(adapterType: "terminal" | "runtime", adapterVersion: string): 
 }
 
 async function request<T>(apiBase: string, token: string, path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(apiBase.replace(/\/+$/, "") + path, {
-    ...init,
-    headers: { Authorization: "Bearer " + token, ...(init?.body ? { "Content-Type": "application/json" } : {}), ...init?.headers },
-  });
+  const headers = new Headers(init?.headers);
+  headers.set("Authorization", "Bearer " + token);
+  if (init?.body) headers.set("Content-Type", "application/json");
+  const response = await fetch(apiBase.replace(/\/+$/, "") + path, { ...init, headers });
   const body = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : "CHECKPOINT_HOST_REQUEST_FAILED");
   return body as T;
