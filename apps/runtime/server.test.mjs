@@ -202,8 +202,9 @@ test("terminal and runtime checkpoints survive runtime process restart", async (
   let child = start();
   try {
     await waitReady(child);
-    const terminal = { sessionId: "terminal-1", workingDirectory: "/workspace", shell: "bash",
-      lastCommandId: "step-1", lastExitCode: 0, outputTail: "completed step one", interrupted: false };
+    const terminal = { sessionId: "terminal-1", workspaceId: "personal_test", workingDirectory: "/workspace", shell: "restricted",
+      lastCommandId: "step-1", lastExitCode: 0, outputTail: "completed step one",
+      commandHistory: [{commandId:"step-1",command:"echo completed",output:"completed step one",exitCode:0,completedAt:Date.now()}], interrupted: false };
     const savedTerminal = await fetch(baseUrl + "/v1/terminal/sessions/terminal-1/checkpoint", {
       method: "POST", headers, body: JSON.stringify(terminal),
     });
@@ -224,10 +225,11 @@ test("terminal and runtime checkpoints survive runtime process restart", async (
     const runtime = await runtimeResponse.json();
     assert.equal(runtime.status, "offline", "runtime must not pretend the old process survived");
     assert.deepEqual(runtime.queuedTaskIds, ["task-pending"], "queued tasks are deduplicated and restored");
-    const terminalResponse = await fetch(baseUrl + "/v1/terminal/sessions/terminal-1/checkpoint", { headers });
+    const terminalResponse = await fetch(baseUrl + "/v1/terminal/sessions/terminal-1/checkpoint?workspaceId=personal_test", { headers });
     const restored = await terminalResponse.json();
     assert.equal(restored.session.interrupted, true, "restored terminal sessions must be marked interrupted");
     assert.equal(restored.session.outputTail, "completed step one", "completed output is preserved");
+    assert.equal(restored.session.commandHistory.length, 1, "completed command history is restored");
     const listResponse = await fetch(baseUrl + "/v1/terminal/sessions", { headers });
     const list = await listResponse.json();
     assert.equal(list.sessions.length, 1, "repeated saves must not duplicate a session");
@@ -384,6 +386,18 @@ test("terminal WebSocket requires a signed one-use ticket and executes only rest
     const data = await sessions.json();
     assert.equal(data.sessions.length, 1);
     assert.match(data.sessions[0].outputTail, /echo realtime/);
+    const checkpointResponse=await fetch(baseUrl+"/v1/terminal/sessions/ws-session/checkpoint?workspaceId=personal_test",{headers});
+    assert.equal(checkpointResponse.status,200);
+    const checkpoint=await checkpointResponse.json();
+    assert.equal(checkpoint.session.interrupted,true,"terminal must be marked interrupted after host restart");
+    assert.equal(checkpoint.session.commandHistory.length,1,"completed WebSocket command history must survive restart");
+    const restoredSocket=await rawWebSocket(port,token,makeTicket(),origin);
+    assert.match(restoredSocket.statusLine,/101 Switching Protocols/);
+    const restoredReady=JSON.parse(await restoredSocket.nextMessage());
+    assert.equal(restoredReady.type,"ready");
+    assert.equal(restoredReady.interrupted,true,"reconnect must report the interrupted session");
+    assert.equal(restoredReady.commandHistory.length,1,"reconnect must return saved command history");
+    restoredSocket.close();
   } finally {
     child.kill("SIGTERM");
     await Promise.race([once(child, "exit"), delay(1000)]);
