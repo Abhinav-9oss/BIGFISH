@@ -14,6 +14,7 @@ const port = Number(process.env.BIGFISH_TEST_PORT || 8799);
 const baseUrl = `http://127.0.0.1:${port}`;
 const config = "apps/api/wrangler.toml";
 let server;
+let serverOutput = "";
 
 function run(command, args) {
   return new Promise((resolve, reject) => {
@@ -118,7 +119,6 @@ try {
     "--var", `WORKER_AGENT_TOKEN:${token}`,
     "--var", `WORKER_AGENT_WORKSPACE_ID:${workspaceId}`,
   ], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
-  let serverOutput = "";
   server.stdout.on("data", (chunk) => { serverOutput += chunk; });
   server.stderr.on("data", (chunk) => { serverOutput += chunk; });
   await waitForServer();
