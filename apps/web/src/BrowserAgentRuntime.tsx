@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Cpu, LoaderCircle, Play, ShieldCheck, Square } from "lucide-react";
+import { Cpu, LoaderCircle, Play, ShieldCheck, Square, RefreshCw } from "lucide-react";
+import { clearRuntimeCheckpoint, loadRuntimeCheckpoint, loadRuntimeSettings, markRuntimeInterrupted, saveRuntimeCheckpoint, saveRuntimeSettings } from "./runtime-persistence";
 
 type DeviceMode = "webgpu" | "wasm";
 type WorkerEvent =
@@ -23,6 +24,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   const claimRef = useRef<BrowserClaim | null>(null);
   const pollingRef = useRef(false);
   const runningRef = useRef(false);
+  const autoResumeStartedRef = useRef(false);
   const heartbeatRef = useRef<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
@@ -31,6 +33,8 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   const [error, setError] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
   const [webGpuAvailable] = useState(() => typeof navigator !== "undefined" && "gpu" in navigator);
+  const [autoResume, setAutoResume] = useState(false);
+  const [resumeDevice, setResumeDevice] = useState<DeviceMode>("webgpu");
 
   const apiPost = useCallback(async (path: string, body?: unknown) => {
     const response = await fetch(apiBase + path, {
@@ -53,6 +57,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     if (!claim) return;
     stopHeartbeat();
     claimRef.current = null;
+    clearRuntimeCheckpoint();
     setTaskTitle("");
     try {
       await apiPost("/v1/agent-os/runtime/fail", { taskId: claim.task.id, leaseToken: claim.leaseToken, errorCode: code });
@@ -97,12 +102,15 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
       } catch { /* lease expiry is the final recovery path */ }
     } finally {
       claimRef.current = null;
+      clearRuntimeCheckpoint();
       setTaskTitle("");
     }
   }, [apiPost]);
 
   const start = (device: DeviceMode) => {
     if (loading || ready || running) return;
+    setResumeDevice(device);
+    if (autoResume) saveRuntimeSettings({ autoResume: true, device });
     setLoading(true);
     setError("");
     setStatus(device === "webgpu" ? "Loading Qwen3 with WebGPU…" : "Loading Qwen3 with CPU / WASM…");
@@ -144,6 +152,12 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     worker.postMessage({ type: "load", device });
   };
 
+  const toggleAutoResume = () => {
+    const next = !autoResume;
+    setAutoResume(next);
+    saveRuntimeSettings({ autoResume: next, device: resumeDevice });
+  };
+
   const stop = async () => {
     runningRef.current = false;
     setRunning(false);
@@ -157,6 +171,25 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   };
 
   useEffect(() => {
+    const settings = loadRuntimeSettings();
+    const checkpoint = loadRuntimeCheckpoint();
+    const selectedDevice = settings.device === "webgpu" && !webGpuAvailable ? "wasm" : settings.device;
+    setAutoResume(settings.autoResume);
+    setResumeDevice(selectedDevice);
+    if (settings.autoResume && !autoResumeStartedRef.current) {
+      autoResumeStartedRef.current = true;
+      if (checkpoint) setStatus("Recovering previous task after restart…");
+      if (selectedDevice !== settings.device) saveRuntimeSettings({ autoResume: true, device: selectedDevice });
+      start(selectedDevice);
+    }
+    const onPageHide = () => markRuntimeInterrupted();
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  // Run once when this authenticated runtime mounts.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     if (!ready || !running) return;
     let cancelled = false;
     const poll = async () => {
@@ -167,6 +200,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
         const claim = data.claim as BrowserClaim | null;
         if (!claim) return;
         claimRef.current = claim;
+        saveRuntimeCheckpoint({ taskId: claim.task.id, title: claim.task.title, startedAt: new Date().toISOString(), state: "running" });
         setTaskTitle(claim.task.title);
         setStatus("Executing: " + claim.task.title);
         setError("");
@@ -233,11 +267,14 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
           </button>
           {webGpuAvailable && <button className="secondary" onClick={() => start("wasm")} disabled={loading}>Use CPU / WASM</button>}
         </> : <button className="secondary" onClick={() => void stop()}><Square size={13} /> Stop runtime</button>}
+        <button className="secondary" onClick={toggleAutoResume} title="Automatically start the local model after you reopen BIGFISH">
+          <RefreshCw size={13} /> Auto-resume {autoResume ? "On" : "Off"}
+        </button>
         <span className="browser-runtime-status">{status}</span>
       </div>
       {taskTitle && <div className="browser-runtime-task">Current task: <b>{taskTitle}</b></div>}
       {error && <div className="notice error-notice">{error}</div>}
-      <small><ShieldCheck size={12} /> Keep this BIGFISH tab open while tasks execute. Closing the tab stops local inference; queued tasks remain in D1 for the next runtime session.</small>
+      <small><ShieldCheck size={12} /> Auto-resume is opt-in. Closing the tab stops local inference; durable tasks recover through D1 lease expiry and bounded retry. Reopening BIGFISH starts the local model again when enabled.</small>
     </article>
   );
 }

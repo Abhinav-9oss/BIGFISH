@@ -48,6 +48,10 @@ The health response must include `{ "ready": true, "modelIds": ["..."] }`. The c
 
 No external or paid model provider is used as a fallback. Until a self-hosted runtime is available and configured, tasks remain safely queued. BIGFISH's Cloudflare infrastructure still has plan-specific usage limits; this design does not promise unlimited compute or hosting.
 
+## Chromebook runtime recovery
+
+The Agent OS browser runtime supports opt-in auto-resume. It stores only the selected runtime mode, the auto-resume preference and a small interruption marker in browser-local storage. Task inputs, results, events and retry state remain in authenticated D1 storage. When a tab or device stops, local inference stops; the D1 task lease expires and the existing bounded retry flow makes interrupted work eligible again. After the user returns and authenticates, BIGFISH can automatically reload the local model and resume queue processing. This is not background execution while the Chromebook is powered off. See `docs/architecture/chromebook-runtime-resume.md`.
+
 ## Development
 
 Requirements: Node.js 20+ and npm 10+.
