@@ -368,7 +368,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     const payload = await verifyTerminalTicket(ticket, env.TERMINAL_TICKET_SECRET);
     if (!payload || payload.origin !== corsOrigin) return json({ error: "TERMINAL_TICKET_INVALID_OR_EXPIRED" }, 401, corsOrigin);
     const upstreamHeaders = new Headers(request.headers);
-    upstreamHeaders.set("Authorization", "Bearer " + env.LOCAL_RUNTIME_TOKEN);
+    upstreamHeaders.delete("Authorization");
     upstreamHeaders.set("X-BIGFISH-Terminal-Ticket", ticket);
     const target = env.LOCAL_RUNTIME_URL.replace(/\/+$/, "") + "/v1/terminal/ws";
     try {
