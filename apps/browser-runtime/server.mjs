@@ -1,6 +1,7 @@
 import http from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { isPublicAddress } from "./egress-proxy.mjs";
 import { chromium } from "playwright";
 import { closeBrowser, connectBrowser, getBrowserProviderConfig } from "./browser-provider.mjs";
