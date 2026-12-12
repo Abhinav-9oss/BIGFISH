@@ -273,7 +273,7 @@ test("file and folder name collisions cannot remove unrelated root files", async
   await expect(page.getByRole("button", { name: "assets" })).toBeVisible();
 });
 
-test("deployed preview serves isolated CSP headers and executes worker code", async ({ page }) => {
+test("deployed preview serves isolated CSP headers and executes sandboxed worker code", async ({ page }) => {
   const previewUrl = process.env.NEXUS_PREVIEW_URL;
   test.skip(!previewUrl, "Run this check only after the Pages preview is deployed.");
 
@@ -298,6 +298,7 @@ test("deployed preview serves isolated CSP headers and executes worker code", as
   expect(executorCsp).toContain("connect-src 'none'");
   expect(executorCsp).toContain("frame-ancestors 'self'");
   expect(executorCsp).toContain("navigate-to 'none'");
+  expect(executorCsp).toContain("worker-src blob:");
   expect(executorHeaders["x-content-type-options"]).toBe("nosniff");
 
   await page.setViewportSize({ width: 1365, height: 768 });
