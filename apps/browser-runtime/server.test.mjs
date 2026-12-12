@@ -26,7 +26,7 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
   await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
 
   const runtimeFile = fileURLToPath(new URL("./server.mjs", import.meta.url));
-  const child = spawn(process.execPath, [runtimeFile], {
+  let childStderr = "";\n  const child = spawn(process.execPath, [runtimeFile], {
     env: {
       ...process.env,
       PORT: String(port),
@@ -45,7 +45,7 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
   try {
     let ready = false;
     for (let attempt = 0; attempt < 100; attempt += 1) {
-      if (child.exitCode !== null) throw new Error("Browser runtime exited before readiness");
+      if (child.exitCode !== null) throw new Error("Browser runtime exited before readiness: " + childStderr);
       try {
         const response = await fetch(baseUrl + "/health", { headers });
         if (response.ok) { ready = true; break; }
