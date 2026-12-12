@@ -22,6 +22,7 @@ export default function NexusPCApp() {
   const [startOpen, setStartOpen] = useState(false);
   const [selectedPath, setSelectedPath] = useState("hello.js");
   const [source, setSource] = useState('console.log("Hello from NEXUS!");');
+  const draftsRef = useRef<Record<string, string>>({});
   const [output, setOutput] = useState<string[]>(["NEXUS local JavaScript worker ready."]);
   const [running, setRunning] = useState(false);
   const [status, setStatus] = useState("Starting local workspace…");
@@ -39,9 +40,10 @@ export default function NexusPCApp() {
       if (!alive) return;
       setFiles(savedFiles);
       setSettings(savedSettings);
-      setWindows(savedSettings.windows.map((id, index) => ({ id: id as AppId, minimized: false, maximized: false, z: 10 + index })));
+      setWindows(savedSettings.windows.map((item, index) => ({ ...item, z: 10 + index })));
       zRef.current = 10 + savedSettings.windows.length;
       const first = savedFiles.find(file => file.path.endsWith(".js")) ?? savedFiles[0];
+      draftsRef.current = {};
       if (first) { setSelectedPath(first.path); setSource(first.content); }
       setStatus("Local workspace ready · IndexedDB");
     }).catch(reason => { if (alive) { setError(reason instanceof Error ? reason.message : "Could not open local storage."); setStatus("Storage unavailable"); } });
@@ -83,13 +85,13 @@ export default function NexusPCApp() {
     if (entered === null) return;
     const name = entered.trim();
     const markerPath = name + "/nexus-folder-marker.txt";
-    if (!validPath(markerPath) || files.some(file => file.path === markerPath || file.path.startsWith(name + "/"))) { setError("Choose a valid, unused folder name."); return; }
+    if (!validPath(markerPath) || files.some(file => file.path === name || file.path === markerPath || file.path.startsWith(name + "/") || name.startsWith(file.path + "/"))) { setError("Choose a valid, unused folder name."); return; }
     await updateFile(markerPath, "");
     setStatus("Folder created locally");
   };
   const removeFolder = async (folder: string) => {
     if (!window.confirm("Delete folder " + folder + " and all its files?")) return;
-    const removed = files.filter(file => file.path === folder || file.path.startsWith(folder + "/"));
+    const removed = files.filter(file => file.path.startsWith(folder + "/"));
     for (const file of removed) await deleteFile(file.path);
     setFiles(current => current.filter(file => !removed.some(item => item.path === file.path)));
     setStatus("Folder deleted locally");
@@ -109,16 +111,16 @@ export default function NexusPCApp() {
     if (!validPath(path) || files.some(item => item.path === path)) { setError("Choose a valid, unused file path."); return; }
     await updateFile(path, file.content); await deleteFile(file.path);
     setFiles(current => current.filter(item => item.path !== file.path));
-    if (selectedPath === file.path) setSelectedPath(path);
+    if (selectedPath === file.path) { setSelectedPath(path); if (draftsRef.current[file.path] !== undefined) { draftsRef.current[path] = draftsRef.current[file.path]; delete draftsRef.current[file.path]; } }
   };
   const removeFile = async (path: string) => {
     if (!window.confirm("Delete " + path + " from this browser?")) return;
     await deleteFile(path);
     const next = files.filter(file => file.path !== path); setFiles(next);
-    if (selectedPath === path) { const nextFile = next[0]; setSelectedPath(nextFile?.path ?? ""); setSource(nextFile?.content ?? ""); }
+    if (selectedPath === path) { const nextFile = next[0]; setSelectedPath(nextFile?.path ?? ""); setSource(nextFile ? (draftsRef.current[nextFile.path] ?? nextFile.content) : ""); }
     setStatus("File deleted locally");
   };
-  const chooseFile = (file: NexusFile) => { setSelectedPath(file.path); setSource(file.content); openApp("code"); };
+  const chooseFile = (file: NexusFile) => { setSelectedPath(file.path); setSource(draftsRef.current[file.path] ?? file.content); openApp("code"); };
   const uploadFiles = async (event: ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files ?? []);
     try {
@@ -156,6 +158,7 @@ export default function NexusPCApp() {
     setStatus("Saving changes…");
     try {
       await updateFile(selectedPath, source);
+      delete draftsRef.current[selectedPath];
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save this file.");
       setStatus("Save failed");
@@ -233,7 +236,7 @@ export default function NexusPCApp() {
           <div className="nx-window-title"><span><Icon size={15}/>{info.title}</span><div><button aria-label="Minimize" onClick={() => minimizeApp(item.id)}><Minus size={14}/></button><button aria-label="Maximize" onClick={() => setWindows(current => current.map(w => w.id === item.id ? { ...w, maximized: !w.maximized } : w))}><Maximize2 size={13}/></button><button aria-label="Close" onClick={() => closeApp(item.id)}><X size={15}/></button></div></div>
           <div className="nx-window-body">
             {item.id === "files" && <div className="nx-files"><div className="nx-toolbar"><button onClick={createFile}><FilePlus2 size={14}/> New file</button><button onClick={createFolder}><FolderPlus size={14}/> New folder</button><button onClick={() => fileInputRef.current?.click()}><Upload size={14}/> Import files</button><input ref={fileInputRef} hidden type="file" multiple onChange={uploadFiles}/><span>{files.length} files · {(used/1024).toFixed(1)} KB</span></div>{error && <p className="nx-error">{error}</p>}<div className="nx-file-list">{folders.map(folder => <div className="nx-file-row" key={folder}><Folder size={17}/><b>{folder}/</b><button title={"Delete folder " + folder} onClick={() => void removeFolder(folder)}><Trash2 size={14}/></button></div>)}{files.filter(file => !file.path.endsWith("/nexus-folder-marker.txt")).map(file => <div className="nx-file-row" key={file.path}><FileText size={17}/><button className="nx-file-name" onClick={() => chooseFile(file)}>{file.path}</button><small>{bytes(file.content)} B</small><button title="Open in Code Studio" onClick={() => chooseFile(file)}><Code2 size={14}/></button><button title="Download" onClick={() => downloadFile(file)}><Download size={14}/></button><button title="Rename" onClick={() => void renameFile(file)}><Save size={14}/></button><button title="Delete" onClick={() => void removeFile(file.path)}><Trash2 size={14}/></button></div>)}</div><p className="nx-hint">Files stay in this browser profile. Clearing browser site data can remove them; export a backup to keep a copy.</p></div>}
-            {item.id === "code" && <div className="nx-code"><div className="nx-code-toolbar"><select aria-label="Choose source file" value={selectedPath} onChange={event => { const file = files.find(f => f.path === event.target.value); if (file) { setSelectedPath(file.path); setSource(file.content); } }}><option value="" disabled>Select a file</option>{files.map(file => <option key={file.path} value={file.path}>{file.path}</option>)}</select><button onClick={() => void saveEditor()}><Save size={14}/> Save</button><button onClick={runCode} disabled={running}><Play size={14}/> Run</button><button onClick={stopExecution} disabled={!running}><Square size={13}/> Stop</button></div><textarea aria-label="Code editor" spellCheck={false} value={source} onChange={event => setSource(event.target.value)}/><div className="nx-output-head">OUTPUT <span>{running ? "RUNNING" : "BROWSER WORKER"}</span></div><pre className="nx-output">{output.join("\n")}</pre><p className="nx-hint">JavaScript only · opaque-origin sandbox · 3-second limit · no workspace storage or network access. This is not a Linux terminal.</p></div>}
+            {item.id === "code" && <div className="nx-code"><div className="nx-code-toolbar"><select aria-label="Choose source file" value={selectedPath} onChange={event => { const file = files.find(f => f.path === event.target.value); if (file) { setSelectedPath(file.path); setSource(draftsRef.current[file.path] ?? file.content); } }}><option value="" disabled>Select a file</option>{files.map(file => <option key={file.path} value={file.path}>{file.path}</option>)}</select><button onClick={() => void saveEditor()}><Save size={14}/> Save</button><button onClick={runCode} disabled={running}><Play size={14}/> Run</button><button onClick={stopExecution} disabled={!running}><Square size={13}/> Stop</button></div><textarea aria-label="Code editor" spellCheck={false} value={source} onChange={event => { const value = event.target.value; setSource(value); if (selectedPath) draftsRef.current[selectedPath] = value; }}/><div className="nx-output-head">OUTPUT <span>{running ? "RUNNING" : "BROWSER WORKER"}</span></div><pre className="nx-output">{output.join("\n")}</pre><p className="nx-hint">JavaScript only · opaque-origin sandbox · 3-second limit · no workspace storage or network access. This is not a Linux terminal.</p></div>}
             {item.id === "settings" && <div className="nx-settings"><h2>Desktop settings</h2><p>Personalize your local NEXUS desktop.</p><label>Wallpaper</label><div className="nx-wallpapers">{(["aurora","violet","ocean","sunset"] as const).map(wallpaper => <button key={wallpaper} className={"nx-wallpaper-choice nx-wallpaper-" + wallpaper + (settings.wallpaper === wallpaper ? " selected" : "")} onClick={() => setSettings(current => ({ ...current, wallpaper }))}>{wallpaper}</button>)}</div><h3>Workspace backup</h3><p>Export your files as JSON or restore a previously exported NEXUS backup.</p><div className="nx-backup-actions"><button onClick={exportBackup}><Download size={15}/> Export backup</button><button onClick={() => importInputRef.current?.click()}><Upload size={15}/> Import backup</button><input ref={importInputRef} hidden type="file" accept="application/json,.json" onChange={importBackup}/></div>{error && <p className="nx-error">{error}</p>}</div>}
             {item.id === "system" && <div className="nx-system"><div className="nx-system-icon"><HardDrive size={28}/></div><h2>NEXUS PC</h2><p>Independent local browser desktop</p><dl><div><dt>Authentication</dt><dd>Not required</dd></div><div><dt>Cloud dependency</dt><dd>None</dd></div><div><dt>File storage</dt><dd>IndexedDB · local browser</dd></div><div><dt>Code runtime</dt><dd>Opaque-origin sandboxed frame</dd></div><div><dt>Workspace files</dt><dd>{files.length}</dd></div><div><dt>Stored content</dt><dd>{used.toLocaleString()} bytes</dd></div><div><dt>Browser</dt><dd>{navigator.userAgent.includes("Chrome") ? "Chromium-based" : "Web browser"}</dd></div></dl><p className="nx-hint">NEXUS runs inside the browser sandbox. It does not provide a native operating system, Linux VM, or unrestricted terminal.</p></div>}
           </div>
