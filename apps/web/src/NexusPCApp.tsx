@@ -193,8 +193,8 @@ export default function NexusPCApp() {
       if (type === "ready") return;
       if (!["log", "warn", "console_error", "fatal", "done"].includes(type)) return;
       const line = typeof data.value === "string" ? data.value.slice(0, 2000) : "";
-      if (type !== "done") setOutput(current => [...current, line].slice(-80));
-      if (type === "fatal" || type === "done") finish(type === "fatal" ? line : undefined);
+      setOutput(current => [...current, line].slice(-80));
+      if (type === "fatal" || type === "done") finish();
     };
     channel.port1.onmessageerror = () => finish("Worker returned an unreadable message.");
     worker.onerror = event => finish(event.message || "Worker execution failed.");
