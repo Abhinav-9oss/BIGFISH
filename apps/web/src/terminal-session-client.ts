@@ -19,7 +19,7 @@ async function request<T>(apiBase: string, token: string, path: string, init?: R
   const response = await fetch(apiBase.replace(/\/+$/, "") + path, { ...init, headers });
   const body = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : "CHECKPOINT_HOST_REQUEST_FAILED");
-  return body as T;
+  return body as unknown as T;
 }
 
 export async function saveTerminalSession(
