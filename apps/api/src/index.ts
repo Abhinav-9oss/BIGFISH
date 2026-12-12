@@ -149,7 +149,7 @@ type TerminalTicketPayload = {
 function encodeBase64Url(value: Uint8Array): string {
   let binary = "";
   for (const byte of value) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
 }
 
 async function signTerminalTicket(payload: TerminalTicketPayload, secret: string): Promise<string> {
