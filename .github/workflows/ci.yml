@@ -62,15 +62,55 @@ jobs:
           for name in ["0001_initial.sql", "0002_global_chat.sql", "0002_memory_governance.sql",
                        "0003_usage_budgets_and_reservations.sql", "0004_task_execution_state.sql"]:
               db.executescript((legacy / name).read_text())
-          production_migration = Path("apps/api/agent-os-migrations/0001_agent_os_execution.sql")
-          db.executescript(production_migration.read_text())
+          production_migration_dir = Path("apps/api/agent-os-migrations")
+          for production_migration in sorted(production_migration_dir.glob("*.sql")):
+              db.executescript(production_migration.read_text())
+              print(f"Applied production migration {production_migration.name}")
           columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
           assert {"parent_task_id", "delegated_by_agent_id", "delegation_depth",
                   "delegation_key", "schedule_id"} <= columns
           tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-          assert {"agent_schedules", "agent_runtime_heartbeats"} <= tables
+          assert {"agent_schedules", "agent_runtime_heartbeats", "compute_nodes", "compute_usage_daily"} <= tables
           assert db.execute("PRAGMA foreign_key_check").fetchall() == []
           print("Validated isolated production migration against the existing BIGFISH baseline")
+          PY
+      - name: Test shared daily compute quota atomicity
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          db = sqlite3.connect(":memory:")
+          db.execute("PRAGMA foreign_keys = ON")
+          legacy = Path("apps/api/migrations")
+          for name in ["0001_initial.sql", "0002_global_chat.sql", "0002_memory_governance.sql",
+                       "0003_usage_budgets_and_reservations.sql", "0004_task_execution_state.sql"]:
+              db.executescript((legacy / name).read_text())
+          for migration in sorted(Path("apps/api/agent-os-migrations").glob("*.sql")):
+              db.executescript(migration.read_text())
+          db.execute("INSERT INTO workspaces (id,name) VALUES ('quota-workspace','Quota test')")
+          reserve = """
+            INSERT INTO compute_usage_daily (workspace_id,usage_date,tasks_started) VALUES (?,?,1)
+            ON CONFLICT(workspace_id,usage_date) DO UPDATE
+            SET tasks_started=tasks_started+1
+            WHERE tasks_started < ?
+          """
+          for _ in range(50):
+              changed = db.execute(reserve, ("quota-workspace","2026-12-12",50)).rowcount
+              assert changed == 1, "A task should reserve one available slot"
+          blocked = db.execute(reserve, ("quota-workspace","2026-12-12",50)).rowcount
+          assert blocked == 0, "The 51st task must be rejected at the hard limit"
+          count = db.execute(
+              "SELECT tasks_started FROM compute_usage_daily WHERE workspace_id=? AND usage_date=?",
+              ("quota-workspace","2026-12-12")
+          ).fetchone()[0]
+          assert count == 50, f"Expected exactly 50 reservations, got {count}"
+          db.execute(
+              "UPDATE compute_usage_daily SET tasks_started=MAX(0,tasks_started-1) WHERE workspace_id=? AND usage_date=?",
+              ("quota-workspace","2026-12-12")
+          )
+          retry = db.execute(reserve, ("quota-workspace","2026-12-12",50)).rowcount
+          assert retry == 1, "A rolled-back reservation must release one slot"
+          print("Shared daily quota enforces a hard limit and supports safe reservation rollback")
           PY
       - name: Smoke test deployed API and AUTHCORE
         run: |

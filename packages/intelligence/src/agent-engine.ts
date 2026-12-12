@@ -30,7 +30,7 @@ export interface AgentRepository {
 }
 
 export interface TaskExecutionStore {
-  claimNext(workspaceId: string, workerId: string, leaseSeconds?: number): Promise<ExecutableTask | null>;
+  claimNext(workspaceId: string, workerId: string, leaseSeconds?: number, maxConcurrentTasks?: number): Promise<ExecutableTask | null>;
   complete(task: ExecutableTask, result: unknown): Promise<boolean>;
   fail(task: ExecutableTask, errorCode: string): Promise<"retry_scheduled" | "failed" | "lease_lost">;
   createDelegated(parent: ExecutableTask, agentId: string, title: string, instructions: string, delegationKey: string): Promise<string | null>;
@@ -60,8 +60,16 @@ export class AgentExecutionEngine {
     private readonly models: AgentModelExecutor,
   ) {}
 
-  async executeNext(workspaceId: string, workerId: string): Promise<AgentExecutionOutcome> {
-    const task = await this.tasks.claimNext(workspaceId, workerId);
+  async executeNext(
+    workspaceId: string,
+    workerId: string,
+    limits: { maxInputChars?: number; maxInputTokens?: number; maxOutputTokens?: number; maxConcurrentTasks?: number } = {},
+  ): Promise<AgentExecutionOutcome> {
+    const maxInputChars = Math.max(1000, Math.min(8000, Math.floor(limits.maxInputChars ?? 8000)));
+    const maxInputTokens = Math.max(1000, Math.min(6000, Math.floor(limits.maxInputTokens ?? 6000)));
+    const maxOutputTokens = Math.max(128, Math.min(1200, Math.floor(limits.maxOutputTokens ?? 1200)));
+    const maxConcurrentTasks = Math.max(1, Math.min(4, Math.floor(limits.maxConcurrentTasks ?? 1)));
+    const task = await this.tasks.claimNext(workspaceId, workerId, 90, maxConcurrentTasks);
     if (!task) return { status: "idle" };
 
     if (!task.agent_id) return this.fail(task, "AGENT_REQUIRED");
@@ -77,7 +85,7 @@ export class AgentExecutionEngine {
       return this.fail(task, "TASK_INPUT_INVALID");
     }
     const instructions = typeof input.instructions === "string" ? input.instructions : JSON.stringify(input);
-    if (instructions.length > 8000) return this.fail(task, "TASK_INPUT_TOO_LARGE");
+    if (instructions.length > maxInputChars) return this.fail(task, "TASK_INPUT_TOO_LARGE");
 
     const messages: IntelligenceMessage[] = [
       {
@@ -110,7 +118,7 @@ export class AgentExecutionEngine {
         messages,
         taskType: "agent",
         preferredMode: "automatic",
-      }, 6000, 1200);
+      }, maxInputTokens, maxOutputTokens);
       let content = result.content;
       let delegationRequests: Array<{agentId?:unknown;title?:unknown;instructions?:unknown}> = [];
       try {

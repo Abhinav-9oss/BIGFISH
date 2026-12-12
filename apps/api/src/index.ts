@@ -10,6 +10,8 @@ interface Env {
   LOCAL_RUNTIME_URL?: string;
   LOCAL_RUNTIME_TOKEN?: string;
   LOCAL_MODEL_ID?: string;
+  COMMUNITY_COMPUTE_ENABLED?: string;
+  COMPUTE_MAX_DAILY_TASKS?: string;
 }
 
 interface AuthClaims {
@@ -32,6 +34,20 @@ let jwksCache: { keys: AuthJwk[]; expiresAt: number } | null = null;
 
 const allowedOrigins = (env: Env) =>
   (env.ALLOWED_ORIGINS ?? "http://localhost:5173").split(",").map((value) => value.trim()).filter(Boolean);
+
+function isAllowedOrigin(origin: string, env: Env): boolean {
+  if (allowedOrigins(env).includes(origin)) return true;
+  try {
+    const parsed = new URL(origin);
+    // Cloudflare Pages branch/deployment previews for this project use
+    // subdomains of bigfish-web.pages.dev. Do not allow arbitrary origins.
+    return parsed.protocol === "https:"
+      && parsed.hostname.endsWith(".bigfish-web.pages.dev")
+      && parsed.hostname.length > "bigfish-web.pages.dev".length;
+  } catch {
+    return false;
+  }
+}
 
 const responseHeaders = (origin?: string | null) => {
   const headers = new Headers({
@@ -170,8 +186,7 @@ type ChatMessageRow = { id: string; user_id: string; display_name: string; body:
 async function fetchHandler(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const requestOrigin = request.headers.get("Origin");
-  const allowed = allowedOrigins(env);
-  const corsOrigin = requestOrigin && allowed.includes(requestOrigin) ? requestOrigin : null;
+  const corsOrigin = requestOrigin && isAllowedOrigin(requestOrigin, env) ? requestOrigin : null;
 
   if (requestOrigin && !corsOrigin) return json({ error: "ORIGIN_NOT_ALLOWED" }, 403);
   if (request.method === "OPTIONS") {
@@ -725,6 +740,92 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
   }
 
+  if (url.pathname === "/v1/compute/nodes" && request.method === "GET") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    try {
+      const rows = await env.DB.prepare(
+        "SELECT id,owner_id,node_type,status,capabilities_json,volunteer_consent,sandbox_verified,last_seen_at FROM compute_nodes WHERE workspace_id=? AND status!='revoked' ORDER BY last_seen_at DESC LIMIT 50",
+      ).bind(session.membership.workspace_id).all<{
+        id:string;owner_id:string;node_type:string;status:string;capabilities_json:string;
+        volunteer_consent:number;sandbox_verified:number;last_seen_at:string;
+      }>();
+      const nodes = (rows.results ?? []).map((node) => {
+        let capabilities: Record<string, unknown> = {};
+        try { capabilities = JSON.parse(node.capabilities_json) as Record<string, unknown>; } catch { /* malformed metadata is not trusted */ }
+        const fresh = Date.parse(node.last_seen_at) > Date.now() - 120000;
+        return {
+          id: node.id, ownerId: node.owner_id, type: node.node_type,
+          state: node.status === "paused" ? "paused" : fresh && node.status === "online" ? "online" : "offline",
+          capabilities, volunteerConsent: node.volunteer_consent === 1,
+          sandboxVerified: node.sandbox_verified === 1, lastSeenAt: node.last_seen_at,
+        };
+      });
+      return json({ nodes, communityComputeEnabled: env.COMMUNITY_COMPUTE_ENABLED === "true" }, 200, corsOrigin);
+    } catch { return json({ error: "COMPUTE_NODE_LIST_UNAVAILABLE" }, 503, corsOrigin); }
+  }
+
+  if (url.pathname === "/v1/compute/nodes/register" && request.method === "POST") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    if (session.membership.role !== "owner" && session.membership.role !== "admin") return json({ error: "FORBIDDEN" }, 403, corsOrigin);
+    let body: Record<string, unknown>;
+    try { body = await request.json() as Record<string, unknown>; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    const nodeId = typeof body.nodeId === "string" ? body.nodeId : "";
+    const nodeType = body.nodeType;
+    if (!/^[a-z0-9-]{12,80}$/i.test(nodeId) || !["browser","native","volunteer"].includes(String(nodeType))) {
+      return json({ error: "INVALID_COMPUTE_NODE" }, 400, corsOrigin);
+    }
+    if (nodeType === "volunteer" && env.COMMUNITY_COMPUTE_ENABLED !== "true") {
+      return json({ error: "COMMUNITY_COMPUTE_DISABLED" }, 403, corsOrigin);
+    }
+    if (nodeType === "volunteer" && body.volunteerConsent !== true) {
+      return json({ error: "VOLUNTEER_CONSENT_REQUIRED" }, 400, corsOrigin);
+    }
+    const raw = body.capabilities && typeof body.capabilities === "object" && !Array.isArray(body.capabilities)
+      ? body.capabilities as Record<string, unknown> : {};
+    const allowedClasses = ["private_local","volunteer_safe","public_batch"];
+    let taskClasses = Array.isArray(raw.taskClasses)
+      ? raw.taskClasses.filter((value): value is string => typeof value === "string" && allowedClasses.includes(value)).slice(0,3)
+      : [];
+    if (nodeType === "volunteer") taskClasses = taskClasses.filter((value) => value !== "private_local");
+    const modelIds = Array.isArray(raw.modelIds)
+      ? raw.modelIds.filter((value): value is string => typeof value === "string" && /^[a-z0-9._:/-]{1,120}$/i.test(value)).slice(0,10)
+      : [];
+    const capabilities = {
+      taskClasses, modelIds,
+      webgpu: raw.webgpu === true, wasm: raw.wasm === true,
+      memoryMb: Number.isFinite(raw.memoryMb) ? Math.max(0,Math.min(65536,Math.floor(Number(raw.memoryMb)))) : 0,
+      concurrency: Number.isFinite(raw.concurrency) ? Math.max(1,Math.min(4,Math.floor(Number(raw.concurrency)))) : 1,
+      ...(typeof raw.sandboxVersion === "string" ? { sandboxVersion: raw.sandboxVersion.slice(0,40) } : {}),
+    };
+    try {
+      await env.DB.prepare(
+        "INSERT INTO compute_nodes (id,workspace_id,owner_id,node_type,status,capabilities_json,volunteer_consent,sandbox_verified,last_seen_at) VALUES (?,?,?,?, 'online',?,?,0,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET status='online',capabilities_json=excluded.capabilities_json,volunteer_consent=excluded.volunteer_consent,last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE compute_nodes.workspace_id=excluded.workspace_id AND compute_nodes.owner_id=excluded.owner_id AND compute_nodes.status!='revoked'",
+      ).bind(nodeId,session.membership.workspace_id,session.membership.id,nodeType,JSON.stringify(capabilities),nodeType === "volunteer" ? 1 : 0).run();
+      const saved = await env.DB.prepare("SELECT id FROM compute_nodes WHERE id=? AND workspace_id=? AND owner_id=? AND status='online'").bind(nodeId,session.membership.workspace_id,session.membership.id).first();
+      if (!saved) return json({ error: "COMPUTE_NODE_ID_CONFLICT" }, 409, corsOrigin);
+      return json({ nodeId, state: "online", volunteerEnabled: nodeType === "volunteer" && env.COMMUNITY_COMPUTE_ENABLED === "true", sandboxVerified: false }, 201, corsOrigin);
+    } catch { return json({ error: "COMPUTE_NODE_REGISTER_FAILED" }, 503, corsOrigin); }
+  }
+
+  const computeNodeAction = url.pathname.match(/^\/v1\/compute\/nodes\/([^/]+)\/(heartbeat|pause|revoke)$/);
+  if (computeNodeAction && request.method === "POST") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    const nodeId = decodeURIComponent(computeNodeAction[1]);
+    const action = computeNodeAction[2];
+    const nextState = action === "pause" ? "paused" : action === "revoke" ? "revoked" : "online";
+    const result = await env.DB.prepare(
+      "UPDATE compute_nodes SET status=?,last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=? AND owner_id=? AND status!='revoked'",
+    ).bind(nextState,nodeId,session.membership.workspace_id,session.membership.id).run();
+    if (result.meta.changes !== 1) return json({ error: "COMPUTE_NODE_NOT_FOUND" }, 404, corsOrigin);
+    return json({ nodeId, state: nextState }, 200, corsOrigin);
+  }
+
   const browserRuntimeRoute = url.pathname.match(/^\/v1\/agent-os\/runtime\/(claim|heartbeat|complete|fail)$/);
   if (browserRuntimeRoute && request.method === "POST") {
     let session;
@@ -737,18 +838,46 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
     const action = browserRuntimeRoute[1];
     let body: Record<string, unknown> = {};
-    if (action !== "claim") {
-      try {
-        const parsed = await request.json() as unknown;
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "INVALID_JSON" }, 400, corsOrigin);
-        body = parsed as Record<string, unknown>;
-      } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
-    }
+    try {
+      const parsed = await request.json() as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "INVALID_JSON" }, 400, corsOrigin);
+      body = parsed as Record<string, unknown>;
+    } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
     if (action === "claim") {
+      const nodeId = typeof body.nodeId === "string" ? body.nodeId : "";
+      if (!/^[a-z0-9-]{12,80}$/i.test(nodeId)) return json({ error: "COMPUTE_NODE_REQUIRED" }, 400, corsOrigin);
+      const configuredDailyLimit = Number(env.COMPUTE_MAX_DAILY_TASKS ?? "50");
+      const dailyTaskLimit = Number.isFinite(configuredDailyLimit)
+        ? Math.max(1, Math.min(500, Math.floor(configuredDailyLimit)))
+        : 50;
+      const usageDate = new Date().toISOString().slice(0, 10);
+      let quotaReserved = false;
       try {
-        const claim = await claimBrowserTask(env.DB, session.membership.workspace_id, session.membership.id);
-        return json({ claim }, 200, corsOrigin);
-      } catch { return json({ error: "TASK_CLAIM_FAILED" }, 503, corsOrigin); }
+        const reservation = await env.DB.prepare(
+          "INSERT INTO compute_usage_daily (workspace_id,usage_date,tasks_started) VALUES (?,?,1) " +
+          "ON CONFLICT(workspace_id,usage_date) DO UPDATE SET tasks_started=tasks_started+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
+          "WHERE tasks_started < ?",
+        ).bind(session.membership.workspace_id, usageDate, dailyTaskLimit).run();
+        if (reservation.meta.changes !== 1) {
+          return json({ error: "COMPUTE_DAILY_QUOTA_EXCEEDED", dailyLimit: dailyTaskLimit }, 429, corsOrigin);
+        }
+        quotaReserved = true;
+        const claim = await claimBrowserTask(env.DB, session.membership.workspace_id, session.membership.id, nodeId);
+        if (!claim) {
+          await env.DB.prepare(
+            "UPDATE compute_usage_daily SET tasks_started=MAX(0,tasks_started-1),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE workspace_id=? AND usage_date=?",
+          ).bind(session.membership.workspace_id, usageDate).run();
+          quotaReserved = false;
+        }
+        return json({ claim, dailyLimit: dailyTaskLimit }, 200, corsOrigin);
+      } catch {
+        if (quotaReserved) {
+          await env.DB.prepare(
+            "UPDATE compute_usage_daily SET tasks_started=MAX(0,tasks_started-1),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE workspace_id=? AND usage_date=?",
+          ).bind(session.membership.workspace_id, usageDate).run().catch(() => undefined);
+        }
+        return json({ error: "TASK_CLAIM_FAILED" }, 503, corsOrigin);
+      }
     }
     const taskId = typeof body.taskId === "string" ? body.taskId : "";
     const leaseToken = typeof body.leaseToken === "string" ? body.leaseToken : "";
