@@ -10,8 +10,13 @@ const MAX_BODY_BYTES = 64 * 1024;
 const configuredSessions = Number(process.env.BROWSER_MAX_SESSIONS || 2);\nconst MAX_SESSIONS = Number.isFinite(configuredSessions) ? Math.max(1, Math.min(4, Math.floor(configuredSessions))) : 2;
 const SESSION_TTL_MS = Math.max(60_000, Math.min(15 * 60_000, Number(process.env.BROWSER_SESSION_TTL_MS || 600_000)));
 const NAVIGATION_TIMEOUT_MS = 15_000;
-const MAX_TEXT_CHARS = 24_000;
+const MAX_TEXT_CHARS = 16_000;
+const MAX_SNAPSHOT_BYTES = 64_000;
+const PAGE_INSPECTION_TIMEOUT_MS = 5_000;
+const configuredLifetime = Number(process.env.BROWSER_SESSION_MAX_LIFETIME_MS || 900_000);
+const SESSION_MAX_LIFETIME_MS = Number.isFinite(configuredLifetime) ? Math.max(1_000, Math.min(900_000, configuredLifetime)) : 900_000;
 const sessions = new Map();
+let reservedSessions = 0;
 let browser;
 
 if (TOKEN.length < 32) {
@@ -32,16 +37,9 @@ function send(res, status, body) {
 function authorized(req) {
   const header = req.headers.authorization || "";
   const supplied = header.startsWith("Bearer ") ? header.slice(7) : "";
-  if (supplied.length !== TOKEN.length) return false;
-  return Buffer.from(supplied).length === Buffer.from(TOKEN).length
-    && (awaitlessEqual(supplied, TOKEN));
-}
-
-function awaitlessEqual(a, b) {
-  // Compare fixed-length UTF-8 buffers without leaking an early character mismatch.
-  let mismatch = 0;
-  for (let i = 0; i < a.length; i += 1) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return mismatch === 0;
+  const suppliedBuffer = Buffer.from(supplied);
+  const expectedBuffer = Buffer.from(TOKEN);
+  return suppliedBuffer.length === expectedBuffer.length && timingSafeEqual(suppliedBuffer, expectedBuffer);
 }
 
 async function readJson(req) {
@@ -65,22 +63,31 @@ async function readJson(req) {
 function privateIpv4(address) {
   const p = address.split(".").map(Number);
   if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-  const [a, b] = p;
+  const [a, b, c] = p;
   return a === 0 || a === 10 || a === 127 || a >= 224
     || (a === 169 && b === 254)
     || (a === 172 && b >= 16 && b <= 31)
-    || (a === 192 && b === 168)
-    || (a === 100 && b >= 64 && b <= 127)
-    || (a === 198 && (b === 18 || b === 19));
+    || (a === 192 && (b === 0 || b === 2 || b === 168))
+    || (a === 192 && b === 88 && c === 99)
+    || (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100)))
+    || (a === 203 && b === 0 && c === 113)
+    || (a === 100 && b >= 64 && b <= 127);
 }
 
 function privateIpv6(address) {
   const value = address.toLowerCase().split("%")[0];
+  const dottedMapped = value.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (dottedMapped) return privateIpv4(dottedMapped[1]);
+  const hexMapped = value.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (hexMapped) {
+    const high = Number.parseInt(hexMapped[1], 16);
+    const low = Number.parseInt(hexMapped[2], 16);
+    return privateIpv4([high >> 8, high & 255, low >> 8, low & 255].join("."));
+  }
   if (value === "::" || value === "::1" || value.startsWith("fc") || value.startsWith("fd")
       || value.startsWith("fe8") || value.startsWith("fe9") || value.startsWith("fea")
       || value.startsWith("feb") || value.startsWith("ff")) return true;
-  const mapped = value.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  return mapped ? privateIpv4(mapped[1]) : false;
+  return !(value.startsWith("2") || value.startsWith("3")) || value.startsWith("2001:db8:");
 }
 
 function isPrivateAddress(address) {
