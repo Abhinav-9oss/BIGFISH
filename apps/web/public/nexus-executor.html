@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>NEXUS isolated executor</title>
+  <!-- NEXUS_PHASE2_EXECUTOR_REVISION_B16CC3EF -->
+  <script>
+let started = false;
+window.addEventListener("message", (event) => {
+  if (event.source !== parent || started || !event.ports || event.ports.length !== 1) return;
+  started = true;
+  const outputPort = event.ports[0];
+  outputPort.postMessage({type:"log",value:"SANDBOX_FRAME_ORIGIN_" + location.origin});
+  const source = event.data && typeof event.data.source === "string" ? event.data.source : "";
+  const workerSource = String.raw`
+self.addEventListener("message", async event => {
+  const port = event.ports[0];
+  if (!port) return;
+  const source = event.data && typeof event.data.source === "string" ? event.data.source : "";
+  const MAX_MESSAGES = 80, MAX_BYTES = 65536, MAX_CHARS = 2000;
+  let messages = 0, bytes = 0;
+  const emit = (type, value) => {
+    if (!["log","warn","console_error","fatal","done"].includes(type)) return;
+    const text = String(value).slice(0, MAX_CHARS);
+    if (type !== "done" && type !== "fatal") {
+      const size = text.length * 2;
+      if (messages >= MAX_MESSAGES || bytes + size > MAX_BYTES) return;
+      messages++; bytes += size;
+    }
+    port.postMessage({type,value:text});
+  };
+  const format = value => {
+    if (typeof value === "string") return value.slice(0,MAX_CHARS);
+    if (value === undefined) return "undefined";
+    if (value === null || typeof value !== "object") return String(value).slice(0,MAX_CHARS);
+    let count = 0;
+    try {
+      const text = JSON.stringify(value,(key,item) => {
+        if (++count > 100) throw new Error("Output limit");
+        return typeof item === "string" ? item.slice(0,500) : item;
+      });
+      return (text === undefined ? String(value) : text).slice(0,MAX_CHARS);
+    } catch { return "[Object output truncated]"; }
+  };
+  const args = values => values.slice(0,10).map(format).join(" ");
+  const safeConsole = Object.freeze({
+    log:(...v)=>emit("log",args(v)), info:(...v)=>emit("log",args(v)),
+    warn:(...v)=>emit("warn",args(v)), error:(...v)=>emit("console_error",args(v))
+  });
+  try {
+    const execute = new Function("console", '"use strict"; return (async () => {\n' + source + "\n})();");
+    await execute(safeConsole);
+    emit("done","Execution completed.");
+  } catch (error) {
+    emit("fatal",error && error.message ? error.message : String(error));
+  } finally { port.close(); }
+}, {once:true});
+`;
+  let worker;
+  outputPort.onmessage = event => {
+    if (event.data && event.data.type === "stop") {
+      worker?.terminate();
+      outputPort.postMessage({type:"fatal",value:"Execution timed out after 3 seconds."});
+      outputPort.close();
+    }
+  };
+  try {
+    const blob = new Blob([workerSource], {type:"text/javascript"});
+    const url = URL.createObjectURL(blob);
+    worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    worker.onmessage = () => {}; // Drain and ignore untrusted worker-to-frame messages.
+    const channel = new MessageChannel();
+    channel.port1.onmessage = event => {
+      const data = event.data;
+      if (!data || typeof data.type !== "string" || !["log","warn","console_error","fatal","done"].includes(data.type)) return;
+      outputPort.postMessage({type:data.type,value:typeof data.value === "string" ? data.value.slice(0,2000) : ""});
+      if (data.type === "done" || data.type === "fatal") {
+        worker.terminate();
+        outputPort.close();
+      }
+    };
+    channel.port1.onmessageerror = () => {
+      outputPort.postMessage({type:"fatal",value:"Sandbox returned an unreadable message."});
+      worker.terminate(); outputPort.close();
+    };
+    worker.onerror = () => {
+      outputPort.postMessage({type:"fatal",value:"Isolated worker failed."});
+      worker.terminate(); outputPort.close();
+    };
+    worker.postMessage({source}, [channel.port2]);
+  } catch (error) {
+    outputPort.postMessage({type:"fatal",value:error && error.message ? error.message : "Could not start isolated worker."});
+    outputPort.close();
+  }
+}, {once:false});
+window.parent.postMessage({type:"nexus-executor-ready"}, "*");
+  </script>
+</head>
+<body></body>
+</html>
