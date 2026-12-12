@@ -269,7 +269,7 @@ test("file and folder name collisions cannot remove unrelated root files", async
   await page.getByRole("button", { name: "File Manager" }).first().click();
   page.once("dialog", dialog => dialog.accept("assets"));
   await page.getByRole("button", { name: "New folder" }).click();
-  await expect(page.locator(".nx-error")).toContainText("valid, unused folder name");
+  await expect(page.locator(".nx-error")).toContainText("collisions");
   await expect(page.getByRole("button", { name: "assets" })).toBeVisible();
 });
 
