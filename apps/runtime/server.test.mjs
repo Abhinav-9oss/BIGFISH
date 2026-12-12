@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHmac, randomBytes } from "node:crypto";
+import { connect } from "node:net";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
@@ -8,6 +10,81 @@ import { fileURLToPath } from "node:url";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+
+function makeTerminalTicket(secret, payload) {
+  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  return encoded + "." + createHmac("sha256", secret).update(encoded).digest("base64url");
+}
+
+function rawWebSocket(port, token, ticket, origin = "http://localhost:5173") {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, "127.0.0.1");
+    let buffer = Buffer.alloc(0), handshake = false, messages = [], waiters = [];
+    let settled = false;
+    const api = {
+      socket,
+      sendText(value) {
+        const payload = Buffer.from(value, "utf8"), mask = randomBytes(4);
+        let header;
+        if (payload.length < 126) header = Buffer.from([0x81, 0x80 | payload.length]);
+        else { header = Buffer.alloc(4); header[0] = 0x81; header[1] = 0x80 | 126; header.writeUInt16BE(payload.length, 2); }
+        const masked = Buffer.from(payload);
+        for (let i = 0; i < masked.length; i += 1) masked[i] ^= mask[i & 3];
+        socket.write(Buffer.concat([header, mask, masked]));
+      },
+      nextMessage() {
+        if (messages.length) return Promise.resolve(messages.shift());
+        return new Promise((res, rej) => waiters.push({ res, rej }));
+      },
+      close() { socket.end(); },
+    };
+    socket.on("error", error => { if (!settled) { settled = true; reject(error); } });
+    socket.on("data", chunk => {
+      buffer = Buffer.concat([buffer, chunk]);
+      if (!handshake) {
+        const boundary = buffer.indexOf("\r\n\r\n");
+        if (boundary < 0) return;
+        const headers = buffer.subarray(0, boundary).toString("utf8");
+        buffer = buffer.subarray(boundary + 4);
+        handshake = true;
+        settled = true;
+        resolve({ ...api, statusLine: headers.split("\r\n")[0] });
+      }
+      while (buffer.length >= 2) {
+        const opcode = buffer[0] & 0x0f;
+        let length = buffer[1] & 0x7f, offset = 2;
+        if (length === 126) { if (buffer.length < 4) return; length = buffer.readUInt16BE(2); offset = 4; }
+        else if (length === 127) { if (buffer.length < 10) return; const size = buffer.readBigUInt64BE(2); if (size > 8192n) return socket.destroy(); length = Number(size); offset = 10; }
+        if (buffer.length < offset + length) return;
+        const payload = buffer.subarray(offset, offset + length);
+        buffer = buffer.subarray(offset + length);
+        if (opcode === 0x1) {
+          const value = payload.toString("utf8");
+          const waiter = waiters.shift();
+          if (waiter) waiter.res(value); else messages.push(value);
+        }
+      }
+    });
+    socket.on("connect", () => {
+      const key = randomBytes(16).toString("base64");
+      socket.write([
+        "GET /v1/terminal/ws HTTP/1.1",
+        "Host: 127.0.0.1:" + port,
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        "Sec-WebSocket-Key: " + key,
+        "Sec-WebSocket-Version: 13",
+        "Sec-WebSocket-Protocol: bigfish.terminal.v1",
+        "Authorization: Bearer " + token,
+        "X-BIGFISH-Terminal-Ticket: " + ticket,
+        "Origin: " + origin,
+        "", "",
+      ].join("\r\n"));
+    });
+    socket.setTimeout(3000, () => { if (!settled) { settled = true; socket.destroy(); reject(new Error("WebSocket handshake timed out")); } });
+  });
+}
 
 test("runtime rejects malformed requests and safely caps concurrency", async () => {
   const upstream = createServer(async (req, res) => {
@@ -40,12 +117,13 @@ test("runtime rejects malformed requests and safely caps concurrency", async () 
 
   const checkpointDir = await mkdtemp(join(tmpdir(), "bigfish-runtime-test-"));
   const token = "test-runtime-token-that-is-at-least-32-characters";
+  const ticketSecret = "test-terminal-ticket-secret-at-least-32-characters";
   const runtimeFile = fileURLToPath(new URL("./server.mjs", import.meta.url));
   const child = spawn(process.execPath, [runtimeFile], {
     env: {
       ...process.env,
       PORT: String(port),
-      LOCAL_RUNTIME_TOKEN: token,
+      LOCAL_RUNTIME_TOKEN: token, TERMINAL_TICKET_SECRET: ticketSecret,
       OLLAMA_BASE_URL: `http://127.0.0.1:${upstreamAddress.port}`,
       LOCAL_MODEL_IDS: "qwen2.5:3b",
       MAX_CONCURRENCY: "not-a-number",
@@ -111,7 +189,7 @@ test("terminal and runtime checkpoints survive runtime process restart", async (
   const baseUrl = "http://127.0.0.1:" + port;
   const headers = { authorization: "Bearer " + token, "content-type": "application/json" };
   const start = () => spawn(process.execPath, [runtimeFile], { env: {
-    ...process.env, PORT: String(port), LOCAL_RUNTIME_TOKEN: token, OLLAMA_BASE_URL: "http://127.0.0.1:9",
+    ...process.env, PORT: String(port), LOCAL_RUNTIME_TOKEN: token, TERMINAL_TICKET_SECRET: ticketSecret, OLLAMA_BASE_URL: "http://127.0.0.1:9",
     LOCAL_MODEL_IDS: "qwen2.5:3b", CHECKPOINT_DIR: checkpointDir,
   }, stdio: "ignore" });
   const waitReady = async (child) => {
@@ -174,7 +252,7 @@ test("restricted terminal commands are workspace-isolated and idempotent", async
   const token = "test-runtime-token-that-is-at-least-32-characters";
   const runtimeFile = fileURLToPath(new URL("./server.mjs", import.meta.url));
   const child = spawn(process.execPath, [runtimeFile], { env: {
-    ...process.env, PORT: String(port), LOCAL_RUNTIME_TOKEN: token, OLLAMA_BASE_URL: "http://127.0.0.1:9",
+    ...process.env, PORT: String(port), LOCAL_RUNTIME_TOKEN: token, TERMINAL_TICKET_SECRET: ticketSecret, OLLAMA_BASE_URL: "http://127.0.0.1:9",
     LOCAL_MODEL_IDS: "qwen2.5:3b", CHECKPOINT_DIR: checkpointDir,
   }, stdio: "ignore" });
   const baseUrl = "http://127.0.0.1:" + port;
@@ -214,6 +292,82 @@ test("restricted terminal commands are workspace-isolated and idempotent", async
     const data = await sessions.json();
     assert.equal(data.sessions.length, 1);
     assert.match(data.sessions[0].outputTail, /echo persistent/);
+  } finally {
+    child.kill("SIGTERM");
+    await Promise.race([once(child, "exit"), delay(1000)]);
+    await rm(checkpointDir, { recursive: true, force: true });
+  }
+});
+
+
+test("terminal WebSocket requires a signed one-use ticket and executes only restricted commands", async () => {
+  const checkpointDir = await mkdtemp(join(tmpdir(), "bigfish-terminal-ws-test-"));
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const address = probe.address();
+  assert.ok(address && typeof address === "object");
+  const port = address.port;
+  await new Promise((resolve, reject) => probe.close(error => error ? reject(error) : resolve()));
+  const token = "test-runtime-token-that-is-at-least-32-characters";
+  const ticketSecret = "test-terminal-ticket-secret-at-least-32-characters";
+  const runtimeFile = fileURLToPath(new URL("./server.mjs", import.meta.url));
+  const child = spawn(process.execPath, [runtimeFile], { env: {
+    ...process.env, PORT: String(port), LOCAL_RUNTIME_TOKEN: token, TERMINAL_TICKET_SECRET: ticketSecret,
+    OLLAMA_BASE_URL: "http://127.0.0.1:9", LOCAL_MODEL_IDS: "qwen2.5:3b", CHECKPOINT_DIR: checkpointDir,
+  }, stdio: "ignore" });
+  const baseUrl = "http://127.0.0.1:" + port;
+  const origin = "http://localhost:5173";
+  const headers = { authorization: "Bearer " + token, "content-type": "application/json" };
+  const makeTicket = (nonce = randomBytes(24).toString("hex")) => {
+    const now = Math.floor(Date.now() / 1000);
+    return makeTerminalTicket(ticketSecret, { v: 1, sub: "user-test", workspaceId: "personal_test",
+      sessionId: "ws-session", origin, nonce, iat: now, exp: now + 30 });
+  };
+  try {
+    let ready = false;
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (child.exitCode !== null) throw new Error("Runtime exited before readiness");
+      try {
+        const response = await fetch(baseUrl + "/v1/terminal/sessions?workspaceId=personal_test", { headers });
+        if (response.ok) { ready = true; break; }
+      } catch {}
+      await delay(50);
+    }
+    assert.equal(ready, true);
+    const invalid = await rawWebSocket(port, token, "forged.ticket", origin);
+    assert.match(invalid.statusLine, /401/);
+    invalid.close();
+
+    const ticket = makeTicket();
+    const socket = await rawWebSocket(port, token, ticket, origin);
+    assert.match(socket.statusLine, /101 Switching Protocols/);
+    const greeting = JSON.parse(await socket.nextMessage());
+    assert.equal(greeting.type, "ready");
+    socket.sendText(JSON.stringify({ type: "command", commandId: "ws-command-0001", command: "echo realtime" }));
+    const result = JSON.parse(await socket.nextMessage());
+    assert.equal(result.type, "result");
+    assert.equal(result.output, "realtime");
+    assert.equal(result.duplicate, false);
+
+    socket.sendText(JSON.stringify({ type: "command", commandId: "ws-command-0001", command: "echo realtime" }));
+    const duplicate = JSON.parse(await socket.nextMessage());
+    assert.equal(duplicate.duplicate, true, "command IDs must remain idempotent over WebSocket");
+
+    socket.sendText(JSON.stringify({ type: "command", commandId: "ws-command-0002", command: "echo safe; whoami" }));
+    const rejected = JSON.parse(await socket.nextMessage());
+    assert.equal(rejected.type, "error");
+    assert.equal(rejected.error, "SHELL_SYNTAX_DISABLED", "shell operators must remain blocked over WebSocket");
+    socket.close();
+
+    await delay(30);
+    const replay = await rawWebSocket(port, token, ticket, origin);
+    assert.match(replay.statusLine, /401/, "a consumed one-use ticket must not be replayable");
+    replay.close();
+    const sessions = await fetch(baseUrl + "/v1/terminal/sessions?workspaceId=personal_test", { headers });
+    const data = await sessions.json();
+    assert.equal(data.sessions.length, 1);
+    assert.match(data.sessions[0].outputTail, /echo realtime/);
   } finally {
     child.kill("SIGTERM");
     await Promise.race([once(child, "exit"), delay(1000)]);
