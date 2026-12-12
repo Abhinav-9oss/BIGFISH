@@ -1,5 +1,4 @@
 import { runAgentWorker } from "./agent-worker.js";
-import { handleOutboundWorkerRequest } from "./outbound-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
 
 interface Env {
@@ -11,8 +10,6 @@ interface Env {
   LOCAL_RUNTIME_URL?: string;
   LOCAL_RUNTIME_TOKEN?: string;
   LOCAL_MODEL_ID?: string;
-  WORKER_AGENT_TOKEN?: string;
-  WORKER_AGENT_WORKSPACE_ID?: string;
 }
 
 interface AuthClaims {
@@ -188,9 +185,6 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       },
     });
   }
-
-  const outboundWorkerResponse = await handleOutboundWorkerRequest(request, env);
-  if (outboundWorkerResponse) return outboundWorkerResponse;
 
   if (request.method === "GET" && url.pathname === "/health") {
     try {

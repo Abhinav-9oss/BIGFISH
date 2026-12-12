@@ -9,9 +9,9 @@
   "scripts": {
     "dev:web": "npm run dev --workspace @bigfish/web",
     "dev:api": "npm run dev --workspace @bigfish/api",
-    "build": "npm run build --workspace @bigfish/contracts && npm run build --workspace @bigfish/intelligence && npm run build --workspace @bigfish/runtime && npm run check --workspace @bigfish/worker-agent && npm run build --workspace @bigfish/api && npm run build --workspace @bigfish/web",
+    "build": "npm run build --workspace @bigfish/contracts && npm run build --workspace @bigfish/intelligence && npm run build --workspace @bigfish/runtime && npm run build --workspace @bigfish/api && npm run build --workspace @bigfish/web",
     "typecheck": "npm run build --workspace @bigfish/contracts && npm run build --workspace @bigfish/intelligence && npm run typecheck --workspace @bigfish/runtime && npm run typecheck --workspace @bigfish/api && npm run typecheck --workspace @bigfish/web",
-    "test": "npm run build --workspace @bigfish/contracts && npm run test --workspace @bigfish/intelligence && npm run test --workspace @bigfish/runtime && npm run test --workspace @bigfish/worker-agent"
+    "test": "npm run build --workspace @bigfish/contracts && npm run test --workspace @bigfish/intelligence && npm run test --workspace @bigfish/runtime"
   },
   "engines": {
     "node": ">=20.0.0",
