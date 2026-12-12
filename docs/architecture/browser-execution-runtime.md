@@ -22,7 +22,7 @@ The request path is:
 - Loopback, private, link-local, reserved, multicast and local/internal host targets are blocked; every browser request and redirect is checked.
 - Downloads, service workers, and WebSockets are disabled; popups are closed.
 - DOM inspection returns bounded visible text and element metadata. It deliberately omits input values.
-- No arbitrary JavaScript evaluation, generic proxy, shell, filesystem, public CDP endpoint, or website action endpoint is exposed.
+- No arbitrary JavaScript evaluation, generic proxy, shell, filesystem, public CDP endpoint, or general click/type/submit action endpoint is exposed. The only page actions are safe visible-link navigation and GET-only search.
 
 DNS validation is a defence-in-depth check, not a substitute for network isolation. The browser host must also enforce outbound egress rules that block private, loopback, link-local and cloud metadata ranges.
 
