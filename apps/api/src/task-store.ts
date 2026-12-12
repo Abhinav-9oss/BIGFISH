@@ -14,8 +14,8 @@ export interface ClaimedTask {
 export class D1TaskStore {
   constructor(private readonly db: D1Database) {}
 
-  async claimNext(workspaceId: string, workerId: string, leaseSeconds = 90): Promise<ClaimedTask | null> {
-    if (!workerId || workerId.length > 100 || !Number.isInteger(leaseSeconds) || leaseSeconds < 15 || leaseSeconds > 300) {
+  async claimNext(workspaceId: string, workerId: string, leaseSeconds = 90, maxConcurrentTasks = 1): Promise<ClaimedTask | null> {
+    if (!workerId || workerId.length > 100 || !Number.isInteger(leaseSeconds) || leaseSeconds < 15 || leaseSeconds > 300 || !Number.isInteger(maxConcurrentTasks) || maxConcurrentTasks < 1 || maxConcurrentTasks > 4) {
       throw new Error("Invalid task lease configuration");
     }
 
@@ -42,8 +42,9 @@ export class D1TaskStore {
       "AND id = (SELECT t.id FROM tasks t WHERE t.workspace_id = ? AND t.status = 'queued' AND (t.scheduled_at IS NULL OR t.scheduled_at <= datetime('now')) " +
       "AND (t.agent_id IS NULL OR EXISTS (SELECT 1 FROM agents a WHERE a.id = t.agent_id AND a.workspace_id = t.workspace_id AND a.status = 'active')) " +
       "AND (t.agent_id IS NULL OR (SELECT COUNT(*) FROM tasks running WHERE running.workspace_id = t.workspace_id AND running.agent_id = t.agent_id AND running.status = 'running' AND (running.locked_until IS NULL OR running.locked_until > datetime('now'))) < COALESCE((SELECT CAST(json_extract(a.configuration_json,'$.maxConcurrency') AS INTEGER) FROM agents a WHERE a.id = t.agent_id AND a.workspace_id = t.workspace_id),1)) " +
+      "AND (SELECT COUNT(*) FROM tasks node_running WHERE node_running.workspace_id = t.workspace_id AND node_running.status = 'running' AND node_running.worker_id LIKE ? AND (node_running.locked_until IS NULL OR node_running.locked_until > datetime('now'))) < ? " +
       "ORDER BY t.priority ASC, t.created_at ASC LIMIT 1)",
-    ).bind(leaseId, "+" + leaseSeconds + " seconds", workspaceId, workspaceId).run();
+    ).bind(leaseId, "+" + leaseSeconds + " seconds", workspaceId, workspaceId, workerId + ":%", maxConcurrentTasks).run();
 
     if (result.meta.changes !== 1) return null;
     const task = await this.db.prepare(
