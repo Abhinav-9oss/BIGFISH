@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { PassThrough } from "node:stream";
+import { once } from "node:events";
+import { test } from "node:test";
+import net from "node:net";
+import http from "node:http";
+import { createPinnedEgressProxy, isPublicAddress, resolvePinnedAddress } from "./egress-proxy.mjs";
+
+test("public address classification rejects private, loopback, link-local, and special ranges", () => {
+  for (const address of [
+    "0.0.0.0", "10.1.2.3", "100.64.0.1", "127.0.0.1", "169.254.169.254",
+    "172.16.0.1", "192.168.1.1", "192.0.2.1", "198.51.100.1",
+    "203.0.113.1", "224.0.0.1", "240.0.0.1", "::", "::1",
+    "::ffff:127.0.0.1", "fc00::1", "fd12::1", "fe80::1", "ff02::1",
+    "2001:db8::1", "2001:10::1", "2002:7f00:1::1", "3fff::1",
+  ]) assert.equal(isPublicAddress(address), false, address);
+  assert.equal(isPublicAddress("8.8.8.8"), true);
+  assert.equal(isPublicAddress("2606:4700:4700::1111"), true);
+});
+
+test("DNS pinning chooses one public answer and rejects mixed public/private A or AAAA sets", async () => {
+  let calls = 0;
+  const pinned = await resolvePinnedAddress("example.test", {
+    resolver: async (host, options) => {
+      calls += 1;
+      assert.equal(host, "example.test");
+      assert.deepEqual(options, { all: true, verbatim: true });
+      return [
+        { address: "93.184.216.34", family: 4 },
+        { address: "2606:4700:4700::1111", family: 6 },
+      ];
+    },
+  });
+  assert.deepEqual(pinned, { address: "93.184.216.34", family: 4 });
+  assert.equal(calls, 1);
+
+  await assert.rejects(resolvePinnedAddress("mixed.example.test", {
+    resolver: async () => [
+      { address: "93.184.216.34", family: 4 },
+      { address: "10.0.0.8", family: 4 },
+    ],
+  }), /EGRESS_PRIVATE_DESTINATION_BLOCKED/);
+
+  await assert.rejects(resolvePinnedAddress("empty.example.test", {
+    resolver: async () => [],
+  }), /EGRESS_DNS_EMPTY_ANSWER/);
+});
+
+test("HTTPS CONNECT pins the actual socket to the validated IP, not a second hostname lookup", async () => {
+  let resolverCalls = 0;
+  let connectedTo;
+  const proxy = await createPinnedEgressProxy({
+    resolver: async () => {
+      resolverCalls += 1;
+      return [{ address: "93.184.216.34", family: 4 }];
+    },
+    connect: (options) => {
+      connectedTo = options;
+      const socket = new PassThrough();
+      queueMicrotask(() => socket.emit("connect"));
+      return socket;
+    },
+  });
+  const client = net.connect(Number(new URL(proxy.url).port), "127.0.0.1");
+  try {
+    await once(client, "connect");
+    client.write("CONNECT browser.example.test:443 HTTP/1.1\r\nHost: browser.example.test:443\r\n\r\n");
+    const [chunk] = await once(client, "data");
+    assert.match(chunk.toString(), /^HTTP\/1\.1 200 Connection Established/);
+    assert.equal(resolverCalls, 1);
+    assert.deepEqual(connectedTo, {
+      host: "93.184.216.34",
+      family: 4,
+      port: 443,
+      allowHalfOpen: true,
+    });
+  } finally {
+    client.destroy();
+    await proxy.close();
+  }
+});
+
+test("HTTPS CONNECT rejects a mixed DNS answer set before opening an upstream socket", async () => {
+  let connected = false;
+  const proxy = await createPinnedEgressProxy({
+    resolver: async () => [
+      { address: "93.184.216.34", family: 4 },
+      { address: "169.254.169.254", family: 4 },
+    ],
+    connect: () => { connected = true; throw new Error("must not connect"); },
+  });
+  const client = net.connect(Number(new URL(proxy.url).port), "127.0.0.1");
+  try {
+    await once(client, "connect");
+    client.write("CONNECT mixed.example.test:443 HTTP/1.1\r\nHost: mixed.example.test:443\r\n\r\n");
+    const [chunk] = await once(client, "data");
+    assert.match(chunk.toString(), /^HTTP\/1\.1 403 Forbidden/);
+    assert.equal(connected, false);
+  } finally {
+    client.destroy();
+    await proxy.close();
+  }
+});
+
+test("plain HTTP requests use the proxy's pinned loopback test fixture and preserve Host", async () => {
+  const fixture = http.createServer((request, response) => {
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.end(request.headers.host + " " + request.url);
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  const fixtureAddress = fixture.address();
+  assert.ok(fixtureAddress && typeof fixtureAddress === "object");
+  const proxy = await createPinnedEgressProxy({ allowLoopbackForTests: true });
+  try {
+    const response = await new Promise((resolve, reject) => {
+      const request = http.request({
+        host: "127.0.0.1",
+        port: Number(new URL(proxy.url).port),
+        method: "GET",
+        path: "http://127.0.0.1:" + fixtureAddress.port + "/pinned?x=1",
+        headers: { host: "127.0.0.1:" + fixtureAddress.port },
+      }, resolve);
+      request.once("error", reject);
+      request.end();
+    });
+    let body = "";
+    for await (const chunk of response) body += chunk;
+    assert.equal(response.statusCode, 200);
+    assert.equal(body, "127.0.0.1:" + fixtureAddress.port + " /pinned?x=1");
+  } finally {
+    await proxy.close();
+    await new Promise((resolve) => fixture.close(resolve));
+  }
+});
