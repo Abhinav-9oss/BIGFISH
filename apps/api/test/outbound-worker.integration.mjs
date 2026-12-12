@@ -126,7 +126,7 @@ try {
         ('task-fail-retry-003','workspace_123','agent_123','Failure retry','{"instructions":"exercise retry"}',3),
         ('task-expired-heartbeat-005','workspace_123','agent_123','Expired heartbeat','{}',4),
         ('task-expired-checkpoint-006','workspace_123','agent_123','Expired checkpoint','{}',5),
-        ('task-expired-fail-007','workspace_123','agent_123','Expired failure','{}',6),
+        ('task-expired-fail-007','workspace_123','agent_123','Expired failure','{}',5),
         ('task-other-space-004','workspace_other','agent_123','Other workspace task','{}',1);
   `, "seed.sql");
 
