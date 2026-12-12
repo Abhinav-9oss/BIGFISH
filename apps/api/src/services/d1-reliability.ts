@@ -188,7 +188,7 @@ export class D1IdempotencyStore implements IdempotencyStore {
 export class D1OutboxStore implements OutboxStore {
   constructor(private readonly db: D1Database) {}
 
-  async append(event: OutboxEventInput): Promise<void> {
+  prepareAppend(event: OutboxEventInput): D1PreparedStatement {
     assertTenant(event.tenant);
     if (!event.id || event.id.length > 120) throw new TypeError("Outbox event ID is invalid");
     if (!event.eventType || event.eventType.length > 120) throw new TypeError("Outbox event type is invalid");
@@ -200,7 +200,7 @@ export class D1OutboxStore implements OutboxStore {
     if (new TextEncoder().encode(payloadJson).byteLength > MAX_OUTBOX_PAYLOAD_BYTES) {
       throw new RangeError("Outbox payload exceeds the 128 KiB limit");
     }
-    await this.db.prepare(`
+    return this.db.prepare(`
       INSERT INTO outbox_events
         (id, workspace_id, event_type, event_version, aggregate_type, aggregate_id, payload_json)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -212,7 +212,11 @@ export class D1OutboxStore implements OutboxStore {
       event.aggregateType,
       event.aggregateId,
       payloadJson,
-    ).run();
+    );
+  }
+
+  async append(event: OutboxEventInput): Promise<void> {
+    await this.prepareAppend(event).run();
   }
 
   async claimPending(limit = 25, leaseSeconds = 60): Promise<ClaimedOutboxEvent[]> {
