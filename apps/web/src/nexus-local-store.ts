@@ -42,9 +42,23 @@ export async function listFiles(): Promise<NexusFile[]> {
   finally { db.close(); }
 }
 export async function putFile(file: NexusFile): Promise<void> {
-  const segments = file.path.split("/");
-  if (!file.path || file.path.length > 240 || segments.length > 8 || segments.some(part => !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(part)) || file.path.includes("..")) throw new Error("Choose a valid workspace file path.");
-  if (file.content.length > 250000) throw new Error("A file cannot exceed 250,000 characters.");
+  await putFiles([file]);
+}
+export async function putFiles(files: NexusFile[]): Promise<void> {
+  if (files.length === 0) return;
+  const incomingPaths = new Set<string>();
+  for (const file of files) {
+    const segments = file.path.split("/");
+    if (!file.path || file.path.length > 240 || segments.length > 8 || segments.some(part => !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(part)) || file.path.includes("..")) throw new Error("Choose a valid workspace file path.");
+    if (file.content.length > 250000) throw new Error("A file cannot exceed 250,000 characters.");
+    if (incomingPaths.has(file.path)) throw new Error("Import contains duplicate file paths.");
+    incomingPaths.add(file.path);
+  }
+  for (const path of incomingPaths) {
+    if ([...incomingPaths].some(other => other !== path && (other.startsWith(path + "/") || path.startsWith(other + "/")))) {
+      throw new Error("File and folder names cannot collide.");
+    }
+  }
   const db = await openDatabase();
   try {
     await new Promise<void>((resolve, reject) => {
@@ -54,24 +68,42 @@ export async function putFile(file: NexusFile): Promise<void> {
       const all = store.getAll();
       all.onsuccess = () => {
         const current = all.result as NexusFile[];
-        const existing = current.find(item => item.path === file.path);
-        const collision = current.find(item => item.path !== file.path &&
-          (item.path.startsWith(file.path + "/") || file.path.startsWith(item.path + "/")));
-        const total = current.reduce((sum, item) => sum + new TextEncoder().encode(item.content).byteLength, 0)
-          - (existing ? new TextEncoder().encode(existing.content).byteLength : 0)
-          + new TextEncoder().encode(file.content).byteLength;
-        if (collision) failure = new Error("File and folder names cannot collide.");
-        else if (!existing && current.length >= 500) failure = new Error("A workspace cannot contain more than 500 files.");
-        else if (total > 5_000_000) failure = new Error("Workspace content cannot exceed 5 MB.");
-        if (failure) { tx.abort(); return; }
-        store.put(file);
+        for (const file of files) {
+          const collision = current.find(item => item.path !== file.path &&
+            (item.path.startsWith(file.path + "/") || file.path.startsWith(item.path + "/")));
+          if (collision) {
+            failure = new Error("File and folder names cannot collide.");
+            tx.abort();
+            return;
+          }
+        }
+        const currentPaths = new Set(current.map(item => item.path));
+        const totalFiles = current.length + files.filter(file => !currentPaths.has(file.path)).length;
+        const totalBytes = current.reduce((sum, item) => sum + new TextEncoder().encode(item.content).byteLength, 0)
+          + files.reduce((sum, file) => {
+            const existing = current.find(item => item.path === file.path);
+            return sum - (existing ? new TextEncoder().encode(existing.content).byteLength : 0)
+              + new TextEncoder().encode(file.content).byteLength;
+          }, 0);
+        if (totalFiles > 500) failure = new Error("A workspace cannot contain more than 500 files.");
+        else if (totalBytes > 5_000_000) failure = new Error("Workspace content cannot exceed 5 MB.");
+        if (failure) {
+          tx.abort();
+          return;
+        }
+        for (const file of files) store.put(file);
       };
-      all.onerror = () => { failure = new Error("Could not validate workspace limits."); tx.abort(); };
+      all.onerror = () => {
+        failure = new Error("Could not validate workspace limits.");
+        tx.abort();
+      };
       tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(failure ?? tx.error ?? new Error("Could not save this file."));
-      tx.onerror = () => reject(failure ?? tx.error ?? new Error("Could not save this file."));
+      tx.onabort = () => reject(failure ?? tx.error ?? new Error("Could not save imported files."));
+      tx.onerror = () => reject(failure ?? tx.error ?? new Error("Could not save imported files."));
     });
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 }
 export async function deleteFile(path: string): Promise<void> {
   const db = await openDatabase();
