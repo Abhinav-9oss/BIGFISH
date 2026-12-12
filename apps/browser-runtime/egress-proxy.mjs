@@ -65,6 +65,8 @@ function isTestLoopback(address, allowLoopbackForTests) {
 export async function resolvePinnedAddress(host, {
   resolver = lookup,
   allowLoopbackForTests = false,
+  listenHost = "127.0.0.1",
+  listenPort = 0,
 } = {}) {
   const normalizedHost = String(host || "").replace(/^\[|\]$/g, "").toLowerCase();
   if (!normalizedHost || normalizedHost.includes("%")) {
@@ -246,7 +248,7 @@ export async function createPinnedEgressProxy({
 
   await new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
+    server.listen(listenPort, listenHost, resolve);
   });
   const address = server.address();
   if (!address || typeof address === "string") {
@@ -254,8 +256,9 @@ export async function createPinnedEgressProxy({
     throw new Error("EGRESS_PROXY_LISTEN_FAILED");
   }
   let closePromise;
+  const displayHost = listenHost.includes(":") && !listenHost.startsWith("[") ? "[" + listenHost + "]" : listenHost;
   return {
-    url: "http://127.0.0.1:" + address.port,
+    url: "http://" + displayHost + ":" + address.port,
     close() {
       if (!closePromise) closePromise = new Promise((resolve, reject) => {
         closing = true;

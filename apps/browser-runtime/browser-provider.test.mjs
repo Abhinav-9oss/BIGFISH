@@ -13,11 +13,13 @@ test("local browser provider requires explicit egress confirmation and preserves
   const env = {
     NODE_ENV: "production",
     BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED: "true",
+    BROWSER_EGRESS_PROXY_URL: "http://browser-egress-proxy:3128",
   };
   const config = getBrowserProviderConfig(env);
   assert.equal(config.provider, "local");
   assert.equal(config.remote, false);
   assert.equal(config.maxSessionLifetimeMs, 900_000);
+  assert.equal(config.egressProxyUrl, "http://browser-egress-proxy:3128");
   let launchOptions;
   const browser = { local: true, close: async () => {}, on: () => {} };
   const connected = await connectBrowser({
@@ -25,7 +27,7 @@ test("local browser provider requires explicit egress confirmation and preserves
   }, env);
   assert.equal(connected, browser);
   assert.equal(launchOptions.chromiumSandbox, true);
-  assert.equal(new URL(launchOptions.proxy.server).hostname, "127.0.0.1");
+  assert.equal(launchOptions.proxy.server, "http://browser-egress-proxy:3128");
   assert.equal(launchOptions.proxy.bypass, "<-loopback>");
   assert.ok(launchOptions.args.includes("--disable-quic"));
   assert.ok(launchOptions.args.includes("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
@@ -165,4 +167,39 @@ test("Cloudflare Browser Run adapter connects through authenticated CDP without 
   assert.equal(endpoint.hostname, "api.cloudflare.com");
   assert.equal(endpoint.searchParams.get("keep_alive"), "120000");
   assert.equal(call[1].headers.Authorization, "Bearer " + token);
+});
+
+test("production local browser requires the isolated proxy service even when attestation is present", () => {
+  assert.throws(() => getBrowserProviderConfig({
+    NODE_ENV: "production",
+    BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED: "true",
+  }), /EGRESS_PROXY_SERVICE_REQUIRED/);
+});
+
+test("configured egress proxy URL rejects unsafe or malformed values", () => {
+  for (const value of [
+    "https://proxy.example.test:3128",
+    "http://user:pass@proxy.example.test:3128",
+    "http://proxy.example.test/path",
+    "http://proxy.example.test",
+  ]) {
+    assert.throws(() => getBrowserProviderConfig({
+      NODE_ENV: "test",
+      BROWSER_EGRESS_PROXY_URL: value,
+    }), /BROWSER_EGRESS_PROXY_URL/);
+  }
+});
+
+test("local browser can use a separate proxy service without creating an in-process proxy", async () => {
+  let launchOptions;
+  const browser = { local: true, close: async () => {}, on: () => {} };
+  const connected = await connectBrowser({
+    launch: async (options) => { launchOptions = options; return browser; },
+  }, {
+    NODE_ENV: "test",
+    BROWSER_EGRESS_PROXY_URL: "http://browser-egress-proxy:3128",
+  });
+  assert.equal(connected, browser);
+  assert.equal(launchOptions.proxy.server, "http://browser-egress-proxy:3128");
+  await closeBrowser(connected);
 });

@@ -2,14 +2,30 @@ import { createPinnedEgressProxy } from "./egress-proxy.mjs";
 
 const proxiesByBrowser = new WeakMap();
 
+function parseEgressProxyUrl(raw) {
+  if (!raw) return null;
+  let url;
+  try { url = new URL(raw); }
+  catch { throw new Error("BROWSER_EGRESS_PROXY_URL must be a valid HTTP proxy URL"); }
+  if (url.protocol !== "http:" || !url.hostname || !url.port || url.username || url.password
+      || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error("BROWSER_EGRESS_PROXY_URL must be an HTTP origin with an explicit port and no credentials or path");
+  }
+  return url.origin;
+}
+
 export function getBrowserProviderConfig(env = process.env) {
   const provider = env.BROWSER_RUNTIME_PROVIDER || "local";
 
   if (provider === "local") {
+    const egressProxyUrl = parseEgressProxyUrl(env.BROWSER_EGRESS_PROXY_URL || "");
     if (env.NODE_ENV === "production" && env.BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED !== "true") {
       throw new Error("EGRESS_ISOLATION_GUARD: production local Chromium requires verified host-level egress isolation");
     }
-    return { provider, remote: false, maxSessionLifetimeMs: 900_000 };
+    if (env.NODE_ENV === "production" && !egressProxyUrl) {
+      throw new Error("EGRESS_PROXY_SERVICE_REQUIRED: production local Chromium must use the separately isolated egress proxy service");
+    }
+    return { provider, remote: false, egressProxyUrl, maxSessionLifetimeMs: 900_000 };
   }
 
   if (provider === "cdp") {
@@ -76,25 +92,25 @@ export async function connectBrowser(chromium, env = process.env) {
   const config = getBrowserProviderConfig(env);
   if (!config.remote) {
     const testOnlyNoSandbox = env.NODE_ENV === "test" && env.BROWSER_RUNTIME_TEST_ALLOW_NO_SANDBOX === "1";
-    const proxy = await createPinnedEgressProxy({
+    const proxy = config.egressProxyUrl ? null : await createPinnedEgressProxy({
       allowLoopbackForTests: env.NODE_ENV === "test" && env.BROWSER_RUNTIME_TEST_ALLOW_LOCALHOST === "1",
     });
     try {
       const browser = await chromium.launch({
         headless: true,
         chromiumSandbox: !testOnlyNoSandbox,
-        proxy: { server: proxy.url, bypass: "<-loopback>" },
+        proxy: { server: config.egressProxyUrl || proxy.url, bypass: "<-loopback>" },
         args: [
           "--disable-dev-shm-usage",
           "--disable-quic",
           "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
         ],
       });
-      proxiesByBrowser.set(browser, proxy);
-      browser.on?.("disconnected", () => { void proxy.close().catch(() => {}); });
+      if (proxy) proxiesByBrowser.set(browser, proxy);
+      browser.on?.("disconnected", () => { void proxy?.close().catch(() => {}); });
       return browser;
     } catch (error) {
-      await proxy.close();
+      await proxy?.close();
       throw error;
     }
   }

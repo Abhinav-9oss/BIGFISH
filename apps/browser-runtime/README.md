@@ -73,3 +73,12 @@ The Worker stores a private mapping between the public session ID and the runtim
 To connect a separately hosted runtime, configure the Worker-side `BROWSER_RUNTIME_URL` (HTTPS endpoint) and `BROWSER_RUNTIME_TOKEN` (same secret configured as `BROWSER_RUNTIME_TOKEN` on the browser service). Use Cloudflare secrets or the dashboard; never commit the token. Apply the additive browser-session D1 migration through the normal staging process before enabling the endpoints.
 
 No production URL, secret, tunnel or migration is configured or applied by this pull request.
+
+
+## Isolated Docker deployment (local provider)
+
+A separate deployment topology is provided in the repository root as `docker-compose.browser-runtime.yml`. It places the browser-runtime container on an internal-only network and runs the pinned egress proxy as a separate service attached to that internal network plus a dedicated outbound network. The browser container has no public default route; it must use `BROWSER_EGRESS_PROXY_URL` to reach public HTTP/HTTPS destinations.
+
+Use Docker Compose v2.33.1 or newer. Set `BROWSER_RUNTIME_TOKEN` to a random secret of at least 32 characters. Keep `BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED` unset/false until the hosting provider's host firewall and route-table acceptance checks in `docs/architecture/browser-egress-isolation-runbook.md` have been completed and independently reviewed. The compose network topology blocks direct public egress from the browser container, but it does not replace host/provider firewall rules protecting the proxy container, host gateway, and cloud metadata services.
+
+The compose file does not publish either service port. Attach the authenticated control-plane tunnel to the private browser network using the operator's deployment process. Do not expose port 8790 or proxy port 3128 publicly.
