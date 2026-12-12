@@ -216,7 +216,7 @@ test("deployed preview serves isolated CSP headers and executes worker code", as
   const executorHeaders = executorResponse.headers();
   const executorCsp = executorHeaders["content-security-policy"] ?? "";
   expect(executorCsp).toContain("sandbox allow-scripts");
-  expect(executorCsp).toContain("script-src 'self' 'unsafe-eval'");
+  expect(executorCsp).toContain("script-src 'unsafe-inline' 'unsafe-eval'");
   expect(executorCsp).toContain("connect-src 'none'");
   expect(executorCsp).toContain("frame-ancestors 'self'");
   expect(executorHeaders["x-content-type-options"]).toBe("nosniff");
