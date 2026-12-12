@@ -81,3 +81,32 @@ test("worker does not complete a task after losing its lease", async () => {
   assert.equal(result.status, "lease_lost");
   assert.equal(completeCalled, false);
 });
+
+
+test("worker releases its lease and stops inference when shutdown is requested", async () => {
+  const shutdown = new AbortController();
+  let completeCalled = false;
+  let failCode = null;
+  const claim = {
+    task: { id: "task-12345678", title: "Shutdown task", input: { instructions: "Do it" } },
+    leaseToken: "outbound:node-01:lease",
+    agent: { id: "agent-1", name: "Test Agent", role: "helper", description: "Testing" },
+    checkpoint: null,
+  };
+  const client = {
+    async claim() { return claim; },
+    async infer(_messages, signal) {
+      return new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+      });
+    },
+    async fail(_claim, code) { failCode = code; return { status: "retry_scheduled" }; },
+    async complete() { completeCalled = true; },
+  };
+  const running = runOnce(client, { signal: shutdown.signal, heartbeatIntervalMs: 60000 });
+  shutdown.abort();
+  const result = await running;
+  assert.equal(result.status, "stopped");
+  assert.equal(failCode, "WORKER_SHUTDOWN");
+  assert.equal(completeCalled, false);
+});
