@@ -298,6 +298,7 @@ const server = http.createServer(async (req, res) => {
       await persistState();
       return send(res, 200, { ...record, duplicate: false, sessionId });
     } catch (error) { return send(res, 400, { error: error instanceof Error ? error.message : "COMMAND_FAILED" }); }
+    finally { activeTerminalSessions.delete(key); }
   }
 
   if (req.method === "POST" && req.url === "/v1/chat/completions") {
