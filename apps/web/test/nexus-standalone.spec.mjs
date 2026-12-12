@@ -26,7 +26,7 @@ test("local files survive reload through IndexedDB", async ({ page }) => {
   await expect(page.getByRole("button", { name: "persist-check.js" })).toBeVisible();
 });
 
-test("Code Studio runs JavaScript in the browser worker", async ({ page }) => {
+test("Code Studio runs JavaScript in an opaque-origin sandbox", async ({ page }) => {
   await page.goto("/nexus.html");
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
   await page.getByRole("button", { name: "Code Studio" }).first().click();
@@ -46,13 +46,32 @@ test("desktop wallpaper preference persists after reload", async ({ page }) => {
   await expect(page.locator(".nexus-pc")).toHaveClass(/nexus-wallpaper-violet/);
 });
 
-test("Code Studio worker cannot access network or the local workspace database", async ({ page }) => {
+test("user code cannot reach the NEXUS IndexedDB database through global or inherited APIs", async ({ page }) => {
   await page.goto("/nexus.html");
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
   await page.getByRole("button", { name: "Code Studio" }).first().click();
-  await page.getByRole("textbox", { name: "Code editor" }).fill('console.log(typeof fetch, typeof indexedDB, typeof caches, typeof BroadcastChannel, typeof importScripts);');
+  const attack = `let factory;
+for (let current = globalThis; current; current = Object.getPrototypeOf(current)) {
+  const descriptor = Object.getOwnPropertyDescriptor(current, "indexedDB");
+  if (descriptor) {
+    try { factory = descriptor.get ? descriptor.get.call(globalThis) : descriptor.value; } catch {}
+  }
+}
+let result = "BLOCKED";
+if (factory) {
+  result = await new Promise(resolve => {
+    try {
+      const request = factory.open("nexus-pc-local");
+      request.onsuccess = () => { request.result.close(); resolve("ACCESSIBLE"); };
+      request.onerror = () => resolve("BLOCKED");
+    } catch { resolve("BLOCKED"); }
+  });
+}
+console.log("WORKSPACE_STORAGE_" + result);`;
+  await page.getByRole("textbox", { name: "Code editor" }).fill(attack);
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.locator(".nx-output")).toContainText("undefined undefined undefined undefined undefined", { timeout: 10000 });
+  await expect(page.locator(".nx-output")).toContainText("WORKSPACE_STORAGE_BLOCKED", { timeout: 10000 });
+  await expect(page.locator(".nx-output")).not.toContainText("WORKSPACE_STORAGE_ACCESSIBLE");
 });
 
 test("Code Studio stops an infinite loop after its execution time limit", async ({ page }) => {
@@ -191,14 +210,16 @@ test("deployed preview serves isolated CSP headers and executes worker code", as
   expect(pageHeaders["x-frame-options"]).toBe("DENY");
   expect(pageHeaders["permissions-policy"]).toContain("camera=()");
 
-  const workerResponse = await page.request.get(previewUrl + "/nexus-worker.js");
-  expect(workerResponse.ok()).toBeTruthy();
-  const workerHeaders = workerResponse.headers();
-  const workerCsp = workerHeaders["content-security-policy"] ?? "";
-  expect(workerCsp).toContain("script-src 'unsafe-eval'");
-  expect(workerCsp).toContain("connect-src 'none'");
-  expect(workerCsp).toContain("worker-src 'none'");
-  expect(workerHeaders["x-content-type-options"]).toBe("nosniff");
+  expect(pageCsp).toContain("frame-src 'self'");
+  const executorResponse = await page.request.get(previewUrl + "/nexus-executor.html");
+  expect(executorResponse.ok()).toBeTruthy();
+  const executorHeaders = executorResponse.headers();
+  const executorCsp = executorHeaders["content-security-policy"] ?? "";
+  expect(executorCsp).toContain("sandbox allow-scripts");
+  expect(executorCsp).toContain("script-src 'self' 'unsafe-eval'");
+  expect(executorCsp).toContain("connect-src 'none'");
+  expect(executorCsp).toContain("frame-ancestors 'self'");
+  expect(executorHeaders["x-content-type-options"]).toBe("nosniff");
 
   await page.setViewportSize({ width: 1365, height: 768 });
   await page.goto(previewUrl + "/nexus.html");
