@@ -52,7 +52,11 @@ async function executeSql(sql, name) {
   ]);
 }
 
-function request(url, options = {}, timeoutMs = 15_000) {\n  return fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });\n}\n\nfunction headers(overrides = {}) {
+function request(url, options = {}, timeoutMs = 15_000) {
+  return fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
+}
+
+function headers(overrides = {}) {
   return {
     Authorization: `Bearer ${token}`,
     "X-BIGFISH-Worker-ID": "node-integration-01",
