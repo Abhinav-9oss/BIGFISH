@@ -173,3 +173,31 @@ test("the proxy rejects cleartext HTTP protocol upgrades", async () => {
     await proxy.close();
   }
 });
+
+
+test("closing the proxy destroys active CONNECT client and upstream sockets", async () => {
+  let upstream;
+  const proxy = await createPinnedEgressProxy({
+    resolver: async () => [{ address: "93.184.216.34", family: 4 }],
+    connect: () => {
+      upstream = new PassThrough();
+      queueMicrotask(() => upstream.emit("connect"));
+      return upstream;
+    },
+  });
+  const client = net.connect(Number(new URL(proxy.url).port), "127.0.0.1");
+  try {
+    await once(client, "connect");
+    client.write("CONNECT tunnel.example.test:443 HTTP/1.1\\r\\nHost: tunnel.example.test:443\\r\\n\\r\\n");
+    const [chunk] = await once(client, "data");
+    assert.match(chunk.toString(), /^HTTP\\/1\\.1 200 Connection Established/);
+    assert.ok(upstream);
+    const clientClosed = once(client, "close");
+    await proxy.close();
+    await clientClosed;
+    assert.equal(upstream.destroyed, true);
+  } finally {
+    client.destroy();
+    await proxy.close();
+  }
+});
