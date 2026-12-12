@@ -83,6 +83,19 @@ export class HttpBrowserRuntime {
     return this.jsonRequest<{ snapshot: BrowserRuntimeSnapshot }>("v1/inspect", "POST", { sessionId });
   }
 
+  async followLink(sessionId: string, index: number): Promise<{ status: number; snapshot: BrowserRuntimeSnapshot }> {
+    if (!Number.isInteger(index) || index < 0 || index >= 25) {
+      throw new BrowserRuntimeError("INVALID_BROWSER_LINK_INDEX", 400);
+    }
+    return this.jsonRequest<{ status: number; snapshot: BrowserRuntimeSnapshot }>("v1/follow-link", "POST", { sessionId, index });
+  }
+
+  async search(sessionId: string, query: string): Promise<{ status: number; snapshot: BrowserRuntimeSnapshot }> {
+    const normalized = query.trim();
+    if (!normalized || normalized.length > 300) throw new BrowserRuntimeError("INVALID_SEARCH_QUERY", 400);
+    return this.jsonRequest<{ status: number; snapshot: BrowserRuntimeSnapshot }>("v1/search", "POST", { sessionId, query: normalized });
+  }
+
   async screenshot(sessionId: string): Promise<Uint8Array> {
     let response: Response;
     try {
