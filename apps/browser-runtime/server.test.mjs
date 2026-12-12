@@ -9,10 +9,13 @@ import { fileURLToPath } from "node:url";
 test("Playwright runtime authenticates, isolates sessions, inspects pages and blocks private targets", async () => {
   const token = "test-browser-runtime-token-with-more-than-32-characters";
   let postRequests = 0;
+  let signalSlowStarted;
+  const slowStarted = new Promise((resolve) => { signalSlowStarted = resolve; });
   const fixture = createServer((req, res) => {
     if (req.method === "POST") postRequests += 1;
     const url = new URL(req.url || "/", "http://fixture.local");
     if (url.pathname === "/slow") {
+      signalSlowStarted();
       setTimeout(() => {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         res.end("<!doctype html><title>Slow page</title><body><h1>Slow navigation completed</h1></body>");
@@ -90,7 +93,7 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
     const slowNavigation = post("/v1/navigate", {
       sessionId, url: `http://127.0.0.1:${fixtureAddress.port}/slow`,
     });
-    await delay(50);
+    await slowStarted;
     const overlappingInspect = await post("/v1/inspect", { sessionId });
     assert.equal(overlappingInspect.status, 409, "overlapping operations on one browser session must be rejected");
     assert.equal((await overlappingInspect.json()).error, "SESSION_BUSY");
