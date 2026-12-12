@@ -39,11 +39,11 @@ test("desktop wallpaper preference persists after reload", async ({ page }) => {
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
   await page.getByRole("button", { name: "Settings" }).first().click();
   await page.getByRole("button", { name: "violet", exact: true }).click();
-  await expect(page.locator(".nexus-pc")).toHaveClass(/nexus-wallpaper-violet/);
+  await expect(page.locator(".nexus-pc")).toHaveClass(/nx-wallpaper-violet/);
   await page.waitForTimeout(500);
   await page.reload();
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
-  await expect(page.locator(".nexus-pc")).toHaveClass(/nexus-wallpaper-violet/);
+  await expect(page.locator(".nexus-pc")).toHaveClass(/nx-wallpaper-violet/);
 });
 
 test("user code cannot reach the NEXUS IndexedDB database through global or inherited APIs", async ({ page }) => {
@@ -164,7 +164,7 @@ test("workspace backup exports and restores files", async ({ page }) => {
   await expect(page.locator(".nx-file-row").filter({ hasText: "after-backup.js" })).toHaveCount(0);
 });
 
-test("worker message flooding cannot forge control messages or exceed output limits", async ({ page }) => {
+test("sandbox message flooding cannot forge control messages or exceed output limits", async ({ page }) => {
   await page.goto("/nexus.html");
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
   await page.getByRole("button", { name: "Code Studio" }).first().click();
