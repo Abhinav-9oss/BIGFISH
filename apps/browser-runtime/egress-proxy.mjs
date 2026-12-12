@@ -148,11 +148,13 @@ export async function createPinnedEgressProxy({
   allowLoopbackForTests = false,
 } = {}) {
   const clientSockets = new Set();
+  let closing = false;
   const server = http.createServer({ maxHeaderSize: MAX_HEADER_BYTES }, async (request, response) => {
     let upstream;
     try {
       const target = parseHttpTarget(request, allowLoopbackForTests);
       const pinned = await resolvePinnedAddress(target.host, { resolver, allowLoopbackForTests });
+      if (closing || request.aborted || response.destroyed) return;
       const headers = { ...request.headers, host: target.url.host };
       const connectionTokens = String(headers.connection || "").split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
       for (const token of connectionTokens) delete headers[token];
@@ -193,6 +195,9 @@ export async function createPinnedEgressProxy({
     try {
       const target = parseConnectTarget(request.url || "");
       const pinned = await resolvePinnedAddress(target.host, { resolver, allowLoopbackForTests });
+      // DNS can outlive the requesting socket or proxy. Never open a late
+      // upstream connection after either side has begun closing.
+      if (closing || clientSocket.destroyed) return;
       upstream = connect({
         host: pinned.address,
         family: pinned.family,
@@ -242,6 +247,7 @@ export async function createPinnedEgressProxy({
     url: "http://127.0.0.1:" + address.port,
     close() {
       if (!closePromise) closePromise = new Promise((resolve, reject) => {
+        closing = true;
         server.close((error) => error ? reject(error) : resolve());
         for (const socket of clientSockets) socket.destroy();
         server.closeAllConnections?.();
