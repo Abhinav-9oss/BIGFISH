@@ -20,7 +20,7 @@ The request path is:
 - Sessions expire after ten minutes of inactivity and are cleaned up on explicit close or runtime expiry.
 - Only HTTP(S) destinations on standard ports are accepted.
 - Loopback, private, link-local, reserved, multicast and local/internal host targets are blocked; every browser request and redirect is checked.
-- Downloads and service workers are disabled; popups are closed.
+- Downloads, service workers, and WebSockets are disabled; popups are closed.
 - DOM inspection returns bounded visible text and element metadata. It deliberately omits input values.
 - No arbitrary JavaScript evaluation, generic proxy, shell, filesystem, public CDP endpoint, or website action endpoint is exposed.
 
