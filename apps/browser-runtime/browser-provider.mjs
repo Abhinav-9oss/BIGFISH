@@ -13,8 +13,8 @@ export function getBrowserProviderConfig(env = process.env) {
     if (endpoint.protocol !== "wss:" && !(env.NODE_ENV === "test" && endpoint.protocol === "ws:")) {
       throw new Error("CDP endpoint must use secure WSS outside isolated tests");
     }
-    if (endpoint.username || endpoint.password || endpoint.hash) {
-      throw new Error("CDP endpoint must not contain credentials or a fragment");
+    if (endpoint.username || endpoint.password || endpoint.hash || endpoint.search) {
+      throw new Error("CDP endpoint must not contain credentials, query parameters, or a fragment");
     }
     const token = env.BROWSER_CDP_TOKEN || "";
     if (env.NODE_ENV === "production" && token.length < 24) {
