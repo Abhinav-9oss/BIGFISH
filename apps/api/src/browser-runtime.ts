@@ -87,7 +87,7 @@ export async function claimBrowserTask(
   if (!hasNodeCapacity(selected, Number(active?.total ?? 0))) return null;
   const store = new D1TaskStore(db);
   // A unique worker identity per enrolled node prevents tabs from sharing a lease.
-  const task = await store.claimNext(workspaceId, "browser:" + nodeId.slice(0, 48), 300);
+  const task = await store.claimNext(workspaceId, "browser:" + nodeId.slice(0, 48), 300, selected.capabilities.concurrency);
   if (!task) return null;
   if (!task.agent_id) {
     await store.fail(task, "AGENT_REQUIRED");
