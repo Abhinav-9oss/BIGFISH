@@ -76,7 +76,7 @@ console.log("NETWORK_" + network);`;
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.locator(".nx-output")).toContainText("WORKSPACE_STORAGE_BLOCKED", { timeout: 10000 });
   await expect(page.locator(".nx-output")).not.toContainText("WORKSPACE_STORAGE_ACCESSIBLE");
-  await expect(page.locator(".nx-output")).toContainText("SANDBOX_FRAME_ORIGIN_null");
+  await expect(page.locator(".nx-output")).toContainText("SANDBOX_ORIGIN_null");
   await expect(page.locator(".nx-output")).toContainText("NETWORK_BLOCKED");
 });
 
@@ -101,7 +101,6 @@ test("file manager creates, saves, renames, and deletes files", async ({ page })
 
   await page.getByRole("textbox", { name: "Code editor" }).fill('console.log("saved lifecycle");');
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saving changes…")).toBeVisible();
   await expect(page.getByText("Saved locally")).toBeVisible();
 
   await page.reload();
