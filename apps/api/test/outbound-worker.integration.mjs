@@ -52,7 +52,7 @@ async function executeSql(sql, name) {
   ]);
 }
 
-function headers(overrides = {}) {
+function request(url, options = {}, timeoutMs = 15_000) {\n  return fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });\n}\n\nfunction headers(overrides = {}) {
   return {
     Authorization: `Bearer ${token}`,
     "X-BIGFISH-Worker-ID": "node-integration-01",
@@ -63,7 +63,7 @@ function headers(overrides = {}) {
 }
 
 async function post(action, body, extraHeaders = {}) {
-  return fetch(`${baseUrl}/v1/worker/${action}`, {
+  return request(`${baseUrl}/v1/worker/${action}`, {
     method: "POST",
     headers: headers(extraHeaders),
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -76,7 +76,7 @@ async function waitForServer() {
   while (Date.now() < deadline) {
     if (server.exitCode !== null) throw new Error("Wrangler dev exited before becoming ready");
     try {
-      const response = await fetch(`${baseUrl}/health`);
+      const response = await request(`${baseUrl}/health`, {}, 3_000);
       if (response.ok) return;
     } catch (error) {
       lastError = error;
@@ -130,7 +130,7 @@ try {
   server.stderr.on("data", (chunk) => { serverOutput += chunk; });
   await waitForServer();
 
-  const noAuth = await fetch(`${baseUrl}/v1/worker/claim`, { method: "POST" });
+  const noAuth = await request(`${baseUrl}/v1/worker/claim`, { method: "POST" });
   assert.equal(noAuth.status, 401, "missing worker token must be rejected");
 
   const wrongToken = await post("claim", undefined, { Authorization: "Bearer " + "z".repeat(48) });
@@ -142,7 +142,7 @@ try {
   const invalidWorker = await post("claim", undefined, { "X-BIGFISH-Worker-ID": "x" });
   assert.equal(invalidWorker.status, 400, "invalid worker identifiers must be rejected");
 
-  const wrongMethod = await fetch(`${baseUrl}/v1/worker/claim`, { headers: headers() });
+  const wrongMethod = await request(`${baseUrl}/v1/worker/claim`, { headers: headers() });
   assert.equal(wrongMethod.status, 405, "worker actions must reject non-POST requests");
 
   const claimResponse = await post("claim");
@@ -154,7 +154,7 @@ try {
 
   const lease = { taskId: firstClaim.task.id, leaseToken: firstClaim.leaseToken };
   const tooLargeBody = JSON.stringify({ ...lease, payload: "x".repeat(24_100) });
-  const oversized = await fetch(`${baseUrl}/v1/worker/checkpoint`, {
+  const oversized = await request(`${baseUrl}/v1/worker/checkpoint`, {
     method: "POST",
     headers: headers({ "Content-Length": String(Buffer.byteLength(tooLargeBody)) }),
     body: tooLargeBody,
