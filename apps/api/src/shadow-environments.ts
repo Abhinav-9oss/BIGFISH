@@ -72,16 +72,15 @@ export async function handleShadowEnvironmentRequest(
     const name = typeof body.name === "string" ? body.name.trim() : "";
     if (!name || name.length > 60) return respond({error:"INVALID_ENVIRONMENT_NAME"},400,origin);
     try {
-      const active = await db.prepare(
-        "SELECT COUNT(*) AS total FROM shadow_environments WHERE workspace_id=? AND status IN ('waiting_for_host','provisioning','ready')",
-      ).bind(workspaceId).first<{total:number}>();
-      if (Number(active?.total ?? 0) >= MAX_ACTIVE_ENVIRONMENTS) {
+      const id = crypto.randomUUID();
+      const inserted = await db.prepare(
+        "INSERT INTO shadow_environments (id,workspace_id,owner_id,name,status,runtime_type,config_json) " +
+        "SELECT ?,?,?,?,'waiting_for_host','isolated_browser','{}' WHERE " +
+        "(SELECT COUNT(*) FROM shadow_environments WHERE workspace_id=? AND status IN ('waiting_for_host','provisioning','ready')) < ?",
+      ).bind(id,workspaceId,userId,name,workspaceId,MAX_ACTIVE_ENVIRONMENTS).run();
+      if (inserted.meta.changes !== 1) {
         return respond({error:"SHADOW_ENVIRONMENT_LIMIT_REACHED",maxActive:MAX_ACTIVE_ENVIRONMENTS},429,origin);
       }
-      const id = crypto.randomUUID();
-      await db.prepare(
-        "INSERT INTO shadow_environments (id,workspace_id,owner_id,name,status,runtime_type,config_json) VALUES (?,?,?,?,'waiting_for_host','isolated_browser','{}')",
-      ).bind(id,workspaceId,userId,name).run();
       return respond({
         environment:{id,name,status:"waiting_for_host",runtimeType:"isolated_browser",hostNodeId:null,executionReady:false},
         message:"Environment record created. An independent browser host is not deployed yet; no browser is claimed to be running.",
@@ -113,7 +112,9 @@ export async function handleShadowEnvironmentRequest(
   if (isStateRoute && request.method === "PUT") {
     let body:Record<string,unknown>;
     try {
-      const parsed:unknown=await request.json();
+      const raw=await request.text();
+      if(byteLength(raw)>MAX_STATE_BYTES+1024)return respond({error:"STATE_VALUE_TOO_LARGE_OR_INVALID",maxBytes:MAX_STATE_BYTES},413,origin);
+      const parsed:unknown=JSON.parse(raw);
       if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))return respond({error:"INVALID_JSON"},400,origin);
       body=parsed as Record<string,unknown>;
     } catch { return respond({error:"INVALID_JSON"},400,origin); }
@@ -135,10 +136,6 @@ export async function handleShadowEnvironmentRequest(
     } catch { return respond({error:"SHADOW_STATE_WRITE_FAILED"},503,origin); }
   }
 
-  if (!isStateRoute && request.method === "POST" && url.pathname.endsWith("/stop")) {
-    // This route is intentionally handled by the explicit stop endpoint below.
-    return respond({error:"INVALID_ENVIRONMENT_ACTION"},400,origin);
-  }
   if (!isStateRoute && request.method === "DELETE") {
     try {
       await db.prepare(
