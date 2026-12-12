@@ -80,11 +80,11 @@ test("file manager creates, saves, renames, and deletes files", async ({ page })
 
   await page.reload();
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
-  await page.getByRole("button", { name: "File Manager" }).first().click();
-  await page.getByRole("button", { name: "lifecycle.js" }).click();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await page.getByRole("combobox", { name: "Choose source file" }).selectOption("lifecycle.js");
   await expect(page.getByRole("textbox", { name: "Code editor" })).toHaveValue('console.log("saved lifecycle");');
 
-  await page.getByRole("button", { name: "File Manager" }).last().click().catch(() => {});
+  await page.getByRole("button", { name: "File Manager" }).first().click();
   const lifecycleRow = page.locator(".nx-file-row").filter({ hasText: "lifecycle.js" });
   page.once("dialog", dialog => dialog.accept("renamed-lifecycle.js"));
   await lifecycleRow.getByTitle("Rename").click();
