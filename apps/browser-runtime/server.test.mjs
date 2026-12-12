@@ -76,6 +76,21 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
     const unsafeScheme = await post("/v1/navigate", { sessionId, url: "file:///etc/passwd" });
     assert.equal(unsafeScheme.status, 400);
 
+    for (const blockedUrl of [
+      "http://[::1]/",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://192.0.2.10/",
+      "http://198.51.100.10/",
+      "http://203.0.113.10/",
+      "http://[::ffff:127.0.0.1]/",
+    ]) {
+      const blocked = await post("/v1/navigate", { sessionId, url: blockedUrl });
+      assert.equal(blocked.status, 403, `private or reserved target must be blocked: ${blockedUrl}`);
+    }
+
+    const credentialUrl = await post("/v1/navigate", { sessionId, url: "https://user:pass@example.com/" });
+    assert.equal(credentialUrl.status, 400);
+
     const closed = await fetch(baseUrl + "/v1/sessions/" + sessionId, { method: "DELETE", headers });
     assert.equal(closed.status, 200);
     assert.equal((await closed.json()).closed, true);
