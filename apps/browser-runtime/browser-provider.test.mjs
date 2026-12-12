@@ -101,6 +101,7 @@ test("remote browser provider uses Playwright's direct CDP connection", async ()
   }, {
     NODE_ENV: "production",
     BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     BROWSER_CDP_ENDPOINT: "wss://browser.example.test/devtools/browser",
     BROWSER_CDP_TOKEN: "a-secure-test-token-with-sufficient-length",
   });
@@ -154,6 +155,7 @@ test("Cloudflare Browser Run adapter connects through authenticated CDP without 
   }, {
     NODE_ENV: "production",
     BROWSER_RUNTIME_PROVIDER: "cloudflare-browser-run",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
     CLOUDFLARE_API_TOKEN: token,
     CLOUDFLARE_BROWSER_RUN_FREE_PLAN_CONFIRMED: "true",
