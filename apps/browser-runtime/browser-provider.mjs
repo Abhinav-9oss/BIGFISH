@@ -13,6 +13,9 @@ export function getBrowserProviderConfig(env = process.env) {
   }
 
   if (provider === "cdp") {
+    if (env.NODE_ENV === "production" && env.BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED !== "true") {
+      throw new Error("REMOTE_EGRESS_ISOLATION_GUARD: production CDP requires verified provider-host egress isolation");
+    }
     const rawEndpoint = env.BROWSER_CDP_ENDPOINT || "";
     let endpoint;
     try { endpoint = new URL(rawEndpoint); }
@@ -45,6 +48,9 @@ export function getBrowserProviderConfig(env = process.env) {
     if (token.length < 24) throw new Error("CLOUDFLARE_API_TOKEN must be configured securely");
     if (env.CLOUDFLARE_BROWSER_RUN_FREE_PLAN_CONFIRMED !== "true") {
       throw new Error("ZERO_COST_GUARD: confirm the Cloudflare Workers Free plan before enabling Browser Run");
+    }
+    if (env.NODE_ENV === "production" && env.BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED !== "true") {
+      throw new Error("REMOTE_EGRESS_ISOLATION_GUARD: production Browser Run requires verified provider-host egress isolation");
     }
     const keepAliveMs = Number(env.CLOUDFLARE_BROWSER_RUN_KEEP_ALIVE_MS || 600_000);
     if (!Number.isInteger(keepAliveMs) || keepAliveMs < 10_000 || keepAliveMs > 600_000) {
