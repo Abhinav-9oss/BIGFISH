@@ -42,9 +42,12 @@ export async function listFiles(): Promise<NexusFile[]> {
   finally { db.close(); }
 }
 export async function putFile(file: NexusFile): Promise<void> {
-  await putFiles([file]);
+  await writeFiles([file], true);
 }
 export async function putFiles(files: NexusFile[]): Promise<void> {
+  await writeFiles(files, false);
+}
+async function writeFiles(files: NexusFile[], allowOverwrite: boolean): Promise<void> {
   if (files.length === 0) return;
   const incomingPaths = new Set<string>();
   for (const file of files) {
@@ -69,8 +72,14 @@ export async function putFiles(files: NexusFile[]): Promise<void> {
       all.onsuccess = () => {
         const current = all.result as NexusFile[];
         for (const file of files) {
+          const existingExact = current.some(item => item.path === file.path);
           const collision = current.find(item => item.path !== file.path &&
             (item.path.startsWith(file.path + "/") || file.path.startsWith(item.path + "/")));
+          if (!allowOverwrite && existingExact) {
+            failure = new Error("A file with this name already exists.");
+            tx.abort();
+            return;
+          }
           if (collision) {
             failure = new Error("File and folder names cannot collide.");
             tx.abort();
