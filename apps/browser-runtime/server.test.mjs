@@ -102,7 +102,7 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
     const inspected = await post("/v1/inspect", { sessionId });
     assert.equal(inspected.status, 200);
     const inspectedBody = await inspected.json();
-    assert.equal(inspectedBody.snapshot.url, "about:blank");
+    assert.equal(inspectedBody.snapshot.title, "Slow page");
     assert.ok(Array.isArray(inspectedBody.snapshot.links));
     assert.ok(Array.isArray(inspectedBody.snapshot.inputs));
 
