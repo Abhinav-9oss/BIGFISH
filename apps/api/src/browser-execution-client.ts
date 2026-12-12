@@ -78,11 +78,11 @@ export class HttpBrowserRuntime {
   }
 
   async navigate(sessionId: string, url: string): Promise<{ status: number; snapshot: BrowserRuntimeSnapshot }> {
-    return this.jsonRequest("v1/navigate", "POST", { sessionId, url });
+    return this.jsonRequest<{ status: number; snapshot: BrowserRuntimeSnapshot }>("v1/navigate", "POST", { sessionId, url });
   }
 
   async inspect(sessionId: string): Promise<{ snapshot: BrowserRuntimeSnapshot }> {
-    return this.jsonRequest("v1/inspect", "POST", { sessionId });
+    return this.jsonRequest<{ snapshot: BrowserRuntimeSnapshot }>("v1/inspect", "POST", { sessionId });
   }
 
   async screenshot(sessionId: string): Promise<Uint8Array> {
@@ -111,6 +111,6 @@ export class HttpBrowserRuntime {
   }
 
   async closeSession(sessionId: string): Promise<{ closed: boolean }> {
-    return this.jsonRequest("v1/sessions/" + encodeURIComponent(sessionId), "DELETE");
+    return this.jsonRequest<{ closed: boolean }>("v1/sessions/" + encodeURIComponent(sessionId), "DELETE");
   }
 }
