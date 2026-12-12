@@ -179,7 +179,7 @@ test("deployed preview serves isolated CSP headers and executes worker code", as
   const previewUrl = process.env.NEXUS_PREVIEW_URL;
   test.skip(!previewUrl, "Run this check only after the Pages preview is deployed.");
 
-  const pageResponse = await page.request.get(\`\${previewUrl}/nexus.html\`);
+  const pageResponse = await page.request.get(previewUrl + "/nexus.html");
   expect(pageResponse.ok()).toBeTruthy();
   const pageHeaders = pageResponse.headers();
   const pageCsp = pageHeaders["content-security-policy"] ?? "";
@@ -190,7 +190,7 @@ test("deployed preview serves isolated CSP headers and executes worker code", as
   expect(pageHeaders["x-frame-options"]).toBe("DENY");
   expect(pageHeaders["permissions-policy"]).toContain("camera=()");
 
-  const workerResponse = await page.request.get(\`\${previewUrl}/nexus-worker.js\`);
+  const workerResponse = await page.request.get(previewUrl + "/nexus-worker.js");
   expect(workerResponse.ok()).toBeTruthy();
   const workerHeaders = workerResponse.headers();
   const workerCsp = workerHeaders["content-security-policy"] ?? "";
@@ -200,7 +200,7 @@ test("deployed preview serves isolated CSP headers and executes worker code", as
   expect(workerHeaders["x-content-type-options"]).toBe("nosniff");
 
   await page.setViewportSize({ width: 1365, height: 768 });
-  await page.goto(\`\${previewUrl}/nexus.html\`);
+  await page.goto(previewUrl + "/nexus.html");
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
   await page.getByRole("button", { name: "Code Studio" }).first().click();
   await page.getByRole("textbox", { name: "Code editor" }).fill('console.log("LIVE_PREVIEW_WORKER_OK");');
