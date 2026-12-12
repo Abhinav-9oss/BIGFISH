@@ -15,3 +15,26 @@ export function takeTaskClaim(claimRef, terminalOperationRef) {
 export function releaseTaskTerminalOperation(terminalOperationRef) {
   terminalOperationRef.current = false;
 }
+
+
+/**
+ * Create a browser session only for the task that requested it. If the task
+ * stops while the create request is pending, close the late session instead
+ * of attaching it to a subsequent task.
+ */
+export async function createBrowserSessionForClaim({ expectedClaim, claimRef, runningRef, createSession, closeSession }) {
+  if (claimRef.current !== expectedClaim || !runningRef.current) {
+    throw new Error("BROWSER_RUNTIME_STOPPED");
+  }
+  const sessionId = await createSession();
+  if (typeof sessionId !== "string" || !sessionId) {
+    throw new Error("BROWSER_SESSION_CREATION_INVALID");
+  }
+  if (claimRef.current !== expectedClaim || !runningRef.current) {
+    try {
+      await closeSession(sessionId);
+    } catch { /* browser-session expiry remains the cleanup fallback */ }
+    throw new Error("BROWSER_RUNTIME_STOPPED");
+  }
+  return sessionId;
+}
