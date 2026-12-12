@@ -3,6 +3,8 @@ WORKDIR /app
 COPY package.json ./package.json
 RUN npm install --omit=dev --ignore-scripts
 COPY server.mjs ./server.mjs
+COPY browser-provider.mjs ./browser-provider.mjs
+COPY egress-proxy.mjs ./egress-proxy.mjs
 ENV NODE_ENV=production
 EXPOSE 8790
 USER pwuser
