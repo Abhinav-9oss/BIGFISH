@@ -1,6 +1,6 @@
 // User JavaScript runs in a short-lived, local-only worker.
-// The response CSP is the primary boundary: connect-src 'none', no imports,
-// no DOM, no storage, and no embedding or form submission.
+// Output travels over a private MessagePort captured by this handler; user code
+// cannot access that port or forge trusted completion messages.
 for (const api of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "WebTransport", "importScripts", "indexedDB", "caches", "BroadcastChannel"]) {
   try {
     Object.defineProperty(self, api, { value: undefined, writable: false, configurable: false });
@@ -10,46 +10,9 @@ for (const api of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "WebTr
   }
 }
 
-const nativePostMessage = self.postMessage.bind(self);
 const MAX_OUTPUT_MESSAGES = 80;
 const MAX_OUTPUT_BYTES = 64 * 1024;
 const MAX_MESSAGE_CHARS = 2000;
-let outputMessages = 0;
-let outputBytes = 0;
-
-function emit(type, value) {
-  if (!["log", "warn", "console_error", "fatal", "done"].includes(type)) return;
-  const text = String(value).slice(0, MAX_MESSAGE_CHARS);
-  if (type !== "done" && type !== "fatal") {
-    const size = text.length * 2;
-    if (outputMessages >= MAX_OUTPUT_MESSAGES || outputBytes + size > MAX_OUTPUT_BYTES) return;
-    outputMessages += 1;
-    outputBytes += size;
-  }
-  nativePostMessage({ type, value: text });
-}
-
-// User code can access the worker global, so guard the public message channel
-// as well as console methods. It can never manufacture trusted control events.
-try {
-  Object.defineProperty(self, "postMessage", {
-    value: (...args) => {
-      let value;
-      try {
-        value = args.length ? args[0] : "undefined";
-        const text = typeof value === "string" ? value : safeFormat(value);
-        emit("log", text);
-      } catch {
-        emit("log", "[Unserializable message]");
-      }
-    },
-    writable: false,
-    configurable: false,
-  });
-} catch {
-  // If the browser does not permit replacing the public method, the main
-  // thread still accepts only bounded, validated message shapes.
-}
 
 function safeFormat(value) {
   if (typeof value === "string") return value.slice(0, MAX_MESSAGE_CHARS);
@@ -68,10 +31,39 @@ function safeFormat(value) {
   }
 }
 
-nativePostMessage({ type: "ready" });
-
 self.onmessage = async (event) => {
-  const source = event.data && typeof event.data.source === "string" ? event.data.source : "";
+  const data = event.data;
+  const source = data && typeof data.source === "string" ? data.source : "";
+  const outputPort = data && data.outputPort;
+  if (!outputPort || typeof outputPort.postMessage !== "function") return;
+
+  let outputMessages = 0;
+  let outputBytes = 0;
+  const emit = (type, value) => {
+    if (!["log", "warn", "console_error", "fatal", "done"].includes(type)) return;
+    const text = String(value).slice(0, MAX_MESSAGE_CHARS);
+    if (type !== "done" && type !== "fatal") {
+      const size = text.length * 2;
+      if (outputMessages >= MAX_OUTPUT_MESSAGES || outputBytes + size > MAX_OUTPUT_BYTES) return;
+      outputMessages += 1;
+      outputBytes += size;
+    }
+    outputPort.postMessage({ type, value: text });
+  };
+
+  // The ordinary worker-global channel is not the trusted UI transport.
+  // Disabling it prevents direct user postMessage() calls from impersonating
+  // protocol messages or flooding the parent window.
+  try {
+    Object.defineProperty(self, "postMessage", {
+      value: () => undefined,
+      writable: false,
+      configurable: false,
+    });
+  } catch {
+    // The UI listens only to outputPort, never to the worker-global channel.
+  }
+
   const formatArgs = (values) => {
     const parts = values.slice(0, 10).map(safeFormat);
     if (values.length > 10) parts.push("[additional arguments omitted]");
@@ -87,7 +79,7 @@ self.onmessage = async (event) => {
   try {
     const execute = new Function(
       "console",
-      '"use strict"; return (async () => {\\n' + source + "\\n})();",
+      '"use strict"; return (async () => {\n' + source + "\n})();",
     );
     await execute(safeConsole);
     emit("done", "Execution completed.");
