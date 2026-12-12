@@ -56,6 +56,7 @@ export interface ClaimedOutboxEvent {
 }
 
 export interface OutboxStore {
+  prepareAppend(event: OutboxEventInput): D1PreparedStatement;
   append(event: OutboxEventInput): Promise<void>;
   claimPending(limit?: number, leaseSeconds?: number): Promise<ClaimedOutboxEvent[]>;
   markPublished(eventId: string, claimToken: string): Promise<boolean>;
