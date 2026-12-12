@@ -65,8 +65,6 @@ function isTestLoopback(address, allowLoopbackForTests) {
 export async function resolvePinnedAddress(host, {
   resolver = lookup,
   allowLoopbackForTests = false,
-  listenHost = "127.0.0.1",
-  listenPort = 0,
 } = {}) {
   const normalizedHost = String(host || "").replace(/^\[|\]$/g, "").toLowerCase();
   if (!normalizedHost || normalizedHost.includes("%")) {
@@ -149,6 +147,8 @@ export async function createPinnedEgressProxy({
   connect = net.connect,
   httpRequest = http.request,
   allowLoopbackForTests = false,
+  listenHost = "127.0.0.1",
+  listenPort = 0,
 } = {}) {
   const clientSockets = new Set();
   let closing = false;
