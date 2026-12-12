@@ -27,7 +27,7 @@ JSON request bodies are capped at 64 KiB. At most four sessions can exist per pr
 
 - Only HTTP and HTTPS navigation is accepted.
 - Loopback, private, link-local, multicast, reserved IPv4/IPv6 ranges, and local/internal hostnames are blocked. Every browser request and redirect is checked again before it is sent.
-- Downloads are disabled and cancelled; service workers are blocked.
+- Downloads are disabled and cancelled; service workers and WebSockets are blocked.
 - DOM snapshots never collect input values, including passwords and other form contents. Snapshot metadata and total response size are bounded, and inspection has a five-second deadline.
 - The service does not expose a generic proxy, arbitrary JavaScript evaluation, filesystem, shell, or CDP endpoint.
 - Use HTTPS/Tunnel between BIGFISH's control plane and this service. Do not expose port 8790 directly to the public internet.
