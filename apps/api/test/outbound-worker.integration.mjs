@@ -89,7 +89,7 @@ try {
   ];
   const baseline = (await Promise.all(legacyMigrationNames.map((name) =>
     readFile(path.join(root, "apps/api/migrations", name), "utf8"),
-  ))).join("\n").replace(/^PRAGMA foreign_keys\\s*=\\s*ON;\\s*/im, "");
+  ))).join("\n").replace(/^PRAGMA foreign_keys\s*=\s*ON;\s*/im, "");
   await executeSql(baseline, "baseline.sql");
 
   // Apply the same production Agent OS migrations configured for the Worker.
