@@ -24,6 +24,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   const claimRef = useRef<BrowserClaim | null>(null);
   const pollingRef = useRef(false);
   const runningRef = useRef(false);
+  const autoResumeStartedRef = useRef(false);
   const heartbeatRef = useRef<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
@@ -175,7 +176,8 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     const selectedDevice = settings.device === "webgpu" && !webGpuAvailable ? "wasm" : settings.device;
     setAutoResume(settings.autoResume);
     setResumeDevice(selectedDevice);
-    if (settings.autoResume) {
+    if (settings.autoResume && !autoResumeStartedRef.current) {
+      autoResumeStartedRef.current = true;
       if (checkpoint) setStatus("Recovering previous task after restart…");
       if (selectedDevice !== settings.device) saveRuntimeSettings({ autoResume: true, device: selectedDevice });
       start(selectedDevice);
