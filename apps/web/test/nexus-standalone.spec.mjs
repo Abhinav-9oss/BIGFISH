@@ -173,3 +173,42 @@ test("standalone desktop fits desktop and Chromebook-sized viewports", async ({ 
     expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.width);
   }
 });
+
+
+test("deployed preview serves isolated CSP headers and executes worker code", async ({ page }) => {
+  const previewUrl = process.env.NEXUS_PREVIEW_URL;
+  test.skip(!previewUrl, "Run this check only after the Pages preview is deployed.");
+
+  const pageResponse = await page.request.get(\`\${previewUrl}/nexus.html\`);
+  expect(pageResponse.ok()).toBeTruthy();
+  const pageHeaders = pageResponse.headers();
+  const pageCsp = pageHeaders["content-security-policy"] ?? "";
+  expect(pageCsp).toContain("script-src 'self'");
+  expect(pageCsp).not.toContain("unsafe-eval");
+  expect(pageHeaders["x-content-type-options"]).toBe("nosniff");
+  expect(pageHeaders["referrer-policy"]).toBe("no-referrer");
+  expect(pageHeaders["x-frame-options"]).toBe("DENY");
+  expect(pageHeaders["permissions-policy"]).toContain("camera=()");
+
+  const workerResponse = await page.request.get(\`\${previewUrl}/nexus-worker.js\`);
+  expect(workerResponse.ok()).toBeTruthy();
+  const workerHeaders = workerResponse.headers();
+  const workerCsp = workerHeaders["content-security-policy"] ?? "";
+  expect(workerCsp).toContain("script-src 'unsafe-eval'");
+  expect(workerCsp).toContain("connect-src 'none'");
+  expect(workerCsp).toContain("worker-src 'none'");
+  expect(workerHeaders["x-content-type-options"]).toBe("nosniff");
+
+  await page.setViewportSize({ width: 1365, height: 768 });
+  await page.goto(\`\${previewUrl}/nexus.html\`);
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await page.getByRole("textbox", { name: "Code editor" }).fill('console.log("LIVE_PREVIEW_WORKER_OK");');
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.locator(".nx-output")).toContainText("LIVE_PREVIEW_WORKER_OK", { timeout: 10000 });
+  const dimensions = await page.evaluate(() => ({
+    width: document.documentElement.clientWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+  }));
+  expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.width);
+});
