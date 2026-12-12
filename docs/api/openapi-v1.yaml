@@ -1,0 +1,830 @@
+openapi: 3.1.0
+info:
+  title: BIGFISH API
+  version: 1.0.0
+  description: >-
+    Repository-aligned contract for the existing BIGFISH Cloudflare Worker API.
+    This contract documents the current route surface and is not permission to
+    change existing response behavior.
+servers:
+  - url: https://bigfish-api.qurix-ai.workers.dev
+    description: Current deployed Worker endpoint
+  - url: http://127.0.0.1:8787
+    description: Local Wrangler development
+tags:
+  - name: Health
+  - name: Platform
+  - name: Session
+  - name: Agent OS
+  - name: Projects
+  - name: Agents
+  - name: Schedules
+  - name: Tasks
+  - name: Usage
+  - name: Memory
+  - name: Global Chat
+  - name: Intelligence
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Check API and database health
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          description: API and D1 are reachable
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  service: { type: string }
+                  database: { type: string }
+                  environment: { type: string }
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /health/auth:
+    get:
+      tags: [Health]
+      summary: Check AUTHCORE health
+      operationId: getAuthHealth
+      security: []
+      responses:
+        '200':
+          description: AUTHCORE JWKS endpoint is reachable
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  service: { type: string }
+                  jwks: { type: string }
+                  keys: { type: integer }
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/status:
+    get:
+      tags: [Platform]
+      summary: Get platform status
+      operationId: getPlatformStatus
+      security: []
+      responses:
+        '200':
+          description: Platform service status and aggregate metrics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformStatus'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/session:
+    post:
+      tags: [Session]
+      summary: Initialize authenticated session
+      operationId: initializeSession
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Authenticated user and personal workspace initialized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    get:
+      tags: [Session]
+      summary: Get current session
+      operationId: getSession
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Current authenticated user and workspace
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/agent-os/status:
+    get:
+      tags: [Agent OS]
+      summary: Get Agent OS status
+      operationId: getAgentOsStatus
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Workspace-scoped agent, task, schedule and runtime status
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/projects:
+    get:
+      tags: [Projects]
+      summary: List workspace projects
+      operationId: listProjects
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Projects belonging to the authenticated workspace
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projects]
+                properties:
+                  projects:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Project'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Projects]
+      summary: Create a project
+      operationId: createProject
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProjectRequest'
+      responses:
+        '201':
+          description: Project created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  project:
+                    $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/agents:
+    get:
+      tags: [Agents]
+      summary: List workspace agents
+      operationId: listAgents
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Agents in the authenticated workspace
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  agents:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Agent'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Agents]
+      summary: Create an agent
+      operationId: createAgent
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAgentRequest'
+      responses:
+        '201':
+          description: Agent created in draft state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  agent:
+                    $ref: '#/components/schemas/Agent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Requested manager agent does not exist in this workspace
+  /v1/agents/{agentId}/policy:
+    post:
+      tags: [Agents]
+      summary: Update agent policy
+      operationId: updateAgentPolicy
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentPolicy'
+      responses:
+        '200':
+          description: Agent policy updated
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Owner or admin role required
+        '404':
+          description: Agent not found in this workspace
+  /v1/agents/{agentId}/activate:
+    post:
+      tags: [Agents]
+      summary: Activate an agent
+      operationId: activateAgent
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Agent activation result
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Agent not found
+        '409':
+          description: Agent state conflict
+  /v1/agents/{agentId}/pause:
+    post:
+      tags: [Agents]
+      summary: Pause an agent
+      operationId: pauseAgent
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AgentId'
+      responses:
+        '200':
+          description: Agent pause result
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Agent not found
+  /v1/schedules:
+    get:
+      tags: [Schedules]
+      summary: List agent schedules
+      operationId: listSchedules
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Schedules in the authenticated workspace
+    post:
+      tags: [Schedules]
+      summary: Create an agent schedule
+      operationId: createSchedule
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateScheduleRequest'
+      responses:
+        '201':
+          description: Schedule created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Owner/admin or agent scheduling permission required
+  /v1/schedules/{scheduleId}/pause:
+    post:
+      tags: [Schedules]
+      summary: Pause a schedule
+      operationId: pauseSchedule
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ScheduleId'
+      responses:
+        '200':
+          description: Schedule paused
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Schedule not found
+  /v1/schedules/{scheduleId}/resume:
+    post:
+      tags: [Schedules]
+      summary: Resume a schedule
+      operationId: resumeSchedule
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ScheduleId'
+      responses:
+        '200':
+          description: Schedule resumed
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Schedule not found
+  /v1/tasks:
+    get:
+      tags: [Tasks]
+      summary: List workspace tasks
+      operationId: listTasks
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Tasks in the authenticated workspace
+    post:
+      tags: [Tasks]
+      summary: Create and queue a task
+      operationId: createTask
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTaskRequest'
+      responses:
+        '202':
+          description: Task accepted and queued
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          description: Task input too large
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/tasks/{taskId}/events:
+    get:
+      tags: [Tasks]
+      summary: Get task event history
+      operationId: getTaskEvents
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+      responses:
+        '200':
+          description: Ordered event history for a workspace-owned task
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Task not found in this workspace
+  /v1/tasks/{taskId}/cancel:
+    post:
+      tags: [Tasks]
+      summary: Cancel a queued task
+      operationId: cancelTask
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+      responses:
+        '200':
+          description: Queued task cancelled
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Task state conflict
+  /v1/tasks/{taskId}/retry:
+    post:
+      tags: [Tasks]
+      summary: Retry a failed task
+      operationId: retryTask
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+      responses:
+        '200':
+          description: Failed task returned to queued state
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Task state conflict
+  /v1/usage:
+    get:
+      tags: [Usage]
+      summary: Get workspace usage
+      operationId: getUsage
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Workspace usage and budget information
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/memories:
+    get:
+      tags: [Memory]
+      summary: List user memories
+      operationId: listMemories
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: User-scoped memories in the authenticated workspace
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Memory]
+      summary: Create a user memory
+      operationId: createMemory
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMemoryRequest'
+      responses:
+        '201':
+          description: Memory created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/memories/{memoryId}:
+    delete:
+      tags: [Memory]
+      summary: Delete a user memory
+      operationId: deleteMemory
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: memoryId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 80 }
+      responses:
+        '200':
+          description: User-scoped memory deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Memory not found
+  /v1/global-chat:
+    get:
+      tags: [Global Chat]
+      summary: List global chat messages
+      operationId: listGlobalChatMessages
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: after
+          in: query
+          schema: { type: string, format: date-time }
+        - name: afterId
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 50 }
+      responses:
+        '200':
+          description: Global chat messages in chronological order
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Global Chat]
+      summary: Create a global chat message
+      operationId: createGlobalChatMessage
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateChatMessageRequest'
+      responses:
+        '201':
+          description: Message created
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          description: Chat rate or daily limit reached
+  /v1/global-chat/{messageId}/report:
+    post:
+      tags: [Global Chat]
+      summary: Report a global chat message
+      operationId: reportGlobalChatMessage
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: messageId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  enum: [spam, harassment, unsafe, other]
+      responses:
+        '201':
+          description: Message reported
+        '400':
+          description: Invalid report or own-message report
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Message not found
+  /v1/agent-os/runtime/claim:
+    post:
+      tags: [Agent OS]
+      summary: Claim a runtime task
+      operationId: claimAgentRuntimeTask
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Runtime claim result
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/agent-os/runtime/heartbeat:
+    post:
+      tags: [Agent OS]
+      summary: Update runtime heartbeat
+      operationId: updateAgentRuntimeHeartbeat
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Runtime heartbeat accepted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/agent-os/runtime/complete:
+    post:
+      tags: [Agent OS]
+      summary: Complete a runtime task
+      operationId: completeAgentRuntimeTask
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Runtime task completion recorded
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/agent-os/runtime/fail:
+    post:
+      tags: [Agent OS]
+      summary: Record runtime task failure
+      operationId: failAgentRuntimeTask
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Runtime task failure recorded
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /v1/intelligence/requests:
+    post:
+      tags: [Intelligence]
+      summary: Create an intelligence request
+      operationId: createIntelligenceRequest
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IntelligenceRequest'
+      responses:
+        '202':
+          description: Intelligence request accepted for execution
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Provider execution unavailable or disabled
+  /v1/intelligence/requests/{requestId}:
+    get:
+      tags: [Intelligence]
+      summary: Get intelligence request status
+      operationId: getIntelligenceRequest
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Intelligence request status and result
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Request not found
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    AgentId:
+      name: agentId
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 80 }
+    ScheduleId:
+      name: scheduleId
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 80 }
+    TaskId:
+      name: taskId
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 80 }
+  responses:
+    BadRequest:
+      description: Invalid request body or parameters
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Missing, invalid or expired AUTHCORE bearer token
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ServiceUnavailable:
+      description: Required service or dependency is unavailable
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        auth_reason: { type: string }
+    PlatformStatus:
+      type: object
+      required: [platform, stage, services, metrics, database]
+      properties:
+        platform: { const: BIGFISH }
+        stage: { type: string }
+        services: { type: object, additionalProperties: { type: string } }
+        metrics: { type: object, additionalProperties: { type: integer } }
+        database:
+          type: object
+          properties:
+            connected: { type: boolean }
+            tables: { type: integer }
+    SessionResponse:
+      type: object
+      properties:
+        user:
+          type: object
+          properties:
+            id: { type: string }
+            email: { type: string, format: email }
+            displayName: { type: [string, 'null'] }
+        workspace:
+          type: object
+          properties:
+            id: { type: string }
+            name: { type: string }
+            role: { type: string }
+    Project:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        status: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CreateProjectRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        description: { type: string, maxLength: 500, default: '' }
+    Agent:
+      type: object
+      additionalProperties: true
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        role: { type: string }
+        status: { type: string, enum: [draft, active, paused, disabled] }
+    CreateAgentRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+        description: { type: string, maxLength: 500 }
+        role: { type: string, pattern: '^[a-z0-9_-]{2,30}$', default: general }
+        managerAgentId: { type: [string, 'null'] }
+        allowDelegation: { type: boolean, default: false }
+        allowScheduling: { type: boolean, default: false }
+        maxConcurrency: { type: integer, minimum: 1, maximum: 5, default: 1 }
+    AgentPolicy:
+      type: object
+      additionalProperties: false
+      required: [allowDelegation, allowScheduling, maxConcurrency]
+      properties:
+        allowDelegation: { type: boolean }
+        allowScheduling: { type: boolean }
+        maxConcurrency: { type: integer, minimum: 1, maximum: 5 }
+    CreateScheduleRequest:
+      type: object
+      additionalProperties: false
+      required: [agentId, title, instructions, intervalMinutes]
+      properties:
+        agentId: { type: string }
+        title: { type: string, minLength: 1, maxLength: 160 }
+        instructions: { type: string, maxLength: 8000 }
+        intervalMinutes: { type: integer, minimum: 5, maximum: 10080 }
+    CreateTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 160 }
+        input: { type: object, default: {} }
+        agentId: { type: [string, 'null'] }
+        priority: { type: integer, minimum: 1, maximum: 5, default: 3 }
+    CreateMemoryRequest:
+      type: object
+      additionalProperties: true
+      description: >-
+        Current route accepts a memory body. Confirm the exact validation and
+        response schema against the current handler before treating this schema
+        as a strict generated client contract.
+    CreateChatMessageRequest:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 1000 }
+    IntelligenceRequest:
+      type: object
+      additionalProperties: false
+      required: [agentId, messages]
+      properties:
+        agentId: { type: string }
+        taskType: { type: string, enum: [chat, analysis, coding, agent] }
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 30
+          items:
+            type: object
+            additionalProperties: false
+            required: [role, content]
+            properties:
+              role: { type: string, enum: [system, user, assistant] }
+              content: { type: string, minLength: 1, maxLength: 8000 }
