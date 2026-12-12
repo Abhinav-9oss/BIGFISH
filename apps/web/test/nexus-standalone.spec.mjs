@@ -350,6 +350,22 @@ test("multi-file import rejects duplicate names before writing either file", asy
   await expect(page.getByRole("button", { name: "duplicate.js" })).toHaveCount(0);
 });
 
+test("multi-file import rejects oversized file counts before reading the batch", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+
+  await page.locator('input[type="file"]:not([accept])').setInputFiles(
+    Array.from({ length: 499 }, (_, index) => ({
+      name: `bulk-${index}.txt`,
+      mimeType: "text/plain",
+      buffer: Buffer.from("x"),
+    })),
+  );
+  await expect(page.locator(".nx-error")).toContainText("500 files");
+  await expect(page.getByRole("button", { name: "bulk-0.txt" })).toHaveCount(0);
+});
+
 test("multi-file import saves every valid file and persists the batch after reload", async ({ page }) => {
   await page.goto("/nexus.html");
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
