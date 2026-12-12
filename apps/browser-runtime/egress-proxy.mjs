@@ -179,7 +179,7 @@ export async function createPinnedEgressProxy({
   });
 
   server.on("upgrade", (_request, clientSocket) => {
-    clientSocket.end("HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\n\\r\\n");
+    clientSocket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
   });
 
   server.on("connect", async (request, clientSocket, head) => {
