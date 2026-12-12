@@ -283,7 +283,7 @@ async function inspectPage(page, sessionId) {
 async function evaluateWithDeadline(page, sessionId, callback, argument) {
   let timer;
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error("BROWSER_PAGE_EVALUATION_TIMEOUT")), 5_000);
+    timer = setTimeout(() => reject(Object.assign(new Error("BROWSER_PAGE_EVALUATION_TIMEOUT"), { status: 504 })), 5_000);
   });
   try {
     return await Promise.race([page.evaluate(callback, argument), timeout]);
