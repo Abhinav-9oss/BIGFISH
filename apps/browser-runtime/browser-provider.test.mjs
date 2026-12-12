@@ -78,3 +78,35 @@ test("remote browser provider uses Playwright's direct CDP connection", async ()
   assert.equal(call[0], "wss://browser.example.test/devtools/browser");
   assert.equal(call[1].headers.Authorization, "Bearer a-secure-test-token-with-sufficient-length");
 });
+
+test("CDP configuration rejects malformed endpoints, credentials, fragments, and weak production tokens", () => {
+  const base = {
+    NODE_ENV: "production",
+    BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_CDP_TOKEN: "a-secure-test-token-with-sufficient-length",
+  };
+  assert.throws(() => getBrowserProviderConfig({ ...base, BROWSER_CDP_ENDPOINT: "not-a-url" }), /valid WebSocket URL/);
+  assert.throws(() => getBrowserProviderConfig({ ...base, BROWSER_CDP_ENDPOINT: "wss://user:pass@browser.example.test/devtools" }), /credentials or a fragment/);
+  assert.throws(() => getBrowserProviderConfig({ ...base, BROWSER_CDP_ENDPOINT: "wss://browser.example.test/devtools#fragment" }), /credentials or a fragment/);
+  assert.throws(() => getBrowserProviderConfig({
+    NODE_ENV: "production",
+    BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_CDP_ENDPOINT: "wss://browser.example.test/devtools",
+    BROWSER_CDP_TOKEN: "too-short",
+  }), /must be configured/);
+});
+
+test("Cloudflare Browser Run validates account, token, and keep-alive boundaries", () => {
+  const base = {
+    BROWSER_RUNTIME_PROVIDER: "cloudflare-browser-run",
+    CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+    CLOUDFLARE_API_TOKEN: "a-secure-cloudflare-token-long-enough",
+    CLOUDFLARE_BROWSER_RUN_FREE_PLAN_CONFIRMED: "true",
+  };
+  assert.throws(() => getBrowserProviderConfig({ ...base, CLOUDFLARE_ACCOUNT_ID: "not-an-account-id" }), /32-character account ID/);
+  assert.throws(() => getBrowserProviderConfig({ ...base, CLOUDFLARE_API_TOKEN: "short" }), /configured securely/);
+  assert.throws(() => getBrowserProviderConfig({ ...base, CLOUDFLARE_BROWSER_RUN_KEEP_ALIVE_MS: "9999" }), /between 10 seconds and 10 minutes/);
+  assert.throws(() => getBrowserProviderConfig({ ...base, CLOUDFLARE_BROWSER_RUN_KEEP_ALIVE_MS: "not-a-number" }), /between 10 seconds and 10 minutes/);
+  assert.equal(getBrowserProviderConfig({ ...base, CLOUDFLARE_BROWSER_RUN_KEEP_ALIVE_MS: "10000" }).maxSessionLifetimeMs, 10_000);
+  assert.equal(getBrowserProviderConfig({ ...base, CLOUDFLARE_BROWSER_RUN_KEEP_ALIVE_MS: "600000" }).maxSessionLifetimeMs, 600_000);
+});
