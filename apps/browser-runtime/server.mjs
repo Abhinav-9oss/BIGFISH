@@ -137,6 +137,9 @@ async function installRequestGuard(context) {
       await route.abort("blockedbyclient");
     }
   });
+  await context.routeWebSocket("**/*", (socket) => {
+    socket.close({ code: 1008, reason: "WebSockets are disabled by browser network policy" });
+  });
   context.on("page", (page) => {
     page.on("download", (download) => { void download.cancel().catch(() => {}); });
   });
