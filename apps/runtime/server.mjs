@@ -566,8 +566,7 @@ server.on("upgrade", async (req, socket) => {
   const validKey = typeof key === "string" && Buffer.from(key, "base64").length === 16;
   if (req.method !== "GET" || String(req.headers.upgrade || "").toLowerCase() !== "websocket" ||
     !String(req.headers.connection || "").toLowerCase().split(",").map(value => value.trim()).includes("upgrade") ||
-    req.headers["sec-websocket-version"] !== "13" || !validKey ||
-    !protocols.includes("bigfish.terminal.v1")) {
+    req.headers["sec-websocket-version"] !== "13" || !validKey) {
     socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
     socket.destroy();
     return;
@@ -592,7 +591,7 @@ server.on("upgrade", async (req, socket) => {
   }
   const accept = createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
   socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
-    accept + "\r\nSec-WebSocket-Protocol: bigfish.terminal.v1\r\n\r\n");
+    accept + "\r\n\r\n");
   attachTerminalWebSocket(socket, ticket, releaseSocket);
 });
 
