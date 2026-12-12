@@ -31,6 +31,8 @@ DNS validation is a defence-in-depth check, not a substitute for network isolati
 - `POST /v1/browser/sessions`
 - `POST /v1/browser/sessions/{id}/navigate`
 - `POST /v1/browser/sessions/{id}/inspect`
+- `POST /v1/browser/sessions/{id}/follow-link`
+- `POST /v1/browser/sessions/{id}/search` (GET forms only)
 - `POST /v1/browser/sessions/{id}/screenshot`
 - `POST /v1/browser/sessions/{id}/close`
 
@@ -41,6 +43,8 @@ The API requires a verified AUTHCORE session and an owner/admin workspace role. 
 Implemented in this milestone:
 - Real Chromium startup and isolated sessions.
 - Public website navigation.
+- Visible-link following without executing click handlers.
+- GET-only search through visible search forms.
 - DOM/visible-text understanding.
 - Viewport screenshots.
 - Workspace/user session ownership and expiry.
