@@ -588,6 +588,84 @@ paths:
           description: Browser session expired
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /v1/browser/sessions/{sessionId}/follow-link:
+    post:
+      tags: [Browser]
+      summary: Follow a visible link by snapshot index
+      operationId: followBrowserLink
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [index]
+              properties:
+                index: { type: integer, minimum: 0, maximum: 24 }
+      responses:
+        '200':
+          description: Link destination opened with a bounded DOM snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserNavigationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Link destination is blocked by browser network policy
+        '404':
+          description: Visible link or browser session not found
+        '410':
+          description: Browser session expired
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/browser/sessions/{sessionId}/search:
+    post:
+      tags: [Browser]
+      summary: Search using a visible GET-only search form
+      operationId: searchBrowserPage
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string, minLength: 1, maxLength: 300 }
+      responses:
+        '200':
+          description: Search results opened with a bounded DOM snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserNavigationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Search destination is blocked by browser network policy
+        '404':
+          description: Browser session not found
+        '410':
+          description: Browser session expired
+        '422':
+          description: No supported visible GET-only search form was found
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /v1/browser/sessions/{sessionId}/screenshot:
     post:
       tags: [Browser]
