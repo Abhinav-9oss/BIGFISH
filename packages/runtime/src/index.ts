@@ -197,3 +197,52 @@ export function validateWorkerSpec(spec: RuntimeWorkerSpec, provider: RuntimePro
   if (spec.secretReferences.some((name) => !/^[A-Z][A-Z0-9_]{1,79}$/.test(name))) errors.push("secret references must be environment-variable names");
   return errors;
 }
+
+
+export interface RuntimeProviderRegistry {
+  list(): Promise<RuntimeProviderDescriptor[]>;
+  adapterFor(providerId: string): RuntimeProviderAdapter | null;
+}
+
+/**
+ * The broker is inert until provision() is explicitly called. It never picks
+ * a paid tier outside the supplied policy and rechecks live provider capacity
+ * immediately before asking an adapter to create a worker.
+ */
+export class RuntimeBroker {
+  constructor(
+    private readonly registry: RuntimeProviderRegistry,
+    private readonly requirements: RuntimeRequirements,
+  ) {}
+
+  async select(): Promise<RuntimeSelection> {
+    return selectRuntimeProvider(await this.registry.list(), this.requirements);
+  }
+
+  async provision(spec: RuntimeWorkerSpec): Promise<RuntimeWorkerSnapshot> {
+    const selection = await this.select();
+    if (selection.status !== "selected") throw new Error(selection.code + ": " + selection.message);
+    const provider = selection.provider;
+    if (spec.providerId !== provider.id) throw new Error("Worker provider does not match the provider selected by BIGFISH policy");
+    const specErrors = validateWorkerSpec(spec, provider);
+    if (specErrors.length) throw new Error("Invalid worker specification: " + specErrors.join("; "));
+    const adapter = this.registry.adapterFor(provider.id);
+    if (!adapter || adapter.providerId !== provider.id) throw new Error("No matching provider adapter is registered");
+
+    const live = await adapter.inspectCapabilities();
+    if (!live.executionModes.includes(this.requirements.executionMode) ||
+        (this.requirements.persistentBackgroundExecution && !live.persistentBackgroundExecution) ||
+        (this.requirements.docker && !live.docker) ||
+        (this.requirements.outboundHttps && !live.outboundHttps) ||
+        live.maxMemoryMb < spec.memoryMb ||
+        live.maxCpuCores < spec.cpuCores) {
+      throw new Error("Live provider capabilities no longer satisfy the approved worker specification");
+    }
+
+    const snapshot = await adapter.provisionWorker(spec);
+    if (snapshot.providerId !== provider.id || snapshot.workerId !== spec.workerId) {
+      throw new Error("Provider returned a worker identity that does not match the requested resource");
+    }
+    return snapshot;
+  }
+}
