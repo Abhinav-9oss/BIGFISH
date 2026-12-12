@@ -876,18 +876,20 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (!publicSessionId) {
       if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405, corsOrigin);
       try {
-        await env.DB.prepare("DELETE FROM browser_sessions WHERE expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now')").run();
+        await env.DB.prepare("DELETE FROM browser_sessions WHERE expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now') OR hard_expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now')").run();
         const active = await env.DB.prepare(
           "SELECT COUNT(*) AS total FROM browser_sessions WHERE workspace_id=? AND user_id=? AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')",
         ).bind(session.membership.workspace_id, session.membership.id).first<{total:number}>();
         if (Number(active?.total ?? 0) >= 2) return json({ error: "BROWSER_SESSION_LIMIT_REACHED" }, 429, corsOrigin);
         const remote = await runtime.createSession();
         const id = crypto.randomUUID();
-        const expiresAt = new Date(Date.now() + remote.expiresInMs).toISOString();
+        const createdAt = Date.now();
+        const hardExpiresAt = new Date(createdAt + remote.maxLifetimeMs).toISOString();
+        const expiresAt = new Date(Math.min(createdAt + remote.expiresInMs, createdAt + remote.maxLifetimeMs)).toISOString();
         try {
           await env.DB.prepare(
-            "INSERT INTO browser_sessions (id,workspace_id,user_id,runtime_session_id,expires_at) VALUES (?,?,?,?,?)",
-          ).bind(id, session.membership.workspace_id, session.membership.id, remote.sessionId, expiresAt).run();
+            "INSERT INTO browser_sessions (id,workspace_id,user_id,runtime_session_id,expires_at,hard_expires_at) VALUES (?,?,?,?,?,?)",
+          ).bind(id, session.membership.workspace_id, session.membership.id, remote.sessionId, expiresAt, hardExpiresAt).run();
         } catch {
           await runtime.closeSession(remote.sessionId).catch(() => {});
           return json({ error: "BROWSER_SESSION_PERSISTENCE_FAILED" }, 503, corsOrigin);
@@ -901,12 +903,12 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
 
     if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405, corsOrigin);
     const owned = await env.DB.prepare(
-      "SELECT id,runtime_session_id,expires_at FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=? LIMIT 1",
+      "SELECT id,runtime_session_id,expires_at,hard_expires_at FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=? LIMIT 1",
     ).bind(publicSessionId, session.membership.workspace_id, session.membership.id).first<{
-      id:string;runtime_session_id:string;expires_at:string;
+      id:string;runtime_session_id:string;expires_at:string;hard_expires_at:string;
     }>();
     if (!owned) return json({ error: "BROWSER_SESSION_NOT_FOUND" }, 404, corsOrigin);
-    if (owned.expires_at <= new Date().toISOString()) {
+    if (owned.expires_at <= new Date().toISOString() || owned.hard_expires_at <= new Date().toISOString()) {
       await env.DB.prepare("DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?")
         .bind(publicSessionId, session.membership.workspace_id, session.membership.id).run();
       return json({ error: "BROWSER_SESSION_EXPIRED" }, 410, corsOrigin);
@@ -919,9 +921,10 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       return json({ closed: true }, 200, corsOrigin);
     }
 
+    const idleExpiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
     await env.DB.prepare(
-      "UPDATE browser_sessions SET last_used_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),expires_at=? WHERE id=? AND workspace_id=? AND user_id=?",
-    ).bind(new Date(Date.now() + 10 * 60 * 1000).toISOString(), publicSessionId, session.membership.workspace_id, session.membership.id).run();
+      "UPDATE browser_sessions SET last_used_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),expires_at=MIN(?,hard_expires_at) WHERE id=? AND workspace_id=? AND user_id=?",
+    ).bind(idleExpiresAt, publicSessionId, session.membership.workspace_id, session.membership.id).run();
 
     try {
       if (action === "navigate") {
