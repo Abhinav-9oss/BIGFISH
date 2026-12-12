@@ -853,7 +853,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
 
 
 
-  const browserSessionMatch = url.pathname.match(/^\\/v1\\/browser\\/sessions(?:\\/([^/]+)\\/(navigate|inspect|screenshot|close|follow-link|search))?$/);
+  const browserSessionMatch = url.pathname.match(/^\/v1\/browser\/sessions(?:\/([^/]+)\/(navigate|inspect|screenshot|close|follow-link|search))?$/);
   if (browserSessionMatch) {
     let session;
     try {
