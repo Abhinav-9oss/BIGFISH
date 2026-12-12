@@ -67,11 +67,17 @@ if (factory) {
     } catch { resolve("BLOCKED"); }
   });
 }
-console.log("WORKSPACE_STORAGE_" + result);`;
+let network = "BLOCKED";
+try { await fetch(location.href); network = "ALLOWED"; } catch {}
+console.log("WORKSPACE_STORAGE_" + result);
+console.log("SANDBOX_ORIGIN_" + location.origin);
+console.log("NETWORK_" + network);`;
   await page.getByRole("textbox", { name: "Code editor" }).fill(attack);
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.locator(".nx-output")).toContainText("WORKSPACE_STORAGE_BLOCKED", { timeout: 10000 });
   await expect(page.locator(".nx-output")).not.toContainText("WORKSPACE_STORAGE_ACCESSIBLE");
+  await expect(page.locator(".nx-output")).toContainText("SANDBOX_ORIGIN_null");
+  await expect(page.locator(".nx-output")).toContainText("NETWORK_BLOCKED");
 });
 
 test("Code Studio stops an infinite loop after its execution time limit", async ({ page }) => {
@@ -291,6 +297,7 @@ test("deployed preview serves isolated CSP headers and executes worker code", as
   expect(executorCsp).toContain("script-src 'unsafe-inline' 'unsafe-eval'");
   expect(executorCsp).toContain("connect-src 'none'");
   expect(executorCsp).toContain("frame-ancestors 'self'");
+  expect(executorCsp).toContain("navigate-to 'none'");
   expect(executorHeaders["x-content-type-options"]).toBe("nosniff");
 
   await page.setViewportSize({ width: 1365, height: 768 });
