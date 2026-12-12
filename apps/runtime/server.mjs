@@ -19,6 +19,7 @@ const WORKSPACE_ROOT = join(CHECKPOINT_ROOT, "workspaces");
 const MAX_TERMINAL_OUTPUT = 8000;
 const MAX_TERMINAL_FILE_BYTES = 64 * 1024;
 let active = 0;
+const activeTerminalSessions = new Set();
 let state = { runtimeId: process.env.RUNTIME_ID || randomUUID(), runtimeVersion: "1.1.0", modelIds: MODEL_IDS,
   queuedTaskIds: [], status: "offline", capturedAt: Date.now(), terminalSessions: {} };
 let stateWrite = Promise.resolve();
@@ -253,6 +254,8 @@ const server = http.createServer(async (req, res) => {
     const key = terminalKey(workspaceId, sessionId);
     const session = state.terminalSessions[key] || { sessionId, workspaceId, workingDirectory: "/workspace", shell: "restricted", commandHistory: [], commandResults: {}, interrupted: false, createdAt: Date.now() };
     if (session.commandResults && session.commandResults[commandId]) return send(res, 200, { ...session.commandResults[commandId], duplicate: true });
+    if (activeTerminalSessions.has(key)) return send(res, 409, { error: "TERMINAL_SESSION_BUSY" });
+    activeTerminalSessions.add(key);
     try {
       const result = await executeSafeCommand(workspaceId, command);
       const record = { commandId, command: command.slice(0, 1000), output: result.output, exitCode: result.exitCode, completedAt: Date.now() };
