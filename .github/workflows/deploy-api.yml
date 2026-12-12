@@ -53,3 +53,25 @@ jobs:
             exit 1
           fi
           echo "Agent OS status correctly rejects unauthenticated requests"
+          nexus_status=$(curl --silent --show-error --output /tmp/nexus-files-status.json --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/nexus/files)
+          test "$nexus_status" = "401"
+          echo "NEXUS cloud-file endpoint correctly rejects unauthenticated requests"
+          nexus_settings_status=$(curl --silent --show-error --output /tmp/nexus-settings-status.json --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/nexus/settings)
+          test "$nexus_settings_status" = "401"
+          echo "NEXUS cloud-settings endpoint correctly rejects unauthenticated requests"
+          curl --silent --show-error --request OPTIONS --dump-header /tmp/nexus-cors-headers.txt --output /dev/null \
+            --header "Origin: https://feature-nexus-browser-founda.bigfish-web.pages.dev" \
+            --header "Access-Control-Request-Method: PUT" \
+            --header "Access-Control-Request-Headers: authorization,content-type" \
+            https://bigfish-api.qurix-ai.workers.dev/v1/nexus/files
+          grep -qi "Access-Control-Allow-Origin: https://feature-nexus-browser-founda.bigfish-web.pages.dev" /tmp/nexus-cors-headers.txt
+          grep -qi "Access-Control-Allow-Methods: .*PUT" /tmp/nexus-cors-headers.txt
+          echo "NEXUS cloud-file CORS preflight allows authenticated PUT from the preview origin"
+          curl --silent --show-error --request OPTIONS --dump-header /tmp/nexus-branch-cors-headers.txt --output /dev/null \
+            --header "Origin: https://feat-nexus-cloud-desktop-age.bigfish-web.pages.dev" \
+            --header "Access-Control-Request-Method: PUT" \
+            --header "Access-Control-Request-Headers: authorization,content-type" \
+            https://bigfish-api.qurix-ai.workers.dev/v1/nexus/files
+          grep -qi "Access-Control-Allow-Origin: https://feat-nexus-cloud-desktop-age.bigfish-web.pages.dev" /tmp/nexus-branch-cors-headers.txt
+          grep -qi "Access-Control-Allow-Methods: .*PUT" /tmp/nexus-branch-cors-headers.txt
+          echo "NEXUS integration-branch preview CORS preflight is valid"

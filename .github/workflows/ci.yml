@@ -6,7 +6,7 @@ on:
   pull_request:
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,6 +18,12 @@ jobs:
       - name: Bundle Cloudflare Worker without deploying
         run: npx wrangler deploy --dry-run --outdir /tmp/bigfish-worker --config apps/api/wrangler.toml
       - run: npm run test
+      - name: Install Playwright test runner
+        run: npm install --no-save --package-lock=false @playwright/test@1.58.0
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run NEXUS browser tests
+        run: npx playwright test -c apps/web/playwright.config.mjs
       - name: Validate local runtime bridge syntax
         run: node --check apps/runtime/server.mjs
       - name: Test local runtime request validation and concurrency
@@ -39,7 +45,11 @@ jobs:
           assert {"workspaces", "users", "projects", "agents", "tasks", "memories",
                   "global_chat_messages", "global_chat_reports", "usage_budgets",
                   "usage_reservations", "task_events", "agent_schedules",
-                  "agent_runtime_heartbeats"} <= tables
+                  "agent_runtime_heartbeats", "nexus_files", "nexus_settings"} <= tables
+          nexus_columns = {row[1] for row in db.execute("PRAGMA table_info(nexus_files)")}
+          assert {"workspace_id", "user_id", "path", "content", "revision", "created_at", "updated_at"} <= nexus_columns
+          settings_columns = {row[1] for row in db.execute("PRAGMA table_info(nexus_settings)")}
+          assert {"workspace_id", "user_id", "wallpaper", "desktop_state_json", "updated_at"} <= settings_columns
           task_columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
           assert {"attempt_count", "max_attempts", "scheduled_at", "locked_until",
                   "worker_id", "last_error", "parent_task_id", "delegated_by_agent_id",
@@ -64,11 +74,21 @@ jobs:
               db.executescript((legacy / name).read_text())
           production_migration = Path("apps/api/agent-os-migrations/0001_agent_os_execution.sql")
           db.executescript(production_migration.read_text())
+          nexus_migration = Path("apps/api/agent-os-migrations/0002_nexus_cloud_files.sql")
+          db.executescript(nexus_migration.read_text())
+          nexus_sessions_migration = Path("apps/api/agent-os-migrations/0003_nexus_desktop_sessions.sql")
+          db.executescript(nexus_sessions_migration.read_text())
+          nexus_executions_migration = Path("apps/api/agent-os-migrations/0004_nexus_execution_events.sql")
+          db.executescript(nexus_executions_migration.read_text())
           columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
           assert {"parent_task_id", "delegated_by_agent_id", "delegation_depth",
                   "delegation_key", "schedule_id"} <= columns
           tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-          assert {"agent_schedules", "agent_runtime_heartbeats"} <= tables
+          assert {"agent_schedules", "agent_runtime_heartbeats", "nexus_files", "nexus_settings", "nexus_executions"} <= tables
+          nexus_columns = {row[1] for row in db.execute("PRAGMA table_info(nexus_files)")}
+          assert {"workspace_id", "user_id", "path", "content", "revision", "created_at", "updated_at"} <= nexus_columns
+          settings_columns = {row[1] for row in db.execute("PRAGMA table_info(nexus_settings)")}
+          assert {"workspace_id", "user_id", "wallpaper", "updated_at"} <= settings_columns
           assert db.execute("PRAGMA foreign_key_check").fetchall() == []
           print("Validated isolated production migration against the existing BIGFISH baseline")
           PY
@@ -92,6 +112,8 @@ jobs:
           test "$activate_status" = "401"
           events_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/tasks/test/events)
           test "$events_status" = "401"
+          nexus_files_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/nexus/files)
+          test "$nexus_files_status" = "401"
           cancel_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" --request POST https://bigfish-api.qurix-ai.workers.dev/v1/tasks/test/cancel)
           test "$cancel_status" = "401"
           curl --silent --show-error --dump-header /tmp/bigfish-headers.txt --output /dev/null --header "Origin: https://bigfish-web.pages.dev" https://bigfish-api.qurix-ai.workers.dev/v1/status

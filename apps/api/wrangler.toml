@@ -5,7 +5,7 @@ workers_dev = true
 
 [vars]
 APP_ENV = "production"
-ALLOWED_ORIGINS = "https://bigfish-web.pages.dev,http://localhost:5173"
+ALLOWED_ORIGINS = "https://bigfish-web.pages.dev,http://localhost:5173,https://feature-nexus-browser-founda.bigfish-web.pages.dev,https://feat-nexus-cloud-desktop-age.bigfish-web.pages.dev"
 AUTHCORE_ISSUER = "https://ep-wild-fog-bh9z3lmo.neonauth.c-10.eu-central-1.aws.neon.tech"
 AUTHCORE_JWKS_URL = "https://ep-wild-fog-bh9z3lmo.neonauth.c-10.eu-central-1.aws.neon.tech/authcore/auth/.well-known/jwks.json"
 

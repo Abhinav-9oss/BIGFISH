@@ -66,3 +66,30 @@
 - [ ] Add data export and deletion workflows
 - [ ] Add production monitoring, alerting and incident procedures
 - [ ] Review accessibility, responsive behavior and operational documentation
+
+## Phase 8 — NEXUS Browser and dual runtimes
+- [x] Add NEXUS Browser to the authenticated workspace
+- [x] Add browser-local file editing and browser storage
+- [x] Add isolated JavaScript execution with a hard timeout
+- [ ] Verify browser execution and UI in CI/preview
+- [x] Add authenticated runtime capability/status endpoint
+- [x] Connect NEXUS Browser to runtime status
+- [ ] Add runtime capability and execution contracts
+- [ ] Add authenticated execution records, quotas and cancellation
+- [ ] Build an authorized local device connector
+- [ ] Select a cloud Linux execution provider only after cost and isolation review
+- [x] Add authenticated cloud file sync for NEXUS workspace files
+- [ ] Add file version history and agent-to-runtime integration
+
+### NEXUS-6 — Browser desktop shell
+- [x] Add a browser-rendered desktop surface and app launcher.
+- [x] Add desktop icons, searchable Start menu, taskbar and live clock.
+- [x] Add movable, minimizable, maximizable, closable and resizable app windows.
+- [x] Add session-level desktop wallpaper settings.
+- [x] Add Cloud Files and Code Studio app windows.
+- [x] Persist desktop wallpaper preferences through authenticated cloud settings.
+- [x] Add nested cloud folders, text upload/download, rename and delete controls.
+- [x] Save and restore open-window layout through authenticated desktop settings.
+- [x] Add sandboxed Browser app and App Library install/remove controls.
+- [x] Add browser-permission Notifications app and Runtime Manager.
+- [ ] Add further first-party productivity apps and offline app packaging.

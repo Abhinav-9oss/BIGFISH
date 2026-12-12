@@ -1,5 +1,6 @@
 import { runAgentWorker } from "./agent-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
+import type { RuntimeStatusResponse } from "@bigfish/contracts";
 
 interface Env {
   DB: D1Database;
@@ -86,42 +87,63 @@ async function verifyBearer(request: Request, env: Env, onFailure?: (reason: str
   if (parts.length !== 3) return fail("malformed_jwt");
   if (!env.AUTHCORE_ISSUER || !env.AUTHCORE_JWKS_URL) return fail("auth_config_missing");
 
+  let header: { alg?: string; kid?: string; typ?: string };
+  let claims: AuthClaims;
+  let signature: Uint8Array;
   try {
-    const header = decodeJwtPart<{ alg?: string; kid?: string; typ?: string }>(parts[0]);
-    const claims = decodeJwtPart<AuthClaims>(parts[1]);
-    if (header.alg !== "EdDSA" || !header.kid || (header.typ !== undefined && header.typ !== "JWT" && header.typ !== "at+jwt")) return fail("unsupported_jwt_header");
-    if (claims.iss !== env.AUTHCORE_ISSUER) return fail("issuer_mismatch");
-    if (typeof claims.sub !== "string" || !claims.sub) return fail("subject_missing");
-    if (typeof claims.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) return fail("email_missing_or_invalid");
-    if (claims.role !== "authenticated") return fail("role_mismatch");
-    if (claims.emailVerified === false || claims.email_verified === false) return fail("email_unverified");
+    const decodedHeader: unknown = decodeJwtPart<unknown>(parts[0]);
+    const decodedClaims: unknown = decodeJwtPart<unknown>(parts[1]);
+    if (!decodedHeader || typeof decodedHeader !== "object" || Array.isArray(decodedHeader)) throw new Error("JWT header must be an object");
+    if (!decodedClaims || typeof decodedClaims !== "object" || Array.isArray(decodedClaims)) throw new Error("JWT claims must be an object");
+    header = decodedHeader as { alg?: string; kid?: string; typ?: string };
+    claims = decodedClaims as AuthClaims;
+    signature = decodeBase64Url(parts[2]);
+  } catch {
+    return fail("malformed_jwt");
+  }
 
-    const now = Math.floor(Date.now() / 1000);
-    if (!Number.isFinite(claims.exp) || claims.exp <= now || claims.exp > now + 60 * 60) return fail("token_expired_or_invalid_exp");
-    if (typeof claims.nbf === "number" && claims.nbf > now + 60) return fail("token_not_yet_valid");
-    if (typeof claims.iat === "number" && claims.iat > now + 60) return fail("token_issued_in_future");
+  if (header.alg !== "EdDSA" || !header.kid || (header.typ !== undefined && header.typ !== "JWT" && header.typ !== "at+jwt")) return fail("unsupported_jwt_header");
+  if (claims.iss !== env.AUTHCORE_ISSUER) return fail("issuer_mismatch");
+  if (typeof claims.sub !== "string" || !claims.sub) return fail("subject_missing");
+  if (typeof claims.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) return fail("email_missing_or_invalid");
+  if (claims.role !== "authenticated") return fail("role_mismatch");
+  if (claims.emailVerified === false || claims.email_verified === false) return fail("email_unverified");
 
-    let keys = await loadJwks(env);
-    let jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
-    if (!jwk) {
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(claims.exp) || claims.exp <= now || claims.exp > now + 60 * 60) return fail("token_expired_or_invalid_exp");
+  if (typeof claims.nbf === "number" && claims.nbf > now + 60) return fail("token_not_yet_valid");
+  if (typeof claims.iat === "number" && claims.iat > now + 60) return fail("token_issued_in_future");
+
+  let keys: AuthJwk[];
+  try {
+    keys = await loadJwks(env);
+  } catch {
+    return fail("jwks_unavailable");
+  }
+  let jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
+  if (!jwk) {
+    try {
       keys = await loadJwks(env, true);
-      jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
+    } catch {
+      return fail("jwks_unavailable");
     }
-    if (!jwk) return fail("signing_key_not_found");
+    jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
+  }
+  if (!jwk) return fail("signing_key_not_found");
 
+  try {
     const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
     const valid = await crypto.subtle.verify(
       { name: "Ed25519" },
       publicKey,
-      decodeBase64Url(parts[2]),
+      signature,
       new TextEncoder().encode(parts[0] + "." + parts[1]),
     );
     return valid ? claims : fail("signature_invalid");
   } catch {
-    return fail("verifier_exception");
+    return fail("signature_verifier_unavailable");
   }
 }
-
 function workspaceIdFor(userId: string): string {
   return "personal_" + userId;
 }
@@ -179,7 +201,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       status: 204,
       headers: {
         ...(corsOrigin ? { "Access-Control-Allow-Origin": corsOrigin, Vary: "Origin" } : {}),
-        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, Authorization",
         "Access-Control-Max-Age": "600",
       },
@@ -337,6 +359,301 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       }, 200, corsOrigin);
     } catch {
       return json({ error: "AGENT_OS_STATUS_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/runtime/status") {
+    let authReason = "unknown";
+    const claims = await verifyBearer(request, env, (reason) => { authReason = reason; });
+    if (!claims) {
+      const verifierUnavailable = ["auth_config_missing", "jwks_unavailable", "signature_verifier_unavailable"].includes(authReason);
+      return verifierUnavailable
+        ? json({ error: "AUTH_VERIFIER_UNAVAILABLE" }, 503, corsOrigin)
+        : json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    }
+
+    let membership;
+    try {
+      membership = await env.DB.prepare(
+        "SELECT workspace_id, role FROM workspace_members WHERE user_id = ? AND workspace_id = ?",
+      ).bind(claims.sub, workspaceIdFor(claims.sub)).first<{ workspace_id: string; role: string }>();
+    } catch {
+      return json({ error: "WORKSPACE_LOOKUP_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!membership) return json({ error: "WORKSPACE_ACCESS_DENIED" }, 403, corsOrigin);
+
+    const status: RuntimeStatusResponse = {
+      workspaceId: membership.workspace_id,
+      runtimes: {
+        browserJavaScript: {
+          status: "available",
+          scope: "current_browser_tab",
+          capabilities: ["javascript"],
+          limitations: ["no_shell", "no_background_processes", "no_host_filesystem", "no_network"],
+        },
+        cloudLinux: {
+          status: "not_configured",
+          capabilities: [],
+          reason: "No isolated cloud execution provider is configured. Cloudflare Containers requires a paid Workers plan and has not been enabled.",
+        },
+        deviceRuntime: {
+          status: "not_connected",
+          capabilities: [],
+          reason: "No administrator-approved local device connector is paired.",
+        },
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    return json(status, 200, corsOrigin);
+  }
+
+  if (url.pathname === "/v1/nexus/executions" && request.method === "GET") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    try {
+      await env.DB.prepare("UPDATE nexus_executions SET status = 'timed_out',updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE workspace_id = ? AND user_id = ? AND status = 'running' AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')").bind(session.membership.workspace_id, session.membership.id).run();
+      const [daily, active, recent] = await Promise.all([
+        env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
+        env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND status = 'running' AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
+        env.DB.prepare("SELECT id,status,duration_ms,created_at,updated_at FROM nexus_executions WHERE workspace_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 10").bind(session.membership.workspace_id, session.membership.id).all(),
+      ]);
+      return json({ quota: { runsUsed24Hours: daily?.count ?? 0, runsLimit24Hours: 30, concurrentRuns: active?.count ?? 0, concurrentLimit: 1, timeoutMs: 3000 }, recent: recent.results ?? [] }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_EXECUTIONS_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
+  if (url.pathname === "/v1/nexus/executions" && request.method === "POST") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    let body: { executionId?: unknown; action?: unknown; durationMs?: unknown; outputBytes?: unknown };
+    try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    const executionId = typeof body.executionId === "string" ? body.executionId : "";
+    const action = body.action;
+    if (!/^[0-9a-f-]{36}$/i.test(executionId) || !["start", "completed", "failed", "cancelled", "timed_out"].includes(String(action))) {
+      return json({ error: "INVALID_EXECUTION_EVENT" }, 400, corsOrigin);
+    }
+    try {
+      await env.DB.prepare("UPDATE nexus_executions SET status = 'timed_out',updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE workspace_id = ? AND user_id = ? AND status = 'running' AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')").bind(session.membership.workspace_id, session.membership.id).run();
+      if (action === "start") {
+        const inserted = await env.DB.prepare(
+          "INSERT INTO nexus_executions (id,workspace_id,user_id,runtime,status) SELECT ?,?,?,'browser_javascript','running' WHERE (SELECT COUNT(*) FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')) < 30 AND (SELECT COUNT(*) FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND status = 'running' AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')) < 1"
+        ).bind(executionId, session.membership.workspace_id, session.membership.id, session.membership.workspace_id, session.membership.id, session.membership.workspace_id, session.membership.id).run();
+        if (!inserted.meta.changes) {
+          const [daily, active] = await Promise.all([
+            env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
+            env.DB.prepare("SELECT COUNT(*) AS count FROM nexus_executions WHERE workspace_id = ? AND user_id = ? AND status = 'running' AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')").bind(session.membership.workspace_id, session.membership.id).first<{ count: number }>(),
+          ]);
+          if ((daily?.count ?? 0) >= 30) return json({ error: "NEXUS_DAILY_EXECUTION_LIMIT", message: "The browser runtime allows 30 runs per 24 hours on this workspace." }, 429, corsOrigin);
+          return json({ error: "NEXUS_EXECUTION_ALREADY_RUNNING", message: "Only one browser execution may run at a time." }, 429, corsOrigin);
+        }
+        return json({ accepted: true, executionId, limits: { runsPer24Hours: 30, concurrentRuns: 1, timeoutMs: 3000, maxOutputBytes: 160000 } }, 202, corsOrigin);
+      }
+      const terminalStatus = action as "completed" | "failed" | "cancelled" | "timed_out";
+      const durationMs = typeof body.durationMs === "number" && Number.isFinite(body.durationMs) ? Math.max(0, Math.min(3000, Math.round(body.durationMs))) : 0;
+      const outputBytes = typeof body.outputBytes === "number" && Number.isFinite(body.outputBytes) ? Math.max(0, Math.min(160000, Math.round(body.outputBytes))) : 0;
+      const updated = await env.DB.prepare("UPDATE nexus_executions SET status = ?,duration_ms = ?,output_bytes = ?,updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND user_id = ? AND status = 'running'").bind(terminalStatus, durationMs, outputBytes, executionId, session.membership.workspace_id, session.membership.id).run();
+      if (!updated.meta.changes) return json({ error: "EXECUTION_NOT_FOUND_OR_FINISHED" }, 404, corsOrigin);
+      return json({ accepted: true, executionId, status: action }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_EXECUTION_EVENT_FAILED" }, 503, corsOrigin);
+    }
+  }
+
+  if (url.pathname === "/v1/nexus/export" && request.method === "GET") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    try {
+      const [files, settings, executions] = await Promise.all([
+        env.DB.prepare("SELECT path,content,revision,created_at,updated_at FROM nexus_files WHERE workspace_id = ? AND user_id = ? ORDER BY path LIMIT 100").bind(session.membership.workspace_id, session.membership.id).all(),
+        env.DB.prepare("SELECT wallpaper,desktop_state_json,updated_at FROM nexus_settings WHERE workspace_id = ? AND user_id = ?").bind(session.membership.workspace_id, session.membership.id).first<{ wallpaper: string; desktop_state_json: string; updated_at: string }>(),
+        env.DB.prepare("SELECT id,runtime,status,duration_ms,output_bytes,created_at,updated_at FROM nexus_executions WHERE workspace_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 100").bind(session.membership.workspace_id, session.membership.id).all(),
+      ]);
+      let desktopState: unknown = {};
+      try { desktopState = JSON.parse(settings?.desktop_state_json ?? "{}"); } catch { desktopState = {}; }
+      return json({ schemaVersion: 1, exportedAt: new Date().toISOString(), files: files.results ?? [], executions: executions.results ?? [], settings: { wallpaper: settings?.wallpaper ?? "aurora", desktopState, updatedAt: settings?.updated_at ?? null } }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_EXPORT_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
+  if (url.pathname === "/v1/nexus/workspace" && request.method === "DELETE") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    try {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM nexus_files WHERE workspace_id = ? AND user_id = ?").bind(session.membership.workspace_id, session.membership.id),
+        env.DB.prepare("DELETE FROM nexus_settings WHERE workspace_id = ? AND user_id = ?").bind(session.membership.workspace_id, session.membership.id),
+        env.DB.prepare("DELETE FROM nexus_executions WHERE workspace_id = ? AND user_id = ?").bind(session.membership.workspace_id, session.membership.id),
+        env.DB.prepare("INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)").bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "nexus.workspace.deleted", "nexus_workspace", session.membership.workspace_id),
+      ]);
+      return json({ deleted: true, scope: "nexus_workspace_data" }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_WORKSPACE_DELETE_FAILED" }, 503, corsOrigin);
+    }
+  }
+
+  if (url.pathname === "/v1/nexus/files" && request.method === "GET") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    try {
+      const rows = await env.DB.prepare(
+        "SELECT path,content,revision,created_at,updated_at FROM nexus_files WHERE workspace_id = ? AND user_id = ? ORDER BY path LIMIT 100",
+      ).bind(session.membership.workspace_id, session.membership.id).all();
+      return json({ files: rows.results ?? [] }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_FILES_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
+  if (url.pathname === "/v1/nexus/files" && request.method === "PUT") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    let body: { files?: unknown };
+    try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    if (!Array.isArray(body.files) || body.files.length < 1 || body.files.length > 100) {
+      return json({ error: "INVALID_NEXUS_FILE_SET", message: "A workspace must contain between 1 and 100 files." }, 400, corsOrigin);
+    }
+
+    const files: Array<{ path: string; content: string }> = [];
+    const seenPaths = new Set<string>();
+    let totalBytes = 0;
+    for (const item of body.files) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return json({ error: "INVALID_NEXUS_FILE" }, 400, corsOrigin);
+      const record = item as Record<string, unknown>;
+      const path = typeof record.path === "string" ? record.path.trim() : "";
+      const content = typeof record.content === "string" ? record.content : "";
+      const segments = path.split("/");
+      const validPath = path.length <= 240 && segments.length <= 8 && segments.every(segment =>
+        segment === ".keep" || /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(segment)
+      );
+      const contentBytes = new TextEncoder().encode(content).byteLength;
+      if (!validPath || seenPaths.has(path) || contentBytes > 100000) {
+        return json({ error: "INVALID_NEXUS_FILE", message: "Use unique workspace paths with up to 8 folders; each text file is limited to 100 KB." }, 400, corsOrigin);
+      }
+      totalBytes += contentBytes;
+      if (totalBytes > 2000000) return json({ error: "NEXUS_FILE_SET_TOO_LARGE", message: "The workspace file set is limited to 2 MB." }, 413, corsOrigin);
+      seenPaths.add(path);
+      files.push({ path, content });
+    }
+
+    try {
+      const statements = files.map((file) => env.DB.prepare(
+        "INSERT INTO nexus_files (workspace_id,user_id,path,content) VALUES (?,?,?,?) ON CONFLICT(workspace_id,user_id,path) DO UPDATE SET content=excluded.content,revision=nexus_files.revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+      ).bind(session.membership.workspace_id, session.membership.id, file.path, file.content));
+      const placeholders = files.map(() => "?").join(",");
+      statements.push(env.DB.prepare(
+        `DELETE FROM nexus_files WHERE workspace_id = ? AND user_id = ? AND path NOT IN (${placeholders})`,
+      ).bind(session.membership.workspace_id, session.membership.id, ...files.map((file) => file.path)));
+      statements.push(env.DB.prepare(
+        "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)",
+      ).bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "nexus.files.saved", "nexus_workspace", session.membership.workspace_id));
+      await env.DB.batch(statements);
+      return json({ saved: true, fileCount: files.length, updatedAt: new Date().toISOString() }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_FILES_SAVE_FAILED" }, 503, corsOrigin);
+    }
+  }
+
+  if (url.pathname === "/v1/nexus/settings" && request.method === "GET") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    try {
+      const row = await env.DB.prepare(
+        "SELECT wallpaper,desktop_state_json FROM nexus_settings WHERE workspace_id = ? AND user_id = ?",
+      ).bind(session.membership.workspace_id, session.membership.id).first<{ wallpaper: string; desktop_state_json: string }>();
+      let desktopState: unknown = {};
+      try { desktopState = JSON.parse(row?.desktop_state_json ?? "{}"); } catch { desktopState = {}; }
+      return json({ wallpaper: row?.wallpaper ?? "aurora", desktopState }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_SETTINGS_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
+  if (url.pathname === "/v1/nexus/settings" && request.method === "PUT") {
+    let session;
+    try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    let body: { wallpaper?: unknown; desktopState?: unknown };
+    try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    const wallpaper = body.wallpaper;
+    if (wallpaper !== undefined && wallpaper !== "aurora" && wallpaper !== "violet" && wallpaper !== "ocean" && wallpaper !== "sunset") {
+      return json({ error: "INVALID_NEXUS_SETTING" }, 400, corsOrigin);
+    }
+
+    let desktopStateJson: string | null = null;
+    if (body.desktopState !== undefined) {
+      const state = body.desktopState;
+      if (!state || typeof state !== "object" || Array.isArray(state)) return json({ error: "INVALID_NEXUS_DESKTOP_STATE" }, 400, corsOrigin);
+      const record = state as Record<string, unknown>;
+      if (!Array.isArray(record.windows) || record.windows.length > 8) return json({ error: "INVALID_NEXUS_DESKTOP_STATE" }, 400, corsOrigin);
+      const allowedApps = new Set(["code", "files", "settings", "system", "browser", "appstore", "notifications", "runtime"]);
+      const windows: Array<{ id: string; x: number; y: number; width: number; height: number; zIndex: number; minimized: boolean; maximized: boolean }> = [];
+      const seenApps = new Set<string>();
+      for (const item of record.windows) {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return json({ error: "INVALID_NEXUS_DESKTOP_STATE" }, 400, corsOrigin);
+        const windowState = item as Record<string, unknown>;
+        const id = typeof windowState.id === "string" ? windowState.id : "";
+        const x = windowState.x;
+        const y = windowState.y;
+        const width = windowState.width;
+        const height = windowState.height;
+        const zIndex = windowState.zIndex;
+        if (!allowedApps.has(id) || seenApps.has(id) ||
+          ![x, y, width, height, zIndex].every(value => typeof value === "number" && Number.isFinite(value)) ||
+          (width as number) < 280 || (width as number) > 1600 ||
+          (height as number) < 200 || (height as number) > 1200 ||
+          Math.abs(x as number) > 3000 || Math.abs(y as number) > 3000 ||
+          (zIndex as number) < 0 || (zIndex as number) > 10000 ||
+          typeof windowState.minimized !== "boolean" || typeof windowState.maximized !== "boolean") {
+          return json({ error: "INVALID_NEXUS_DESKTOP_STATE" }, 400, corsOrigin);
+        }
+        seenApps.add(id);
+        windows.push({
+          id, x: x as number, y: y as number, width: width as number, height: height as number,
+          zIndex: zIndex as number, minimized: windowState.minimized, maximized: windowState.maximized,
+        });
+      }
+      const activeWindow = record.activeWindow === null || record.activeWindow === undefined
+        ? null
+        : typeof record.activeWindow === "string" && allowedApps.has(record.activeWindow) && seenApps.has(record.activeWindow)
+          ? record.activeWindow
+          : null;
+      const installedApps = record.installedApps === undefined
+        ? ["code", "files", "settings", "system", "browser", "appstore"]
+        : Array.isArray(record.installedApps) && record.installedApps.length <= 8 &&
+          record.installedApps.every((app): app is string => typeof app === "string" && allowedApps.has(app))
+          ? Array.from(new Set(["appstore", ...record.installedApps as string[]]))
+          : null;
+      if (!installedApps || windows.some(item => !installedApps.includes(item.id))) return json({ error: "INVALID_NEXUS_INSTALLED_APPS" }, 400, corsOrigin);
+      desktopStateJson = JSON.stringify({ windows, activeWindow, installedApps });
+      if (desktopStateJson.length > 8000) return json({ error: "NEXUS_DESKTOP_STATE_TOO_LARGE" }, 413, corsOrigin);
+    }
+
+    try {
+      const current = await env.DB.prepare(
+        "SELECT wallpaper,desktop_state_json FROM nexus_settings WHERE workspace_id = ? AND user_id = ?",
+      ).bind(session.membership.workspace_id, session.membership.id).first<{ wallpaper: string; desktop_state_json: string }>();
+      const nextWallpaper = typeof wallpaper === "string" ? wallpaper : current?.wallpaper ?? "aurora";
+      const nextDesktopState = desktopStateJson ?? current?.desktop_state_json ?? "{}";
+      await env.DB.batch([
+        env.DB.prepare(
+          "INSERT INTO nexus_settings (workspace_id,user_id,wallpaper,desktop_state_json) VALUES (?,?,?,?) ON CONFLICT(workspace_id,user_id) DO UPDATE SET wallpaper=excluded.wallpaper,desktop_state_json=excluded.desktop_state_json,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        ).bind(session.membership.workspace_id, session.membership.id, nextWallpaper, nextDesktopState),
+        env.DB.prepare(
+          "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)",
+        ).bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, body.desktopState !== undefined ? "nexus.desktop_state.updated" : "nexus.settings.updated", "nexus_settings", session.membership.workspace_id),
+      ]);
+      return json({ saved: true, wallpaper: nextWallpaper, desktopState: JSON.parse(nextDesktopState), updatedAt: new Date().toISOString() }, 200, corsOrigin);
+    } catch {
+      return json({ error: "NEXUS_SETTINGS_SAVE_FAILED" }, 503, corsOrigin);
     }
   }
 

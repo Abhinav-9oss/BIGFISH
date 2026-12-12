@@ -180,3 +180,5 @@ export interface MemoryRepository {
 }
 
 export * from "./agent-engine.js";
+
+export * from "./compute-broker.js";
