@@ -562,7 +562,6 @@ server.on("upgrade", async (req, socket) => {
   }
   const origin = req.headers.origin || "";
   const key = req.headers["sec-websocket-key"];
-  const protocols = String(req.headers["sec-websocket-protocol"] || "").split(",").map(value => value.trim());
   const validKey = typeof key === "string" && Buffer.from(key, "base64").length === 16;
   if (req.method !== "GET" || String(req.headers.upgrade || "").toLowerCase() !== "websocket" ||
     !String(req.headers.connection || "").toLowerCase().split(",").map(value => value.trim()).includes("upgrade") ||
