@@ -152,7 +152,14 @@ export default function NexusPCApp() {
   };
   const saveEditor = async () => {
     if (!selectedPath) { setError("Choose a file before saving."); return; }
-    await updateFile(selectedPath, source);
+    setError("");
+    setStatus("Saving changes…");
+    try {
+      await updateFile(selectedPath, source);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not save this file.");
+      setStatus("Save failed");
+    }
   };
   const stopExecution = () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
