@@ -20,6 +20,29 @@ jobs:
       - name: Bundle Cloudflare Worker without deploying
         run: npx wrangler deploy --dry-run --outdir /tmp/bigfish-worker --config apps/api/wrangler.toml
       - run: npm run test
+      - name: Install NEXUS Playwright test runner
+        run: npm install --no-save --package-lock=false @playwright/test@1.58.0
+      - name: Run standalone NEXUS browser tests
+        run: npx playwright test -c apps/web/playwright.config.mjs
+      - name: Wait for the NEXUS branch preview
+        if: github.event_name == 'pull_request'
+        run: |
+          branch_slug="$(printf '%s' "$GITHUB_HEAD_REF" | tr '[:upper:]' '[:lower:]' | tr '/' '-')"
+          preview="https://${branch_slug}.bigfish-web.pages.dev"
+          echo "NEXUS_PREVIEW_URL=$preview" >> "$GITHUB_ENV"
+          ready=0
+          for attempt in $(seq 1 36); do
+            status=$(curl --silent --show-error --location --max-time 15 --output /tmp/nexus-preview-executor.html --write-out "%{http_code}" "$preview/nexus-executor.html" || true)
+            if [ "$status" = "200" ] && grep -q "NEXUS_PHASE2_EXECUTOR_REVISION_3A9A6249" /tmp/nexus-preview-executor.html; then
+              ready=1
+              break
+            fi
+            sleep 10
+          done
+          test "$ready" = "1"
+      - name: Verify deployed NEXUS CSP and security headers
+        if: github.event_name == 'pull_request'
+        run: npx playwright test -c apps/web/playwright.config.mjs --grep "deployed preview serves isolated CSP headers and executes sandboxed worker code"
       - name: Validate browser runtime syntax
         run: node --check apps/browser-runtime/server.mjs
       - name: Validate local runtime bridge syntax
