@@ -11,6 +11,7 @@ interface Env {
   LOCAL_RUNTIME_TOKEN?: string;
   LOCAL_MODEL_ID?: string;
   COMMUNITY_COMPUTE_ENABLED?: string;
+  COMPUTE_MAX_DAILY_TASKS?: string;
 }
 
 interface AuthClaims {
@@ -845,10 +846,33 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (action === "claim") {
       const nodeId = typeof body.nodeId === "string" ? body.nodeId : "";
       if (!/^[a-z0-9-]{12,80}$/i.test(nodeId)) return json({ error: "COMPUTE_NODE_REQUIRED" }, 400, corsOrigin);
+      const configuredDailyLimit = Number(env.COMPUTE_MAX_DAILY_TASKS ?? "50");
+      const dailyTaskLimit = Number.isFinite(configuredDailyLimit)
+        ? Math.max(1, Math.min(500, Math.floor(configuredDailyLimit)))
+        : 50;
+      const usageDate = new Date().toISOString().slice(0, 10);
       try {
+        const reservation = await env.DB.prepare(
+          "INSERT INTO compute_usage_daily (workspace_id,usage_date,tasks_started) VALUES (?,?,1) " +
+          "ON CONFLICT(workspace_id,usage_date) DO UPDATE SET tasks_started=tasks_started+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
+          "WHERE tasks_started < ?",
+        ).bind(session.membership.workspace_id, usageDate, dailyTaskLimit).run();
+        if (reservation.meta.changes !== 1) {
+          return json({ error: "COMPUTE_DAILY_QUOTA_EXCEEDED", dailyLimit: dailyTaskLimit }, 429, corsOrigin);
+        }
         const claim = await claimBrowserTask(env.DB, session.membership.workspace_id, session.membership.id, nodeId);
-        return json({ claim }, 200, corsOrigin);
-      } catch { return json({ error: "TASK_CLAIM_FAILED" }, 503, corsOrigin); }
+        if (!claim) {
+          await env.DB.prepare(
+            "UPDATE compute_usage_daily SET tasks_started=MAX(0,tasks_started-1),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE workspace_id=? AND usage_date=?",
+          ).bind(session.membership.workspace_id, usageDate).run();
+        }
+        return json({ claim, dailyLimit: dailyTaskLimit }, 200, corsOrigin);
+      } catch {
+        await env.DB.prepare(
+          "UPDATE compute_usage_daily SET tasks_started=MAX(0,tasks_started-1),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE workspace_id=? AND usage_date=?",
+        ).bind(session.membership.workspace_id, usageDate).run().catch(() => undefined);
+        return json({ error: "TASK_CLAIM_FAILED" }, 503, corsOrigin);
+      }
     }
     const taskId = typeof body.taskId === "string" ? body.taskId : "";
     const leaseToken = typeof body.leaseToken === "string" ? body.leaseToken : "";
