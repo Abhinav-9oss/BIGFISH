@@ -1,6 +1,6 @@
 export function takeTaskClaim<T>(claimRef: { current: T | null }, terminalOperationRef?: { current: boolean }): T | null;
 export function releaseTaskTerminalOperation(terminalOperationRef: { current: boolean }): void;
-export function createBrowserSessionForClaim(args: {
+export function createBrowserSessionForClaim<T>(args: {
   expectedClaim: T;
   claimRef: { current: T | null };
   runningRef: { current: boolean };
