@@ -278,3 +278,45 @@ test("HTTP cancellation during DNS resolution never opens a late upstream reques
   assert.equal(upstreamRequestCalls, 0);
   await proxy.close();
 });
+
+
+test("HTTP client disconnect closes an already-open upstream request", async () => {
+  let markUpstreamStarted;
+  let markUpstreamClosed;
+  const upstreamStarted = new Promise((resolve) => { markUpstreamStarted = resolve; });
+  const upstreamClosed = new Promise((resolve) => { markUpstreamClosed = resolve; });
+  const fixture = http.createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.flushHeaders();
+    markUpstreamStarted();
+    response.once("close", markUpstreamClosed);
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  const fixtureAddress = fixture.address();
+  assert.ok(fixtureAddress && typeof fixtureAddress === "object");
+
+  const proxy = await createPinnedEgressProxy({
+    allowLoopbackForTests: true,
+    resolver: async () => [{ address: "127.0.0.1", family: 4 }],
+  });
+  const client = http.request({
+    host: "127.0.0.1",
+    port: Number(new URL(proxy.url).port),
+    method: "GET",
+    path: "http://example.test/hold",
+    headers: { host: "example.test" },
+  });
+  client.on("error", () => {});
+  client.end();
+  try {
+    await upstreamStarted;
+    client.destroy();
+    await upstreamClosed;
+  } finally {
+    client.destroy();
+    await proxy.close();
+    fixture.closeAllConnections?.();
+    await new Promise((resolve) => fixture.close(resolve));
+  }
+});
