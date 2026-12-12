@@ -67,7 +67,7 @@ The standalone entry is `apps/web/nexus.html`, served at `/nexus.html`. It mount
 
 - `apps/web/src/nexus-local-store.ts`: versioned IndexedDB stores for workspace files and desktop settings, plus backup validation.
 - `apps/web/src/NexusPCApp.tsx`: standalone desktop, app windows, Start menu, taskbar, local file/folder actions, editor, settings, system panel, and JSON backup/restore.
-- `apps/web/public/nexus-worker.js`: short-lived JavaScript worker with disabled network/storage/cross-context APIs and bounded output.
+- `apps/web/public/nexus-executor.html`: isolated executor document containing the short-lived inline JavaScript Web Worker, with disabled network/storage/cross-context APIs and bounded output.
 - `apps/web/public/_headers`: separate restrictive page and worker Content Security Policies and security headers.
 - `apps/web/test/nexus-standalone.spec.mjs`: browser tests for independent startup, persistence, file/folder lifecycle, backup round-trip, worker execution restrictions, timeout, output limits, viewport fit, and deployed preview behavior.
 - `apps/web/vite.config.ts`: emits both BIGFISH and standalone NEXUS entry points in the same web build.
