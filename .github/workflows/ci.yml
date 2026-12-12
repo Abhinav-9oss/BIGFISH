@@ -147,6 +147,12 @@ jobs:
           test "$cancel_status" = "401"
           curl --silent --show-error --dump-header /tmp/bigfish-headers.txt --output /dev/null --header "Origin: https://bigfish-web.pages.dev" https://bigfish-api.qurix-ai.workers.dev/v1/status
           grep -qi "Access-Control-Allow-Origin: https://bigfish-web.pages.dev" /tmp/bigfish-headers.txt
+          session_cors_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" --request OPTIONS https://bigfish-api.qurix-ai.workers.dev/v1/session --header "Origin: https://bigfish-web.pages.dev" --header "Access-Control-Request-Method: POST" --header "Access-Control-Request-Headers: authorization,content-type")
+          test "$session_cors_status" = "204"
+          curl --silent --show-error --dump-header /tmp/bigfish-session-cors-headers.txt --output /dev/null --request OPTIONS https://bigfish-api.qurix-ai.workers.dev/v1/session --header "Origin: https://bigfish-web.pages.dev" --header "Access-Control-Request-Method: POST" --header "Access-Control-Request-Headers: authorization,content-type"
+          grep -qi "Access-Control-Allow-Origin: https://bigfish-web.pages.dev" /tmp/bigfish-session-cors-headers.txt
+          grep -qi "Access-Control-Allow-Methods:.*POST" /tmp/bigfish-session-cors-headers.txt
+          grep -qi "Access-Control-Allow-Headers:.*Authorization" /tmp/bigfish-session-cors-headers.txt
       - name: Report full dependency advisories
         run: |
           npm audit --json > /tmp/npm-audit.json || true
