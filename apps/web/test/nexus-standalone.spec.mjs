@@ -223,6 +223,13 @@ test("an intentionally empty workspace stays empty after reload", async ({ page 
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
   await page.getByRole("button", { name: "File Manager" }).first().click();
   await expect(page.locator(".nx-file-row")).toHaveCount(0);
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Code Studio window" });
+  await dialog.getByRole("button", { name: "Maximize" }).click();
+  await page.waitForTimeout(400);
+  await page.reload();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Code Studio window" })).toHaveClass(/is-max/);
 });
 
 test("maximized window state survives reload", async ({ page }) => {
