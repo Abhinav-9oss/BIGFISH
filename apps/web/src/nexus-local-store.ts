@@ -44,6 +44,61 @@ export async function listFiles(): Promise<NexusFile[]> {
 export async function putFile(file: NexusFile): Promise<void> {
   await writeFiles([file], true);
 }
+export async function moveFile(sourcePath: string, targetPath: string): Promise<void> {
+  const segments = targetPath.split("/");
+  if (!targetPath || targetPath.length > 240 || segments.length > 8 || segments.some(part => !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(part)) || targetPath.includes("..")) {
+    throw new Error("Choose a valid workspace file path.");
+  }
+  if (sourcePath === targetPath) return;
+  const db = await openDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(FILES, "readwrite");
+      const store = tx.objectStore(FILES);
+      let failure: Error | null = null;
+      const sourceRequest = store.get(sourcePath);
+      sourceRequest.onsuccess = () => {
+        const source = sourceRequest.result as NexusFile | undefined;
+        if (!source) {
+          failure = new Error("The file no longer exists.");
+          tx.abort();
+          return;
+        }
+        const all = store.getAll();
+        all.onsuccess = () => {
+          const current = all.result as NexusFile[];
+          if (current.some(item => item.path === targetPath)) {
+            failure = new Error("A file with this name already exists.");
+            tx.abort();
+            return;
+          }
+          const collision = current.find(item => item.path !== sourcePath &&
+            (item.path.startsWith(targetPath + "/") || targetPath.startsWith(item.path + "/")));
+          if (collision) {
+            failure = new Error("File and folder names cannot collide.");
+            tx.abort();
+            return;
+          }
+          store.put({ ...source, path: targetPath, updatedAt: Date.now() });
+          store.delete(sourcePath);
+        };
+        all.onerror = () => {
+          failure = new Error("Could not validate the new file path.");
+          tx.abort();
+        };
+      };
+      sourceRequest.onerror = () => {
+        failure = new Error("Could not read the file to rename.");
+        tx.abort();
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(failure ?? tx.error ?? new Error("Could not rename this file."));
+      tx.onerror = () => reject(failure ?? tx.error ?? new Error("Could not rename this file."));
+    });
+  } finally {
+    db.close();
+  }
+}
 export async function putFiles(files: NexusFile[]): Promise<void> {
   await writeFiles(files, false);
 }
