@@ -52,11 +52,33 @@ function openCheckpointDb() {
   });
 }
 
+async function pruneInvalidCheckpoints(db) {
+  await new Promise((resolve) => {
+    try {
+      const tx = db.transaction(CHECKPOINT_STORE, "readwrite");
+      const request = tx.objectStore(CHECKPOINT_STORE).openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        if (!validBrowserCheckpoint(cursor.value)) cursor.delete();
+        cursor.continue();
+      };
+      request.onerror = () => resolve();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 /** @param {string} taskId */
 export async function loadBrowserCheckpoint(taskId) {
   const db = await openCheckpointDb();
   if (!db) return null;
   try {
+    await pruneInvalidCheckpoints(db);
     const value = await new Promise((resolve) => {
       const request = db.transaction(CHECKPOINT_STORE, "readonly").objectStore(CHECKPOINT_STORE).get(taskId);
       request.onsuccess = () => resolve(request.result);
