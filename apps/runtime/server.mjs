@@ -1,6 +1,6 @@
 import http from "node:http";
 import { timingSafeEqual, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile, readdir, realpath, lstat, open } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 const PORT = Number(process.env.PORT || 8788);
@@ -13,7 +13,11 @@ const MAX_CONCURRENCY = Number.isFinite(configuredConcurrency)
   ? Math.max(1, Math.min(2, Math.floor(configuredConcurrency)))
   : 1;
 const MAX_BODY_BYTES = 96 * 1024;
-const STATE_FILE = join(process.env.CHECKPOINT_DIR || "/var/lib/bigfish", "runtime-checkpoints.json");
+const CHECKPOINT_ROOT = process.env.CHECKPOINT_DIR || "/var/lib/bigfish";
+const STATE_FILE = join(CHECKPOINT_ROOT, "runtime-checkpoints.json");
+const WORKSPACE_ROOT = join(CHECKPOINT_ROOT, "workspaces");
+const MAX_TERMINAL_OUTPUT = 8000;
+const MAX_TERMINAL_FILE_BYTES = 64 * 1024;
 let active = 0;
 let state = { runtimeId: process.env.RUNTIME_ID || randomUUID(), runtimeVersion: "1.1.0", modelIds: MODEL_IDS,
   queuedTaskIds: [], status: "offline", capturedAt: Date.now(), terminalSessions: {} };
@@ -51,7 +55,7 @@ function normalizeTerminalSnapshot(body, sessionId) {
     (body.sessionId !== undefined && body.sessionId !== sessionId) ||
     typeof body.workingDirectory !== "string" || body.workingDirectory.length > 1024 ||
     !["bash", "sh", "zsh", "unknown"].includes(body.shell)) return null;
-  return { sessionId, workingDirectory: body.workingDirectory, shell: body.shell,
+  return { sessionId, ...(typeof body.workspaceId === "string" ? { workspaceId: body.workspaceId } : {}), workingDirectory: body.workingDirectory, shell: body.shell,
     ...(typeof body.lastCommandId === "string" ? { lastCommandId: body.lastCommandId.slice(0, 120) } : {}),
     ...(typeof body.lastExitCode === "number" || body.lastExitCode === null ? { lastExitCode: body.lastExitCode } : {}),
     ...(typeof body.outputTail === "string" ? { outputTail: body.outputTail.slice(-8000) } : {}),
@@ -100,6 +104,78 @@ async function readJson(req) {
   }
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
+
+function validWorkspaceId(value) { return typeof value === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(value); }
+function validTerminalId(value) { return typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/.test(value); }
+function terminalKey(workspaceId, sessionId) { return workspaceId + ":" + sessionId; }
+function cleanRelativePath(value) {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw || raw.startsWith("/") || raw.includes("\0") || raw.split("/").some(part => part === "..")) throw new Error("INVALID_WORKSPACE_PATH");
+  return raw === "." ? "" : raw.replace(/^\.\//, "");
+}
+async function workspaceDirectory(workspaceId) {
+  if (!validWorkspaceId(workspaceId)) throw new Error("INVALID_WORKSPACE");
+  await mkdir(WORKSPACE_ROOT, { recursive: true, mode: 0o700 });
+  const root = join(WORKSPACE_ROOT, workspaceId);
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  return realpath(root);
+}
+async function safeExistingPath(root, relative) {
+  const target = join(root, cleanRelativePath(relative));
+  const actual = await realpath(target);
+  if (actual !== root && !actual.startsWith(root + "/")) throw new Error("PATH_OUTSIDE_WORKSPACE");
+  return actual;
+}
+async function safeNewFilePath(root, relative) {
+  const clean = cleanRelativePath(relative);
+  if (!clean || clean.includes("/")) throw new Error("USE_ONE_PATH_SEGMENT_AT_A_TIME");
+  const target = join(root, clean);
+  const parent = await realpath(dirname(target));
+  if (parent !== root && !parent.startsWith(root + "/")) throw new Error("PATH_OUTSIDE_WORKSPACE");
+  try { const existing = await lstat(target); if (existing.isSymbolicLink() || existing.isDirectory()) throw new Error("UNSAFE_FILE_TYPE"); }
+  catch (error) { if (error?.code !== "ENOENT") throw error; }
+  return target;
+}
+async function executeSafeCommand(workspaceId, command) {
+  if (typeof command !== "string" || !command.trim() || command.length > 1000) throw new Error("INVALID_COMMAND");
+  const line = command.trim();
+  if (/[\u0000-\u001f\u007f;&|$<>]/.test(line) || line.includes(String.fromCharCode(96))) throw new Error("SHELL_SYNTAX_DISABLED");
+  const match = line.match(/^([a-z]+)(?:\s+([\s\S]*))?$/i);
+  if (!match) throw new Error("COMMAND_NOT_ALLOWED");
+  const name = match[1].toLowerCase(), arg = (match[2] || "").trim();
+  const root = await workspaceDirectory(workspaceId), started = Date.now();
+  let output = "";
+  if (name === "help") output = "Available commands: help, pwd, ls [path], cat <file>, mkdir <dir>, touch <file>, echo <text>, date, whoami";
+  else if (name === "pwd") output = "/workspace";
+  else if (name === "whoami") output = "bigfish";
+  else if (name === "date") output = new Date().toISOString();
+  else if (name === "echo") output = arg;
+  else if (name === "ls") {
+    const target = await safeExistingPath(root, arg || ".");
+    if (!(await lstat(target)).isDirectory()) throw new Error("NOT_A_DIRECTORY");
+    const entries = await readdir(target, { withFileTypes: true });
+    output = entries.map(entry => entry.name + (entry.isDirectory() ? "/" : "")).sort().join("\n") || "(empty directory)";
+  } else if (name === "cat") {
+    if (!arg) throw new Error("FILE_REQUIRED");
+    const target = await safeExistingPath(root, arg), info = await lstat(target);
+    if (!info.isFile() || info.isSymbolicLink()) throw new Error("NOT_A_REGULAR_FILE");
+    if (info.size > MAX_TERMINAL_FILE_BYTES) throw new Error("FILE_TOO_LARGE");
+    output = await readFile(target, "utf8");
+  } else if (name === "mkdir") {
+    if (!arg) throw new Error("DIRECTORY_REQUIRED");
+    const target = await safeNewFilePath(root, arg);
+    await mkdir(target, { mode: 0o700 });
+    output = "Created directory " + arg;
+  } else if (name === "touch") {
+    if (!arg) throw new Error("FILE_REQUIRED");
+    const target = await safeNewFilePath(root, arg), handle = await open(target, "a", 0o600);
+    await handle.close();
+    output = "Created file " + arg;
+  } else throw new Error("COMMAND_NOT_ALLOWED");
+  if (Date.now() - started > 2000) throw new Error("COMMAND_TIME_LIMIT");
+  return { output: String(output).slice(-MAX_TERMINAL_OUTPUT), exitCode: 0 };
+}
+
 async function ollamaHealth() {
   const response = await fetch(OLLAMA_URL + "/api/tags", { signal: AbortSignal.timeout(4000) });
   if (!response.ok) throw new Error("OLLAMA_UNAVAILABLE");
@@ -161,6 +237,37 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { saved: true, session });
     } catch (error) { return send(res, error?.message === "BODY_TOO_LARGE" ? 413 : 400, { error: "INVALID_TERMINAL_CHECKPOINT" }); }
   }
+
+  if (req.method === "GET" && req.url.startsWith("/v1/terminal/sessions?")) {
+    const workspaceId = new URL(req.url, "http://runtime.internal").searchParams.get("workspaceId") || "";
+    if (!validWorkspaceId(workspaceId)) return send(res, 400, { error: "INVALID_WORKSPACE" });
+    return send(res, 200, { sessions: Object.values(state.terminalSessions).filter(session => session && session.workspaceId === workspaceId) });
+  }
+  if (req.method === "POST" && req.url === "/v1/terminal/execute") {
+    let body;
+    try { body = await readJson(req); } catch (error) { return send(res, error?.message === "BODY_TOO_LARGE" ? 413 : 400, { error: "INVALID_REQUEST_BODY" }); }
+    const { workspaceId, sessionId, commandId, command } = body || {};
+    if (!validWorkspaceId(workspaceId) || !validTerminalId(sessionId) || typeof commandId !== "string" || !/^[a-zA-Z0-9-]{8,80}$/.test(commandId)) {
+      return send(res, 400, { error: "INVALID_TERMINAL_REQUEST" });
+    }
+    const key = terminalKey(workspaceId, sessionId);
+    const session = state.terminalSessions[key] || { sessionId, workspaceId, workingDirectory: "/workspace", shell: "restricted", commandHistory: [], commandResults: {}, interrupted: false, createdAt: Date.now() };
+    if (session.commandResults && session.commandResults[commandId]) return send(res, 200, { ...session.commandResults[commandId], duplicate: true });
+    try {
+      const result = await executeSafeCommand(workspaceId, command);
+      const record = { commandId, command: command.slice(0, 1000), output: result.output, exitCode: result.exitCode, completedAt: Date.now() };
+      session.commandHistory = [...(Array.isArray(session.commandHistory) ? session.commandHistory : []), record].slice(-100);
+      session.commandResults = { ...(session.commandResults || {}), [commandId]: record };
+      const ids = Object.keys(session.commandResults);
+      for (const oldId of ids.slice(0, Math.max(0, ids.length - 100))) delete session.commandResults[oldId];
+      session.lastCommandId = commandId; session.lastExitCode = result.exitCode;
+      session.outputTail = (String(session.outputTail || "") + "\n$ " + command + "\n" + result.output).slice(-MAX_TERMINAL_OUTPUT);
+      session.interrupted = false; state.terminalSessions[key] = session;
+      await persistState();
+      return send(res, 200, { ...record, duplicate: false, sessionId });
+    } catch (error) { return send(res, 400, { error: error instanceof Error ? error.message : "COMMAND_FAILED" }); }
+  }
+
   if (req.method === "POST" && req.url === "/v1/chat/completions") {
     if (active >= MAX_CONCURRENCY) return send(res, 429, { error: "RUNTIME_BUSY" });
     active += 1;
