@@ -95,6 +95,14 @@ async function assertPublicHttpUrl(raw) {
     throw Object.assign(new Error("UNSUPPORTED_URL_SCHEME"), { status: 400 });
   }
   const allowedPort = url.protocol === "https:" ? "443" : "80";\n  if (url.username || url.password || (url.port && url.port !== allowedPort)) {\n    throw Object.assign(new Error("URL_CREDENTIALS_OR_PORT_NOT_ALLOWED"), { status: 400 });\n  }\n  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const testLocalTarget = process.env.NODE_ENV === "test"
+    && process.env.BROWSER_RUNTIME_TEST_ALLOW_LOCALHOST === "1"
+    && host === "127.0.0.1";
+  const allowedPort = url.protocol === "https:" ? "443" : "80";
+  if (url.username || url.password || (url.port && url.port !== allowedPort && !testLocalTarget)) {
+    throw Object.assign(new Error("URL_CREDENTIALS_OR_PORT_NOT_ALLOWED"), { status: 400 });
+  }
+  if (testLocalTarget) return url;
   if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")
       || host.endsWith(".internal") || host === "metadata.google.internal") {
     throw Object.assign(new Error("PRIVATE_NETWORK_TARGET_BLOCKED"), { status: 403 });
