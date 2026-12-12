@@ -17,7 +17,9 @@ export function validBrowserCheckpoint(value) {
       || item.browserSteps < 0 || item.browserSteps > MAX_BROWSER_STEPS
       || typeof item.savedAt !== "number" || !Array.isArray(item.messages)
       || item.messages.length < 2 || item.messages.length > MAX_MESSAGES) return false;
-  const firstMessage = /** @type {Record<string, unknown>} */ (item.messages[0]);
+  const firstMessageValue = item.messages[0];
+  if (!firstMessageValue || typeof firstMessageValue !== "object") return false;
+  const firstMessage = /** @type {Record<string, unknown>} */ (firstMessageValue);
   if (firstMessage.role !== "system") return false;
   if (!item.messages.slice(1).every((message) => message && typeof message === "object"
       && ["user", "assistant"].includes(/** @type {Record<string, unknown>} */ (message).role)
