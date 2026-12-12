@@ -74,12 +74,11 @@ export async function connectBrowser(chromium, env = process.env) {
       const browser = await chromium.launch({
         headless: true,
         chromiumSandbox: !testOnlyNoSandbox,
-        proxy: { server: proxy.url, bypass: "" },
+        proxy: { server: proxy.url, bypass: "<-loopback>" },
         args: [
           "--disable-dev-shm-usage",
           "--disable-quic",
           "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-          "--proxy-bypass-list=<-loopback>",
         ],
       });
       proxiesByBrowser.set(browser, proxy);
