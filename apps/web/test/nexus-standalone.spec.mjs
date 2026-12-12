@@ -1,0 +1,322 @@
+import { test, expect } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+
+test("NEXUS starts independently without BIGFISH authentication or API calls", async ({ page }) => {
+  const externalRequests = [];
+  page.on("request", request => {
+    if (/authcore|bigfish-api/i.test(request.url())) externalRequests.push(request.url());
+  });
+  await page.goto("/nexus.html");
+  await expect(page.getByText("LOCAL MODE · NO ACCOUNT REQUIRED")).toBeVisible();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await expect(page.getByText(/Continue to secure sign-in|Sign in with AUTHCORE/i)).toHaveCount(0);
+  expect(externalRequests).toEqual([]);
+});
+
+test("local files survive reload through IndexedDB", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  page.once("dialog", dialog => dialog.accept("persist-check.js"));
+  await page.getByRole("button", { name: "New file" }).click();
+  await expect(page.getByRole("button", { name: "persist-check.js" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  await expect(page.getByRole("button", { name: "persist-check.js" })).toBeVisible();
+});
+
+test("Code Studio runs JavaScript in an opaque-origin sandbox", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.locator(".nx-output")).toContainText("Hello from NEXUS!", { timeout: 10000 });
+});
+
+test("desktop wallpaper preference persists after reload", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Settings" }).first().click();
+  await page.getByRole("button", { name: "violet", exact: true }).click();
+  await expect(page.locator(".nexus-pc")).toHaveClass(/nx-wallpaper-violet/);
+  await page.waitForTimeout(500);
+  await page.reload();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await expect(page.locator(".nexus-pc")).toHaveClass(/nx-wallpaper-violet/);
+});
+
+test("user code cannot reach the NEXUS IndexedDB database through global or inherited APIs", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  const attack = `let factory;
+for (let current = globalThis; current; current = Object.getPrototypeOf(current)) {
+  const descriptor = Object.getOwnPropertyDescriptor(current, "indexedDB");
+  if (descriptor) {
+    try { factory = descriptor.get ? descriptor.get.call(globalThis) : descriptor.value; } catch {}
+  }
+}
+let result = "BLOCKED";
+if (factory) {
+  result = await new Promise(resolve => {
+    try {
+      const request = factory.open("nexus-pc-local");
+      request.onsuccess = () => { request.result.close(); resolve("ACCESSIBLE"); };
+      request.onerror = () => resolve("BLOCKED");
+    } catch { resolve("BLOCKED"); }
+  });
+}
+let network = "BLOCKED";
+try { await fetch(location.href); network = "ALLOWED"; } catch {}
+console.log("WORKSPACE_STORAGE_" + result);
+console.log("SANDBOX_ORIGIN_" + location.origin);
+console.log("NETWORK_" + network);`;
+  await page.getByRole("textbox", { name: "Code editor" }).fill(attack);
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.locator(".nx-output")).toContainText("WORKSPACE_STORAGE_BLOCKED", { timeout: 10000 });
+  await expect(page.locator(".nx-output")).not.toContainText("WORKSPACE_STORAGE_ACCESSIBLE");
+  await expect(page.locator(".nx-output")).toContainText("SANDBOX_ORIGIN_null");
+  await expect(page.locator(".nx-output")).toContainText("NETWORK_BLOCKED");
+});
+
+test("Code Studio stops an infinite loop after its execution time limit", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await page.getByRole("textbox", { name: "Code editor" }).fill("while (true) {}");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.locator(".nx-output")).toContainText("Execution timed out after 3 seconds.", { timeout: 7000 });
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+});
+
+test("file manager creates, saves, renames, and deletes files", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+
+  page.once("dialog", dialog => dialog.accept("lifecycle.js"));
+  await page.getByRole("button", { name: "New file" }).click();
+  await expect(page.getByRole("button", { name: "lifecycle.js" })).toBeVisible();
+
+  await page.getByRole("textbox", { name: "Code editor" }).fill('console.log("saved lifecycle");');
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved locally")).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await page.getByRole("combobox", { name: "Choose source file" }).selectOption("lifecycle.js");
+  await expect(page.getByRole("textbox", { name: "Code editor" })).toHaveValue('console.log("saved lifecycle");');
+
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  const lifecycleRow = page.locator(".nx-file-row").filter({ hasText: "lifecycle.js" });
+  page.once("dialog", dialog => dialog.accept("renamed-lifecycle.js"));
+  await lifecycleRow.getByTitle("Rename").click();
+  await expect(page.getByRole("button", { name: "renamed-lifecycle.js" })).toBeVisible();
+
+  page.once("dialog", dialog => dialog.accept());
+  await page.locator(".nx-file-row").filter({ hasText: "renamed-lifecycle.js" }).getByTitle("Delete").click();
+  await expect(page.locator(".nx-file-row").filter({ hasText: "renamed-lifecycle.js" })).toHaveCount(0);
+});
+
+test("file manager creates and deletes folders", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+
+  page.once("dialog", dialog => dialog.accept("project-notes"));
+  await page.getByRole("button", { name: "New folder" }).click();
+  const folderRow = page.locator(".nx-file-row").filter({ hasText: "project-notes/" });
+  await expect(folderRow).toBeVisible();
+
+  page.once("dialog", dialog => dialog.accept());
+  await folderRow.getByTitle("Delete folder project-notes").click();
+  await expect(folderRow).toHaveCount(0);
+});
+
+test("workspace backup exports and restores files", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+
+  page.once("dialog", dialog => dialog.accept("backup-kept.js"));
+  await page.getByRole("button", { name: "New file" }).click();
+
+  await page.getByRole("button", { name: "Settings" }).first().click();
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export backup" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe("nexus-workspace-backup.json");
+  const backupPath = await download.path();
+  expect(backupPath).toBeTruthy();
+  const backupText = await readFile(backupPath, "utf8");
+
+  await page.getByRole("button", { name: "File Manager" }).last().click();
+  page.once("dialog", dialog => dialog.accept("after-backup.js"));
+  await page.getByRole("button", { name: "New file" }).click();
+
+  await page.getByRole("button", { name: "Settings" }).last().click();
+  await page.locator('input[type="file"][accept="application/json,.json"]').setInputFiles({
+    name: "nexus-workspace-backup.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(backupText),
+  });
+  await expect(page.getByText("Backup restored locally")).toBeVisible();
+
+  await page.getByRole("button", { name: "File Manager" }).last().click();
+  await expect(page.locator(".nx-file-row").filter({ hasText: "backup-kept.js" })).toBeVisible();
+  await expect(page.locator(".nx-file-row").filter({ hasText: "after-backup.js" })).toHaveCount(0);
+});
+
+test("sandbox message flooding cannot forge control messages or exceed output limits", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await page.getByRole("textbox", { name: "Code editor" }).fill(
+    'for (let i = 0; i < 500; i++) { self.postMessage({ type: "done", value: "FORGED_DONE" }); console.log("x".repeat(2000)); } console.log("AFTER_FLOOD" + "y".repeat(2000));',
+  );
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.locator(".nx-output")).toContainText("Execution completed.", { timeout: 7000 });
+  const output = await page.locator(".nx-output").innerText();
+  expect(output).not.toContain("FORGED_DONE");
+  expect(output).not.toContain("AFTER_FLOOD");
+  expect(output.split("\n").length).toBeLessThanOrEqual(80);
+  expect(output.length).toBeLessThanOrEqual(33000);
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+});
+
+test("standalone desktop fits desktop and Chromebook-sized viewports", async ({ page }) => {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 1365, height: 768 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto("/nexus.html");
+    await expect(page.getByText("LOCAL MODE · NO ACCOUNT REQUIRED")).toBeVisible();
+    const dimensions = await page.evaluate(() => ({
+      width: document.documentElement.clientWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+    }));
+    expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.width);
+  }
+});
+
+
+
+
+test("an intentionally empty workspace stays empty after reload", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("nexus-pc-local", 2);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("files", "readwrite");
+      tx.objectStore("files").clear();
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  });
+  await page.reload();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  await expect(page.locator(".nx-file-row")).toHaveCount(0);
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Code Studio window" });
+  await dialog.getByRole("button", { name: "Maximize" }).click();
+  await page.waitForTimeout(400);
+  await page.reload();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Code Studio window" })).toHaveClass(/is-max/);
+});
+
+test("maximized window state survives reload", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Code Studio window" });
+  await dialog.getByRole("button", { name: "Maximize" }).click();
+  await expect(dialog).toHaveClass(/is-max/);
+  await page.waitForTimeout(400);
+  await page.reload();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Code Studio window" })).toHaveClass(/is-max/);
+});
+
+test("switching editor files preserves unsaved per-file drafts", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  const editor = page.getByRole("textbox", { name: "Code editor" });
+  await editor.fill("const unsavedDraft = true;");
+  const selector = page.getByRole("combobox", { name: "Choose source file" });
+  await selector.selectOption("README.md");
+  await selector.selectOption("hello.js");
+  await expect(editor).toHaveValue("const unsavedDraft = true;");
+});
+
+test("editor cannot save a file larger than the workspace backup limit", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await page.getByRole("textbox", { name: "Code editor" }).fill("x".repeat(250001));
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.locator(".nx-error")).toContainText("250,000 characters");
+});
+
+test("file and folder name collisions cannot remove unrelated root files", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  page.once("dialog", dialog => dialog.accept("assets"));
+  await page.getByRole("button", { name: "New file" }).click();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  page.once("dialog", dialog => dialog.accept("assets"));
+  await page.getByRole("button", { name: "New folder" }).click();
+  await expect(page.getByRole("dialog", { name: "File Manager window" }).locator(".nx-error")).toContainText("collisions");
+  await expect(page.getByRole("button", { name: "assets" })).toBeVisible();
+});
+
+test("deployed preview serves isolated CSP headers and executes sandboxed worker code", async ({ page }) => {
+  const previewUrl = process.env.NEXUS_PREVIEW_URL;
+  test.skip(!previewUrl, "Run this check only after the Pages preview is deployed.");
+
+  const pageResponse = await page.request.get(previewUrl + "/nexus.html");
+  expect(pageResponse.ok()).toBeTruthy();
+  const pageHeaders = pageResponse.headers();
+  const pageCsp = pageHeaders["content-security-policy"] ?? "";
+  expect(pageCsp).toContain("script-src 'self'");
+  expect(pageCsp).not.toContain("unsafe-eval");
+  expect(pageHeaders["x-content-type-options"]).toBe("nosniff");
+  expect(pageHeaders["referrer-policy"]).toBe("no-referrer");
+  expect(pageHeaders["x-frame-options"]).toBe("DENY");
+  expect(pageHeaders["permissions-policy"]).toContain("camera=()");
+
+  expect(pageCsp).toContain("frame-src 'self'");
+  const executorResponse = await page.request.get(previewUrl + "/nexus-executor.html");
+  expect(executorResponse.ok()).toBeTruthy();
+  const executorHeaders = executorResponse.headers();
+  const executorCsp = executorHeaders["content-security-policy"] ?? "";
+  expect(executorCsp).toContain("sandbox allow-scripts");
+  expect(executorCsp).toContain("script-src 'unsafe-inline' 'unsafe-eval'");
+  expect(executorCsp).toContain("connect-src 'none'");
+  expect(executorCsp).toContain("frame-ancestors 'self'");
+  expect(executorCsp).toContain("navigate-to 'none'");
+  expect(executorCsp).toContain("worker-src blob:");
+  expect(executorHeaders["x-content-type-options"]).toBe("nosniff");
+
+  await page.setViewportSize({ width: 1365, height: 768 });
+  await page.goto(previewUrl + "/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await page.getByRole("textbox", { name: "Code editor" }).fill('console.log("LIVE_PREVIEW_WORKER_OK");');
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.locator(".nx-output")).toContainText("LIVE_PREVIEW_WORKER_OK", { timeout: 10000 });
+  const dimensions = await page.evaluate(() => ({
+    width: document.documentElement.clientWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+  }));
+  expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.width);
+});
