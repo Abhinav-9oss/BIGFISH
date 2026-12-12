@@ -356,6 +356,16 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
             taskId: claim.task.id, leaseToken: claim.leaseToken,
           }).catch(() => {
             setError("Task lease renewal failed. Stopping this attempt to avoid duplicate execution.");
+            // Stop inference before releasing the claim. Otherwise the old model
+            // response could be mistaken for a newly claimed task.
+            runningRef.current = false;
+            setRunning(false);
+            setReady(false);
+            setLoading(false);
+            stopHeartbeat();
+            workerRef.current?.terminate();
+            workerRef.current = null;
+            setStatus("Browser runtime stopped after task lease renewal failed");
             void failCurrentTask("TASK_LEASE_RENEWAL_FAILED");
           }).finally(() => {
             heartbeatInFlightRef.current = false;
