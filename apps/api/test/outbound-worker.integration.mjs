@@ -124,6 +124,9 @@ try {
         ('task-checkpoint-001','workspace_123','agent_123','Checkpoint lifecycle','{"instructions":"exercise checkpoint lifecycle"}',1),
         ('task-expired-002','workspace_123','agent_123','Expired lease','{"instructions":"exercise expired lease"}',2),
         ('task-fail-retry-003','workspace_123','agent_123','Failure retry','{"instructions":"exercise retry"}',3),
+        ('task-expired-heartbeat-005','workspace_123','agent_123','Expired heartbeat','{}',4),
+        ('task-expired-checkpoint-006','workspace_123','agent_123','Expired checkpoint','{}',5),
+        ('task-expired-fail-007','workspace_123','agent_123','Expired failure','{}',6),
         ('task-other-space-004','workspace_other','agent_123','Other workspace task','{}',1);
   `, "seed.sql");
 
@@ -159,6 +162,13 @@ try {
 
   const wrongMethod = await request(`${baseUrl}/v1/worker/claim`, { headers: headers() });
   assert.equal(wrongMethod.status, 405, "worker actions must reject non-POST requests");
+
+  const malformedJson = await request(`${baseUrl}/v1/worker/heartbeat`, {
+    method: "POST",
+    headers: headers(),
+    body: "{",
+  });
+  assert.equal(malformedJson.status, 400, "malformed JSON bodies must be rejected");
 
   const claimResponse = await post("claim");
   assert.equal(claimResponse.status, 200);
@@ -231,6 +241,48 @@ try {
   });
   assert.equal(failed.status, 200);
   assert.equal((await failed.json()).status, "retry_scheduled");
+
+  const expiredHeartbeatClaimResponse = await post("claim");
+  const expiredHeartbeatClaim = (await expiredHeartbeatClaimResponse.json()).claim;
+  assert.equal(expiredHeartbeatClaim.task.id, "task-expired-heartbeat-005");
+  await executeSql(
+    "UPDATE tasks SET locked_until=datetime('now','-1 minute') WHERE id='task-expired-heartbeat-005' AND workspace_id='workspace_123';",
+    "expire-heartbeat-lease.sql",
+  );
+  const expiredHeartbeat = await post("heartbeat", {
+    taskId: expiredHeartbeatClaim.task.id, leaseToken: expiredHeartbeatClaim.leaseToken,
+  });
+  assert.equal(expiredHeartbeat.status, 409, "expired leases must not renew");
+
+  const expiredCheckpointClaimResponse = await post("claim");
+  const expiredCheckpointClaim = (await expiredCheckpointClaimResponse.json()).claim;
+  assert.equal(expiredCheckpointClaim.task.id, "task-expired-checkpoint-006");
+  await executeSql(
+    "UPDATE tasks SET locked_until=datetime('now','-1 minute') WHERE id='task-expired-checkpoint-006' AND workspace_id='workspace_123';",
+    "expire-checkpoint-lease.sql",
+  );
+  const expiredCheckpoint = await post("checkpoint", {
+    taskId: expiredCheckpointClaim.task.id,
+    leaseToken: expiredCheckpointClaim.leaseToken,
+    expectedVersion: null,
+    completedStepIds: ["model-output"],
+    state: { content: "must not save" },
+  });
+  assert.equal(expiredCheckpoint.status, 409, "expired leases must not write checkpoints");
+
+  const expiredFailClaimResponse = await post("claim");
+  const expiredFailClaim = (await expiredFailClaimResponse.json()).claim;
+  assert.equal(expiredFailClaim.task.id, "task-expired-fail-007");
+  await executeSql(
+    "UPDATE tasks SET locked_until=datetime('now','-1 minute') WHERE id='task-expired-fail-007' AND workspace_id='workspace_123';",
+    "expire-fail-lease.sql",
+  );
+  const expiredFailure = await post("fail", {
+    taskId: expiredFailClaim.task.id,
+    leaseToken: expiredFailClaim.leaseToken,
+    errorCode: "MUST_NOT_FAIL_EXPIRED_TASK",
+  });
+  assert.equal(expiredFailure.status, 409, "expired leases must not fail or reschedule tasks");
 
   const noMoreTasks = await post("claim");
   assert.equal(noMoreTasks.status, 200);
