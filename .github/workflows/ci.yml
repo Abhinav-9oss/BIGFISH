@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
+      - run: PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install
       - name: Install Chromium for browser runtime tests
         run: npx playwright install --with-deps chromium
       - run: npm run typecheck
