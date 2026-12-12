@@ -47,7 +47,7 @@ function privateIpv6(address) {
   if ((parts[0] & 0xff00) === 0xff00) return true; // Multicast.
   if ((parts[0] & 0xe000) !== 0x2000) return true; // Not global unicast 2000::/3.
   if (parts[0] === 0x2002 || parts[0] === 0x3fff) return true;
-  if (parts[0] === 0x2001 && parts[1] <= 0x01ff) return true; // Special-purpose 2001::/23.
+  if (parts[0] === 0x2001 && (parts[1] <= 0x01ff || parts[1] === 0x0db8)) return true; // Special-purpose and documentation ranges.
   return false;
 }
 
@@ -98,7 +98,7 @@ export async function resolvePinnedAddress(host, {
   return { address: selected.address, family: selected.family || isIP(selected.address) };
 }
 
-function parseHttpTarget(request) {
+function parseHttpTarget(request, allowLoopbackForTests) {
   let url;
   try { url = new URL(request.url); }
   catch { throw Object.assign(new Error("EGRESS_ABSOLUTE_HTTP_URL_REQUIRED"), { statusCode: 400 }); }
@@ -106,7 +106,8 @@ function parseHttpTarget(request) {
     throw Object.assign(new Error("EGRESS_HTTP_TARGET_NOT_ALLOWED"), { statusCode: 403 });
   }
   const port = Number(url.port || 80);
-  if (!ALLOWED_PORTS.has(port) || port !== 80) {
+  const testLocalTarget = allowLoopbackForTests && url.hostname === "127.0.0.1";
+  if ((!ALLOWED_PORTS.has(port) || port !== 80) && !testLocalTarget) {
     throw Object.assign(new Error("EGRESS_PORT_NOT_ALLOWED"), { statusCode: 403 });
   }
   if (!request.headers.host || request.headers.host.toLowerCase() !== url.host.toLowerCase()) {
@@ -146,7 +147,7 @@ export async function createPinnedEgressProxy({
   const server = http.createServer({ maxHeaderSize: MAX_HEADER_BYTES }, async (request, response) => {
     let upstream;
     try {
-      const target = parseHttpTarget(request);
+      const target = parseHttpTarget(request, allowLoopbackForTests);
       const pinned = await resolvePinnedAddress(target.host, { resolver, allowLoopbackForTests });
       const headers = { ...request.headers, host: target.url.host };
       delete headers["proxy-authorization"];
