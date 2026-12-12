@@ -27,8 +27,8 @@ export type BeginIdempotencyResult =
 
 export interface IdempotencyStore {
   begin(input: BeginIdempotencyInput): Promise<BeginIdempotencyResult>;
-  complete(tenant: TenantContext, key: string, response: unknown): Promise<boolean>;
-  fail(tenant: TenantContext, key: string, errorCode: string): Promise<boolean>;
+  complete(tenant: TenantContext, key: string, reservationId: string, response: unknown): Promise<boolean>;
+  fail(tenant: TenantContext, key: string, reservationId: string, errorCode: string): Promise<boolean>;
   deleteExpired(limit?: number): Promise<number>;
 }
 
