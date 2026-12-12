@@ -248,7 +248,8 @@ paths:
             schema:
               $ref: '#/components/schemas/AgentPolicy'
       responses:
-        '200':          description: Agent policy updated
+        '200':
+          description: Agent policy updated
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -640,7 +641,9 @@ paths:
           description: Browser session not found
         '410':
           description: Browser session expired
-  /v1/global-chat:    get:
+
+  /v1/global-chat:
+    get:
       tags: [Global Chat]
       summary: List global chat messages
       operationId: listGlobalChatMessages
