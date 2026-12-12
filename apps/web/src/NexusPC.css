@@ -1,0 +1,56 @@
+.nexus-pc{height:100vh;min-height:560px;display:flex;flex-direction:column;overflow:hidden;color:#eef3ff;background:#0b1222;font-family:Inter,ui-sans-serif,system-ui,sans-serif;isolation:isolate;position:relative}
+.nexus-pc:before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 18% 20%,rgba(28,158,174,.34),transparent 42%),radial-gradient(ellipse at 80% 75%,rgba(86,65,191,.38),transparent 44%),linear-gradient(135deg,#0b1429,#111a36 55%,#111226)}
+.nexus-pc.nx-wallpaper-violet:before{background:radial-gradient(ellipse at 18% 20%,rgba(145,76,220,.42),transparent 42%),radial-gradient(ellipse at 80% 75%,rgba(82,67,191,.4),transparent 44%),linear-gradient(135deg,#17112f,#21173e 55%,#111226)}
+.nexus-pc.nx-wallpaper-ocean:before{background:radial-gradient(ellipse at 18% 20%,rgba(30,133,220,.4),transparent 42%),radial-gradient(ellipse at 80% 75%,rgba(32,178,180,.32),transparent 44%),linear-gradient(135deg,#081a35,#102b4c 55%,#0b172a)}
+.nexus-pc.nx-wallpaper-sunset:before{background:radial-gradient(ellipse at 18% 20%,rgba(240,130,91,.38),transparent 42%),radial-gradient(ellipse at 80% 75%,rgba(178,81,151,.36),transparent 44%),linear-gradient(135deg,#28162a,#3a1e35 55%,#1b1830)}
+.nx-topbar{height:48px;flex:none;display:flex;align-items:center;gap:18px;padding:0 18px;background:#070b16aa;border-bottom:1px solid #ffffff1a;backdrop-filter:blur(16px)}
+.nx-brand{display:flex;align-items:center;gap:10px;font-size:13px;letter-spacing:2px}.nx-brand>span:last-child{font-size:10px;color:#aab8d2;border-left:1px solid #ffffff35;padding-left:9px;letter-spacing:1px}
+.nx-mark{width:28px;height:28px;display:grid;place-items:center;border-radius:8px;background:linear-gradient(135deg,#2c91a9,#7764d5)}
+.nx-local-indicator{display:flex;align-items:center;gap:7px;color:#91d8bd;font:9px ui-monospace,monospace;letter-spacing:.7px}.nx-local-indicator i{width:7px;height:7px;border-radius:50%;background:#48d6a0;box-shadow:0 0 9px #48d6a0}
+.nx-top-status{margin-left:auto;color:#8f9db6;font-size:10px}
+.nx-desktop{position:relative;flex:1;min-height:0;overflow:hidden}
+.nx-desktop-shortcuts{position:absolute;left:16px;top:17px;display:grid;grid-template-columns:78px;gap:9px;z-index:1}
+.nx-desktop-shortcuts button{min-height:76px;border:1px solid transparent;border-radius:10px;background:transparent;color:#f4f6ff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;text-shadow:0 1px 5px #0009}
+.nx-desktop-shortcuts button:hover{background:#ffffff18;border-color:#ffffff24}
+.nx-desktop-shortcuts button span{width:43px;height:43px;display:grid;place-items:center;border-radius:12px;background:#0c142f88;border:1px solid #ffffff30;box-shadow:0 7px 18px #0003;backdrop-filter:blur(10px)}
+.nx-desktop-shortcuts button b{font-size:10px;font-weight:600}
+.nx-window{position:absolute;left:clamp(110px,17%,260px);top:7%;width:min(820px,calc(100% - 285px));height:min(650px,86%);min-width:min(340px,calc(100% - 24px));min-height:310px;display:flex;flex-direction:column;border:1px solid #ffffff30;border-radius:13px;background:#111827f2;box-shadow:0 22px 65px #0008;overflow:hidden;backdrop-filter:blur(22px)}
+.nx-window.is-active{border-color:#9c91dfaa;box-shadow:0 22px 65px #0009,0 0 0 1px #9584dd33}
+.nx-window.is-max{left:10px;top:10px;width:calc(100% - 20px);height:calc(100% - 20px)}
+.nx-window-title{height:42px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 10px 0 14px;background:#ffffff0b;border-bottom:1px solid #ffffff16}
+.nx-window-title>span,.nx-window-title>div{display:flex;align-items:center;gap:9px}.nx-window-title>span{font-size:11px;font-weight:650}.nx-window-title>div{gap:4px}
+.nx-window-title button,.nx-file-row>button:not(.nx-file-name){width:29px;height:27px;border:0;border-radius:6px;background:transparent;color:#b8c5d9;display:grid;place-items:center}
+.nx-window-title button:hover,.nx-file-row>button:hover{background:#ffffff18;color:white}
+.nx-window-body{flex:1;min-height:0;overflow:auto;background:#0d1421}
+.nx-files,.nx-code,.nx-settings,.nx-system{height:100%;min-height:0;display:flex;flex-direction:column;padding:14px;gap:12px}
+.nx-toolbar,.nx-code-toolbar,.nx-backup-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nx-toolbar button,.nx-code-toolbar button,.nx-backup-actions button{display:inline-flex;align-items:center;gap:6px;border:1px solid #3b4660;border-radius:7px;background:#1a2537;color:#dbe5f7;padding:8px 10px;font-size:10px}
+.nx-toolbar button:hover,.nx-code-toolbar button:hover,.nx-backup-actions button:hover{border-color:#9b8ce0;background:#282c48}
+.nx-toolbar span{margin-left:auto;color:#7f8ca4;font-size:10px}
+.nx-file-list{flex:1;min-height:100px;overflow:auto;border:1px solid #273247;border-radius:9px;background:#101a2a}
+.nx-file-row{min-height:42px;display:flex;align-items:center;gap:10px;padding:5px 9px;border-bottom:1px solid #ffffff0c;color:#aebdd4;font-size:11px}
+.nx-file-row:last-child{border-bottom:0}.nx-file-row>svg{color:#8e9de0;flex:none}.nx-file-row small{margin-left:auto;color:#72819a;font-size:9px}
+.nx-file-name{flex:1;min-width:0;text-align:left;border:0;background:transparent;color:#e3eaf7;font-size:11px;overflow-wrap:anywhere}
+.nx-hint{margin:0;color:#7d8aa2;font-size:10px;line-height:1.55}
+.nx-code{gap:9px}.nx-code-toolbar select{min-width:130px;flex:1;border:1px solid #39465f;border-radius:7px;background:#141f31;color:#e5ecfa;padding:8px;font-size:10px}
+.nx-code-toolbar button:disabled{opacity:.45;cursor:not-allowed}
+.nx-code>textarea{flex:1;min-height:140px;resize:none;border:1px solid #2d3b53;border-radius:8px;background:#090f1a;color:#d8e7ff;padding:13px;font:12px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;tab-size:2;outline:none}
+.nx-code>textarea:focus{border-color:#8e80d5}
+.nx-output-head{display:flex;justify-content:space-between;color:#91a0b9;font:9px ui-monospace,monospace;letter-spacing:1px}.nx-output-head span{color:#76cfa8}
+.nx-output{height:115px;flex:none;overflow:auto;margin:0;padding:10px;border:1px solid #273247;border-radius:8px;background:#080e18;color:#b8d5c6;font:10px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.nx-settings h2,.nx-system h2{margin:0;font-size:19px}.nx-settings h3{margin:13px 0 0;font-size:13px}.nx-settings p,.nx-system>p{margin:0;color:#91a0b7;font-size:11px;line-height:1.6}
+.nx-settings>label{margin-top:8px;color:#b8c5d9;font-size:10px}
+.nx-wallpapers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.nx-wallpaper-choice{height:65px;border:2px solid transparent;border-radius:8px;color:#fff;text-transform:capitalize;font-size:10px;text-shadow:0 1px 4px #000;background:linear-gradient(135deg,#0b1429,#1d5160)}
+.nx-wallpaper-choice.nx-wallpaper-violet{background:linear-gradient(135deg,#17112f,#7045a1)}.nx-wallpaper-choice.nx-wallpaper-ocean{background:linear-gradient(135deg,#081a35,#1685a7)}.nx-wallpaper-choice.nx-wallpaper-sunset{background:linear-gradient(135deg,#28162a,#c16b62)}
+.nx-wallpaper-choice.selected{border-color:#d6c9ff;box-shadow:0 0 0 2px #a38ce866}
+.nx-backup-actions{margin-top:2px}.nx-error{margin:0;padding:9px 10px;border:1px solid #874957;border-radius:7px;background:#351d28;color:#ffc1ca;font-size:10px}
+.nx-system{align-items:flex-start}.nx-system-icon{width:54px;height:54px;border:1px solid #4d4776;border-radius:14px;background:#292342;color:#c3b4ff;display:grid;place-items:center}
+.nx-system dl{width:100%;margin:5px 0;display:grid;gap:0}.nx-system dl>div{display:flex;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid #ffffff12;font-size:10px}.nx-system dt{color:#8b9ab2}.nx-system dd{margin:0;color:#dce7f8;text-align:right}
+.nx-start{position:absolute;left:12px;bottom:12px;z-index:90;width:min(330px,calc(100% - 24px));padding:15px;border:1px solid #ffffff2a;border-radius:13px;background:#111827f2;box-shadow:0 20px 60px #0009;backdrop-filter:blur(20px)}
+.nx-start>b{display:block;margin:2px 4px 12px;color:#aebbd2;font:10px ui-monospace,monospace;letter-spacing:1px;text-transform:uppercase}
+.nx-start>button{width:100%;display:flex;align-items:center;gap:12px;padding:10px;border:0;border-radius:8px;background:transparent;color:#b8c6df;text-align:left}.nx-start>button:hover{background:#ffffff12}.nx-start>button span{display:flex;flex-direction:column;gap:3px}.nx-start>button strong{font-size:11px;color:#e5edfb}.nx-start>button small{font-size:9px;color:#8290a8}
+.nx-taskbar{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;background:#080d19dd;border-top:1px solid #ffffff1c;backdrop-filter:blur(20px);z-index:100}
+.nx-start-button,.nx-task-apps button{height:38px;min-width:40px;border:1px solid transparent;border-radius:9px;background:transparent;color:#e8efff;display:grid;place-items:center}
+.nx-start-button:hover,.nx-task-apps button:hover,.nx-task-apps button.active{background:#758fd638;border-color:#a0b8ff38}
+.nx-task-apps{display:flex;align-items:center;gap:4px;flex:1;min-width:0}.nx-clock{display:flex;flex-direction:column;align-items:flex-end;gap:2px;color:#e2e9f8}.nx-clock b{font-size:10px}.nx-clock small{font-size:9px;color:#94a1b7}
+@media(max-width:700px){.nx-topbar{gap:9px;padding:0 10px}.nx-local-indicator{font-size:7px}.nx-top-status{display:none}.nx-window{left:8px;top:8px;width:calc(100% - 16px);height:calc(100% - 16px);min-width:0}.nx-desktop-shortcuts{left:8px;top:8px;grid-template-columns:66px}.nx-desktop-shortcuts button{min-height:65px}.nx-desktop-shortcuts button span{width:36px;height:36px}.nx-wallpapers{grid-template-columns:repeat(2,minmax(0,1fr))}}
