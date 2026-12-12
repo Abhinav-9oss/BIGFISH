@@ -2,8 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { closeBrowser, connectBrowser, getBrowserProviderConfig } from "./browser-provider.mjs";
 
-test("local browser provider remains the default and preserves sandboxing", async () => {
-  const config = getBrowserProviderConfig({ NODE_ENV: "production" });
+test("production local browser refuses startup without host egress isolation confirmation", () => {
+  assert.throws(() => getBrowserProviderConfig({ NODE_ENV: "production" }), /EGRESS_ISOLATION_GUARD/);
+  assert.throws(() => connectBrowser({ launch: async () => { throw new Error("must not launch"); } }, {
+    NODE_ENV: "production",
+  }), /EGRESS_ISOLATION_GUARD/);
+});
+
+test("local browser provider requires explicit egress confirmation and preserves sandboxing", async () => {
+  const env = {
+    NODE_ENV: "production",
+    BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED: "true",
+  };
+  const config = getBrowserProviderConfig(env);
   assert.equal(config.provider, "local");
   assert.equal(config.remote, false);
   assert.equal(config.maxSessionLifetimeMs, 900_000);
@@ -11,7 +22,7 @@ test("local browser provider remains the default and preserves sandboxing", asyn
   const browser = { local: true, close: async () => {}, on: () => {} };
   const connected = await connectBrowser({
     launch: async (options) => { launchOptions = options; return browser; },
-  }, { NODE_ENV: "production" });
+  }, env);
   assert.equal(connected, browser);
   assert.equal(launchOptions.chromiumSandbox, true);
   assert.equal(new URL(launchOptions.proxy.server).hostname, "127.0.0.1");
