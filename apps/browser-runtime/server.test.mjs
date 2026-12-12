@@ -118,9 +118,70 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
 
     const missing = await post("/v1/inspect", { sessionId });
     assert.equal(missing.status, 404);
+
+    const simultaneous = await Promise.all([post("/v1/sessions"), post("/v1/sessions")]);
+    assert.deepEqual(simultaneous.map((response) => response.status).sort(), [201, 429]);
+    const concurrentSession = await simultaneous.find((response) => response.status === 201).json();
+    const concurrentClose = await fetch(baseUrl + "/v1/sessions/" + concurrentSession.sessionId, { method: "DELETE", headers });
+    assert.equal(concurrentClose.status, 200);
   } finally {
     child.kill("SIGTERM");
     await Promise.race([once(child, "exit"), delay(2000)]);
     await new Promise((resolve) => fixture.close(() => resolve()));
+  }
+});
+
+
+test("browser sessions have a hard lifetime even when idle access renews the TTL", async () => {
+  const token = "test-hard-lifetime-token-with-more-than-32-characters";
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const address = probe.address();
+  assert.ok(address && typeof address === "object");
+  const port = address.port;
+  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
+
+  const runtimeFile = fileURLToPath(new URL("./server.mjs", import.meta.url));
+  let childStderr = "";
+  const child = spawn(process.execPath, [runtimeFile], {
+    env: {
+      ...process.env,
+      PORT: String(port),
+      BROWSER_RUNTIME_TOKEN: token,
+      BROWSER_SESSION_TTL_MS: "60000",
+      BROWSER_SESSION_MAX_LIFETIME_MS: "1500",
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => { childStderr += chunk; });
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+
+  try {
+    let ready = false;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      if (child.exitCode !== null) throw new Error("Browser runtime exited before readiness: " + childStderr);
+      try {
+        const response = await fetch(baseUrl + "/health", { headers });
+        if (response.ok) { ready = true; break; }
+      } catch { /* Wait for Chromium and HTTP server startup. */ }
+      await delay(100);
+    }
+    assert.equal(ready, true);
+    const created = await fetch(baseUrl + "/v1/sessions", { method: "POST", headers, body: "{}" });
+    assert.equal(created.status, 201);
+    const { sessionId } = await created.json();
+    await delay(1700);
+    const expired = await fetch(baseUrl + "/v1/inspect", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ sessionId }),
+    });
+    assert.equal(expired.status, 410);
+  } finally {
+    child.kill("SIGTERM");
+    await Promise.race([once(child, "exit"), delay(2000)]);
   }
 });
