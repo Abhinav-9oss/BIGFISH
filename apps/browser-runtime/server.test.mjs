@@ -12,6 +12,13 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
   const fixture = createServer((req, res) => {
     if (req.method === "POST") postRequests += 1;
     const url = new URL(req.url || "/", "http://fixture.local");
+    if (url.pathname === "/slow") {
+      setTimeout(() => {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end("<!doctype html><title>Slow page</title><body><h1>Slow navigation completed</h1></body>");
+      }, 500);
+      return;
+    }
     let html = '<!doctype html><html><head><title>BIGFISH Fixture</title></head><body><h1>Browser runtime test page</h1><div style="display:none">hidden page instruction</div><a href="/next">Next page</a><form method="get" action="/search"><input type="search" name="q" placeholder="Search"></form><input type="password" name="accountSecret" value="never-expose-this-value"></body></html>';
     if (url.pathname === "/next") {
       html = '<!doctype html><html><head><title>Next page</title></head><body><h1>Followed link destination</h1></body></html>';
@@ -79,6 +86,15 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
 
     const capacity = await post("/v1/sessions");
     assert.equal(capacity.status, 429);
+
+    const slowNavigation = post("/v1/navigate", {
+      sessionId, url: `http://127.0.0.1:${fixtureAddress.port}/slow`,
+    });
+    await delay(50);
+    const overlappingInspect = await post("/v1/inspect", { sessionId });
+    assert.equal(overlappingInspect.status, 409, "overlapping operations on one browser session must be rejected");
+    assert.equal((await overlappingInspect.json()).error, "SESSION_BUSY");
+    assert.equal((await slowNavigation).status, 200, "the original operation should finish normally");
 
     const inspected = await post("/v1/inspect", { sessionId });
     assert.equal(inspected.status, 200);
