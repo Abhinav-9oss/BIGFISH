@@ -30,7 +30,8 @@ jobs:
       - name: Wait for the NEXUS branch preview and isolated executor policy
         if: github.event_name == 'pull_request'
         run: |
-          branch_slug="$(printf '%s' "$GITHUB_HEAD_REF" | tr '[:upper:]' '[:lower:]' | tr '/' '-')"
+          # Cloudflare Pages branch aliases are limited to 28 characters.
+          branch_slug="$(printf '%s' "$GITHUB_HEAD_REF" | tr '[:upper:]' '[:lower:]' | tr '/' '-' | cut -c1-28)"
           preview="https://${branch_slug}.bigfish-web.pages.dev"
           echo "NEXUS_PREVIEW_URL=$preview" >> "$GITHUB_ENV"
           ready=0
