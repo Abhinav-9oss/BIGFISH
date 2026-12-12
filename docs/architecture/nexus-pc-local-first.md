@@ -13,7 +13,7 @@ The current implementation is hosted in the BIGFISH Git repository and Pages pro
 - Users can create, edit, rename, delete, import, download, and organize local workspace files and folders.
 - JSON backup export/import provides user-controlled backup and transfer; imported paths, file counts, per-file size, and total content size are validated.
 - JavaScript execution runs in a short-lived browser Web Worker with a three-second timeout and bounded output. It is not Linux, a native terminal, or a persistent background process.
-- The worker's response policy denies network connections and imported scripts; worker code is not given access to the page DOM or the NEXUS IndexedDB workspace.
+- The worker's response policy denies network connections, imported scripts, and nested workers; worker code is not given access to the page DOM or the NEXUS IndexedDB workspace.
 - No cloud API calls, OAuth provider connections, remote execution, billing, or background sync are part of this standalone release.
 - Any future sync/cloud capability must be an optional adapter behind stable storage/runtime interfaces and must not be required for startup or normal local use.
 
