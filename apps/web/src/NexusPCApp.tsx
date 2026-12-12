@@ -189,7 +189,7 @@ export default function NexusPCApp() {
     const finish = (message?: string) => {
       if (finished) return;
       finished = true;
-      frame.onload = null;
+      window.removeEventListener("message", onExecutorReady);
       frame.remove();
       channel?.port1.close();
       if (executorRef.current === frame) executorRef.current = null;
@@ -211,10 +211,12 @@ export default function NexusPCApp() {
       };
       channel.port1.onmessageerror = () => finish("Sandbox returned an unreadable message.");
       frame.onerror = () => finish("Could not load the isolated execution environment.");
-      frame.onload = () => {
-        if (finished || !frame.contentWindow) return;
-        frame.contentWindow.postMessage({ source }, "*", [channel.port2]);
+      const onExecutorReady = (event: MessageEvent) => {
+        if (event.source !== frame.contentWindow || event.data?.type !== "nexus-executor-ready" || finished) return;
+        window.removeEventListener("message", onExecutorReady);
+        frame.contentWindow?.postMessage({ source }, "*", [channel.port2]);
       };
+      window.addEventListener("message", onExecutorReady);
       timerRef.current = window.setTimeout(() => { channel.port1.postMessage({ type: "stop" }); timerRef.current = window.setTimeout(() => finish("Execution timed out after 3 seconds."), 500); }, 3000);
       document.body.appendChild(frame);
       // Attach the sandbox flags before initiating the navigation.
