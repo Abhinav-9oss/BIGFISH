@@ -173,12 +173,19 @@ export async function createPinnedEgressProxy({
         upstreamResponse.pipe(response);
       });
       upstream.setTimeout(CONNECT_TIMEOUT_MS, () => upstream.destroy(new Error("EGRESS_UPSTREAM_TIMEOUT")));
-      upstream.on("error", (error) => sendProxyError(response, error));
+      upstream.on("error", (error) => {
+        if (!response.destroyed) sendProxyError(response, error);
+      });
+      response.once("close", () => {
+        // If the browser disconnects or the proxy shuts down before the
+        // response is complete, stop the outbound request as well.
+        if (!response.writableFinished) upstream?.destroy();
+      });
       request.on("aborted", () => upstream.destroy());
       request.pipe(upstream);
     } catch (error) {
       upstream?.destroy();
-      sendProxyError(response, error);
+      if (!response.destroyed) sendProxyError(response, error);
     }
   });
 
