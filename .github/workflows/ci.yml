@@ -20,6 +20,8 @@ jobs:
       - name: Bundle Cloudflare Worker without deploying
         run: npx wrangler deploy --dry-run --outdir /tmp/bigfish-worker --config apps/api/wrangler.toml
       - run: npm run test
+      - name: Test outbound worker API with local D1
+        run: node apps/api/test/outbound-worker.integration.mjs
       - name: Validate browser runtime syntax
         run: node --check apps/browser-runtime/server.mjs
       - name: Validate local runtime bridge syntax
