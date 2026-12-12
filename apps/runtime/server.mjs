@@ -166,6 +166,7 @@ async function executeSafeCommand(workspaceId, command) {
   } else if (name === "mkdir") {
     if (!arg) throw new Error("DIRECTORY_REQUIRED");
     const target = await safeNewFilePath(root, arg);
+    if ((await readdir(root)).length >= MAX_WORKSPACE_ENTRIES) throw new Error("WORKSPACE_ENTRY_LIMIT");
     await mkdir(target, { mode: 0o700 });
     output = "Created directory " + arg;
   } else if (name === "touch") {
