@@ -1,1 +1,60 @@
-export type RuntimeDevice = "webgpu" | "wasm";\n\nexport interface RuntimeSettings {\n  autoResume: boolean;\n  device: RuntimeDevice;\n}\n\nexport interface RuntimeCheckpoint {\n  taskId: string;\n  title: string;\n  startedAt: string;\n  state: "running" | "interrupted";\n}\n\nconst SETTINGS_KEY = "bigfish.runtime.settings.v1";\nconst CHECKPOINT_KEY = "bigfish.runtime.checkpoint.v1";\nconst DEFAULT_SETTINGS: RuntimeSettings = { autoResume: false, device: "webgpu" };\n\nfunction readJson<T>(key: string): T | null {\n  try {\n    const value = localStorage.getItem(key);\n    return value ? JSON.parse(value) as T : null;\n  } catch { return null; }\n}\n\nfunction writeJson<T>(key: string, value: T): boolean {\n  try { localStorage.setItem(key, JSON.stringify(value)); return true; }\n  catch { return false; }\n}\n\n/** Stores a local runtime preference; never stores auth tokens or secrets. */\nexport function loadRuntimeSettings(): RuntimeSettings {\n  const value = readJson<Partial<RuntimeSettings>>(SETTINGS_KEY);\n  return { autoResume: value?.autoResume === true, device: value?.device === "wasm" ? "wasm" : DEFAULT_SETTINGS.device };\n}\n\nexport function saveRuntimeSettings(settings: RuntimeSettings): boolean {\n  return writeJson(SETTINGS_KEY, settings);\n}\n\n/** Task payloads/results stay in BIGFISH authenticated durable task storage. */\nexport function saveRuntimeCheckpoint(checkpoint: RuntimeCheckpoint): boolean {\n  return writeJson(CHECKPOINT_KEY, checkpoint);\n}\n\nexport function loadRuntimeCheckpoint(): RuntimeCheckpoint | null {\n  const value = readJson<RuntimeCheckpoint>(CHECKPOINT_KEY);\n  if (!value || typeof value.taskId !== "string" || typeof value.title !== "string") return null;\n  if (value.state !== "running" && value.state !== "interrupted") return null;\n  return value;\n}\n\nexport function markRuntimeInterrupted(): void {\n  const checkpoint = loadRuntimeCheckpoint();\n  if (checkpoint) writeJson(CHECKPOINT_KEY, { ...checkpoint, state: "interrupted" });\n}\n\nexport function clearRuntimeCheckpoint(): void {\n  try { localStorage.removeItem(CHECKPOINT_KEY); } catch { /* storage may be unavailable */ }\n}\n
+export type RuntimeDevice = "webgpu" | "wasm";
+
+export interface RuntimeSettings {
+  autoResume: boolean;
+  device: RuntimeDevice;
+}
+
+export interface RuntimeCheckpoint {
+  taskId: string;
+  title: string;
+  startedAt: string;
+  state: "running" | "interrupted";
+}
+
+const SETTINGS_KEY = "bigfish.runtime.settings.v1";
+const CHECKPOINT_KEY = "bigfish.runtime.checkpoint.v1";
+const DEFAULT_SETTINGS: RuntimeSettings = { autoResume: false, device: "webgpu" };
+
+function readJson<T>(key: string): T | null {
+  try {
+    const value = localStorage.getItem(key);
+    return value ? JSON.parse(value) as T : null;
+  } catch { return null; }
+}
+
+function writeJson<T>(key: string, value: T): boolean {
+  try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+  catch { return false; }
+}
+
+/** Stores a local runtime preference; never stores auth tokens or secrets. */
+export function loadRuntimeSettings(): RuntimeSettings {
+  const value = readJson<Partial<RuntimeSettings>>(SETTINGS_KEY);
+  return { autoResume: value?.autoResume === true, device: value?.device === "wasm" ? "wasm" : DEFAULT_SETTINGS.device };
+}
+
+export function saveRuntimeSettings(settings: RuntimeSettings): boolean {
+  return writeJson(SETTINGS_KEY, settings);
+}
+
+/** Task payloads/results stay in BIGFISH authenticated durable task storage. */
+export function saveRuntimeCheckpoint(checkpoint: RuntimeCheckpoint): boolean {
+  return writeJson(CHECKPOINT_KEY, checkpoint);
+}
+
+export function loadRuntimeCheckpoint(): RuntimeCheckpoint | null {
+  const value = readJson<RuntimeCheckpoint>(CHECKPOINT_KEY);
+  if (!value || typeof value.taskId !== "string" || typeof value.title !== "string") return null;
+  if (value.state !== "running" && value.state !== "interrupted") return null;
+  return value;
+}
+
+export function markRuntimeInterrupted(): void {
+  const checkpoint = loadRuntimeCheckpoint();
+  if (checkpoint) writeJson(CHECKPOINT_KEY, { ...checkpoint, state: "interrupted" });
+}
+
+export function clearRuntimeCheckpoint(): void {
+  try { localStorage.removeItem(CHECKPOINT_KEY); } catch { /* storage may be unavailable */ }
+}
