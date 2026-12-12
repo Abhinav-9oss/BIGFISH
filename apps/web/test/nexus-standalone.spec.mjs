@@ -395,6 +395,59 @@ test("valid workspace backups larger than 5 MB JSON overhead can be restored and
   await expect(page.getByText("Backup restored locally")).toBeVisible();
 });
 
+test("JavaScript execution cannot open the NEXUS IndexedDB workspace", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await page.getByRole("textbox", { name: "Code editor" }).fill(`
+    let factory;
+    try {
+      factory = self.indexedDB;
+      if (!factory) {
+        let proto = Object.getPrototypeOf(self);
+        while (proto && !factory) {
+          const descriptor = Object.getOwnPropertyDescriptor(proto, "indexedDB");
+          if (descriptor && typeof descriptor.get === "function") {
+            try { factory = descriptor.get.call(self); } catch {}
+          }
+          proto = Object.getPrototypeOf(proto);
+        }
+      }
+      if (!factory) {
+        console.log("NEXUS_IDB_UNAVAILABLE");
+      } else {
+        await new Promise(resolve => {
+          let settled = false;
+          const finish = message => {
+            if (settled) return;
+            settled = true;
+            console.log(message);
+            resolve();
+          };
+          let request;
+          try {
+            request = factory.open("nexus-pc-local", 999);
+            request.onsuccess = () => {
+              request.result.close();
+              finish("NEXUS_IDB_OPENED_UNEXPECTEDLY");
+            };
+            request.onerror = () => finish("NEXUS_IDB_DENIED_" + (request.error?.name || "UNKNOWN"));
+            setTimeout(() => finish("NEXUS_IDB_BLOCKED"), 1000);
+          } catch (error) {
+            finish("NEXUS_IDB_DENIED_" + (error?.name || "UNKNOWN"));
+          }
+        });
+      }
+    } catch (error) {
+      console.log("NEXUS_IDB_DENIED_" + (error?.name || "UNKNOWN"));
+    }
+  `);
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  const output = page.locator(".nx-output");
+  await expect(output).toContainText(/NEXUS_IDB_(UNAVAILABLE|DENIED_|BLOCKED)/, { timeout: 7000 });
+  await expect(output).not.toContainText("NEXUS_IDB_OPENED_UNEXPECTEDLY");
+});
+
 test("deployed preview serves isolated CSP headers and executes sandboxed worker code", async ({ page }) => {
   const previewUrl = process.env.NEXUS_PREVIEW_URL;
   test.skip(!previewUrl, "Run this check only after the Pages preview is deployed.");
