@@ -70,9 +70,43 @@ jobs:
           assert {"parent_task_id", "delegated_by_agent_id", "delegation_depth",
                   "delegation_key", "schedule_id"} <= columns
           tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-          assert {"agent_schedules", "agent_runtime_heartbeats", "compute_nodes", "compute_usage_daily"} <= tables
+          assert {"agent_schedules", "agent_runtime_heartbeats", "compute_nodes", "compute_usage_daily", "task_checkpoints"} <= tables
           assert db.execute("PRAGMA foreign_key_check").fetchall() == []
           print("Validated isolated production migration against the existing BIGFISH baseline")
+          PY
+      - name: Test task checkpoint fencing and idempotency
+        run: |
+          python3 - <<'PY'
+          import sqlite3, hashlib
+          from pathlib import Path
+          db = sqlite3.connect(":memory:")
+          db.execute("PRAGMA foreign_keys = ON")
+          for name in ["0001_initial.sql", "0002_global_chat.sql", "0002_memory_governance.sql", "0003_usage_budgets_and_reservations.sql", "0004_task_execution_state.sql"]:
+              db.executescript((Path("apps/api/migrations") / name).read_text())
+          for migration in sorted(Path("apps/api/agent-os-migrations").glob("*.sql")):
+              db.executescript(migration.read_text())
+          db.execute("INSERT INTO workspaces (id,name) VALUES ('fence-ws','Fence test')")
+          db.execute("INSERT INTO tasks (id,workspace_id,title,input_json,status,worker_id,locked_until,lease_generation) VALUES ('fence-task','fence-ws','Fence test','{}','running','worker-a:lease-a',datetime('now','+60 seconds'),2)")
+          insert = """
+            INSERT INTO task_checkpoints (id,workspace_id,task_id,adapter_type,adapter_version,engine_version,schema_version,sequence,parent_checkpoint_id,idempotency_key,fencing_token,step_id,payload_json,payload_sha256,compatibility_json)
+            SELECT ?,?,?,'workflow','1.0.0','1.1.0',1,?,NULL,?,?,?,'{"done":true}',?,'{}'
+            WHERE EXISTS (SELECT 1 FROM tasks WHERE id=? AND workspace_id=? AND status='running' AND worker_id=? AND lease_generation=? AND locked_until>datetime('now'))
+            AND (SELECT COALESCE(MAX(sequence),0) FROM task_checkpoints WHERE task_id=?)=?
+          """
+          digest = hashlib.sha256(b'{"done":true}').hexdigest()
+          args = ("cp-1","fence-ws","fence-task",1,"workflow:v1:start",2,"start",digest,"fence-task","fence-ws","worker-a:lease-a",2,"fence-task",0)
+          assert db.execute(insert,args).rowcount == 1
+          stale = ("cp-stale","fence-ws","fence-task",2,"workflow:v1:stale",1,"stale",digest,"fence-task","fence-ws","worker-old:lease",1,"fence-task",1)
+          assert db.execute(insert,stale).rowcount == 0, "A stale fencing token must not append"
+          db.execute("UPDATE tasks SET worker_id='worker-b:lease-b',lease_generation=3,locked_until=datetime('now','+60 seconds') WHERE id='fence-task'")
+          next_args = ("cp-2","fence-ws","fence-task",2,"workflow:v1:step-1",3,"step-1",digest,"fence-task","fence-ws","worker-b:lease-b",3,"fence-task",1)
+          assert db.execute(insert,next_args).rowcount == 1
+          try:
+              db.execute("INSERT INTO task_checkpoints (id,workspace_id,task_id,adapter_type,adapter_version,engine_version,schema_version,sequence,idempotency_key,fencing_token,step_id,payload_json,payload_sha256) VALUES ('cp-duplicate','fence-ws','fence-task','workflow','1.0.0','1.1.0',1,3,'workflow:v1:step-1',3,'step-1','{}',?)",(digest,))
+              raise AssertionError("Duplicate idempotency key should be rejected")
+          except sqlite3.IntegrityError:
+              pass
+          print("Task checkpoint journal rejects stale workers and duplicate idempotency keys")
           PY
       - name: Test shared daily compute quota atomicity
         run: |
