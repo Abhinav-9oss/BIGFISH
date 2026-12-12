@@ -574,19 +574,19 @@ server.on("upgrade", async (req, socket) => {
   }
   const ticket = consumeTerminalTicket(req.headers["x-bigfish-terminal-ticket"], origin);
   if (!ticket) {
-    socket.write("HTTP/1.1 401 Unauthorized\\r\\nConnection: close\\r\\n\\r\\n");
+    socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
     socket.destroy();
     return;
   }
   const releaseSocket = reserveTerminalSocket(ticket.workspaceId);
   if (!releaseSocket) {
-    socket.write("HTTP/1.1 429 Too Many Requests\\r\\nConnection: close\\r\\n\\r\\n");
+    socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
     socket.destroy();
     return;
   }
   try { await persistState(); } catch {
     releaseSocket();
-    socket.write("HTTP/1.1 503 Service Unavailable\\r\\nConnection: close\\r\\n\\r\\n");
+    socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
     socket.destroy();
     return;
   }
