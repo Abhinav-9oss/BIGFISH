@@ -314,7 +314,7 @@ test("terminal WebSocket requires a signed one-use ticket and executes only rest
   const token = "test-runtime-token-that-is-at-least-32-characters";
   const ticketSecret = "test-terminal-ticket-secret-at-least-32-characters";
   const runtimeFile = fileURLToPath(new URL("./server.mjs", import.meta.url));
-  const child = spawn(process.execPath, [runtimeFile], { env: {
+  let child = spawn(process.execPath, [runtimeFile], { env: {
     ...process.env, PORT: String(port), LOCAL_RUNTIME_TOKEN: token, TERMINAL_TICKET_SECRET: ticketSecret,
     OLLAMA_BASE_URL: "http://127.0.0.1:9", LOCAL_MODEL_IDS: "qwen2.5:3b", CHECKPOINT_DIR: checkpointDir,
   }, stdio: "ignore" });
@@ -363,6 +363,22 @@ test("terminal WebSocket requires a signed one-use ticket and executes only rest
     socket.close();
 
     await delay(30);
+    child.kill("SIGTERM");
+    await Promise.race([once(child, "exit"), delay(1000)]);
+    child = spawn(process.execPath, [runtimeFile], { env: {
+      ...process.env, PORT: String(port), LOCAL_RUNTIME_TOKEN: token, TERMINAL_TICKET_SECRET: ticketSecret,
+      OLLAMA_BASE_URL: "http://127.0.0.1:9", LOCAL_MODEL_IDS: "qwen2.5:3b", CHECKPOINT_DIR: checkpointDir,
+    }, stdio: "ignore" });
+    let restarted = false;
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (child.exitCode !== null) throw new Error("Restarted runtime exited before readiness");
+      try {
+        const response = await fetch(baseUrl + "/v1/terminal/sessions?workspaceId=personal_test", { headers });
+        if (response.ok) { restarted = true; break; }
+      } catch {}
+      await delay(50);
+    }
+    assert.equal(restarted, true, "runtime should reload persisted ticket nonces");
     const replay = await rawWebSocket(port, token, ticket, origin);
     assert.match(replay.statusLine, /401/, "a consumed one-use ticket must not be replayable");
     replay.close();
