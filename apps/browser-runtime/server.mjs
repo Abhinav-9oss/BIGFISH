@@ -14,6 +14,7 @@ const SESSION_TTL_MS = Number.isFinite(configuredTtl) ? Math.max(60_000, Math.mi
 const NAVIGATION_TIMEOUT_MS = 15_000;
 const MAX_TEXT_CHARS = 16_000;
 const MAX_SNAPSHOT_BYTES = 64_000;
+const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024;
 const PAGE_INSPECTION_TIMEOUT_MS = 5_000;
 const configuredLifetime = Number(process.env.BROWSER_SESSION_MAX_LIFETIME_MS || 900_000);
 const SESSION_MAX_LIFETIME_MS = Number.isFinite(configuredLifetime) ? Math.max(1_000, Math.min(900_000, configuredLifetime)) : 900_000;
@@ -69,7 +70,7 @@ function privateIpv4(address) {
   return a === 0 || a === 10 || a === 127 || a >= 224
     || (a === 169 && b === 254)
     || (a === 172 && b >= 16 && b <= 31)
-    || (a === 192 && (b === 0 || b === 2 || b === 168))
+    || (a === 192 && ((b === 0 && (c === 0 || c === 2)) || b === 168))
     || (a === 192 && b === 88 && c === 99)
     || (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100)))
     || (a === 203 && b === 0 && c === 113)
