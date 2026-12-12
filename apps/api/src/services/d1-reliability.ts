@@ -94,8 +94,8 @@ function boundedInteger(value: number, fallback: number, min: number, max: numbe
   return selected;
 }
 
-function safeErrorCode(value: string): string {
-  return /^[A-Z0-9_]{1,80}$/.test(value) ? value : "PUBLISH_FAILED";
+function safeErrorCode(value: string, fallback: string): string {
+  return /^[A-Z0-9_]{1,80}$/.test(value) ? value : fallback;
 }
 
 export class D1IdempotencyStore implements IdempotencyStore {
@@ -166,7 +166,7 @@ export class D1IdempotencyStore implements IdempotencyStore {
       SET status = 'failed', response_json = ?
       WHERE workspace_id = ? AND idempotency_key = ? AND status = 'pending'
         AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')
-    `).bind(JSON.stringify({ errorCode: safeErrorCode(errorCode) }), tenant.workspaceId, key).run();
+    `).bind(JSON.stringify({ errorCode: safeErrorCode(errorCode, "REQUEST_FAILED") }), tenant.workspaceId, key).run();
     return Number(result.meta.changes ?? 0) === 1;
   }
 
@@ -293,7 +293,7 @@ export class D1OutboxStore implements OutboxStore {
           claimed_until = NULL,
           last_error_code = ?
       WHERE id = ? AND claim_token = ? AND published_at IS NULL
-    `).bind(retryDelay, MAX_OUTBOX_ATTEMPTS, safeErrorCode(errorCode), eventId, claimToken).run();
+    `).bind(retryDelay, MAX_OUTBOX_ATTEMPTS, safeErrorCode(errorCode, "PUBLISH_FAILED"), eventId, claimToken).run();
     return Number(result.meta.changes ?? 0) === 1;
   }
 }
