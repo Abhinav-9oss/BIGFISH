@@ -4,66 +4,88 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>NEXUS isolated executor</title>
-  <script>// This document is loaded in an iframe sandboxed without allow-same-origin.
-// Its opaque origin prevents user code from reaching the NEXUS IndexedDB origin.
-let hasStarted = false;
-window.addEventListener("message", async (event) => {
-  if (event.source !== parent || hasStarted || !event.ports || event.ports.length !== 1) return;
-  hasStarted = true;
+  <script>
+let started = false;
+window.addEventListener("message", (event) => {
+  if (event.source !== parent || started || !event.ports || event.ports.length !== 1) return;
+  started = true;
   const outputPort = event.ports[0];
   const source = event.data && typeof event.data.source === "string" ? event.data.source : "";
-  const MAX_OUTPUT_MESSAGES = 80;
-  const MAX_OUTPUT_BYTES = 64 * 1024;
-  const MAX_MESSAGE_CHARS = 2000;
-  let outputMessages = 0;
-  let outputBytes = 0;
-
+  const workerSource = String.raw`
+self.addEventListener("message", async event => {
+  const port = event.ports[0];
+  if (!port) return;
+  const source = event.data && typeof event.data.source === "string" ? event.data.source : "";
+  const MAX_MESSAGES = 80, MAX_BYTES = 65536, MAX_CHARS = 2000;
+  let messages = 0, bytes = 0;
   const emit = (type, value) => {
-    if (!["log", "warn", "console_error", "fatal", "done"].includes(type)) return;
-    const text = String(value).slice(0, MAX_MESSAGE_CHARS);
+    if (!["log","warn","console_error","fatal","done"].includes(type)) return;
+    const text = String(value).slice(0, MAX_CHARS);
     if (type !== "done" && type !== "fatal") {
       const size = text.length * 2;
-      if (outputMessages >= MAX_OUTPUT_MESSAGES || outputBytes + size > MAX_OUTPUT_BYTES) return;
-      outputMessages += 1;
-      outputBytes += size;
+      if (messages >= MAX_MESSAGES || bytes + size > MAX_BYTES) return;
+      messages++; bytes += size;
     }
-    outputPort.postMessage({ type, value: text });
+    port.postMessage({type,value:text});
   };
-  const safeFormat = (value) => {
-    if (typeof value === "string") return value.slice(0, MAX_MESSAGE_CHARS);
+  const format = value => {
+    if (typeof value === "string") return value.slice(0,MAX_CHARS);
     if (value === undefined) return "undefined";
-    if (value === null || typeof value !== "object") return String(value).slice(0, MAX_MESSAGE_CHARS);
-    let visited = 0;
+    if (value === null || typeof value !== "object") return String(value).slice(0,MAX_CHARS);
+    let count = 0;
     try {
-      const serialized = JSON.stringify(value, (key, item) => {
-        visited += 1;
-        if (visited > 100) throw new Error("Output serialization limit");
-        return typeof item === "string" ? item.slice(0, 500) : item;
+      const text = JSON.stringify(value,(key,item) => {
+        if (++count > 100) throw new Error("Output limit");
+        return typeof item === "string" ? item.slice(0,500) : item;
       });
-      return (serialized === undefined ? String(value) : serialized).slice(0, MAX_MESSAGE_CHARS);
-    } catch {
-      return "[Object output truncated]";
-    }
+      return (text === undefined ? String(value) : text).slice(0,MAX_CHARS);
+    } catch { return "[Object output truncated]"; }
   };
-  const formatArgs = values => values.slice(0, 10).map(safeFormat).join(" ");
+  const args = values => values.slice(0,10).map(format).join(" ");
   const safeConsole = Object.freeze({
-    log: (...values) => emit("log", formatArgs(values)),
-    info: (...values) => emit("log", formatArgs(values)),
-    warn: (...values) => emit("warn", formatArgs(values)),
-    error: (...values) => emit("console_error", formatArgs(values)),
+    log:(...v)=>emit("log",args(v)), info:(...v)=>emit("log",args(v)),
+    warn:(...v)=>emit("warn",args(v)), error:(...v)=>emit("console_error",args(v))
   });
-
   try {
-    const execute = new Function("console", '"use strict"; return (async () => {\n' + source + "\n})();");
+    const execute = new Function("console", '"use strict"; return (async () => {\\n' + source + "\\n})();");
     await execute(safeConsole);
-    emit("done", "Execution completed.");
+    emit("done","Execution completed.");
   } catch (error) {
-    emit("fatal", error && error.message ? error.message : String(error));
-  } finally {
+    emit("fatal",error && error.message ? error.message : String(error));
+  } finally { port.close(); }
+}, {once:true});
+`;
+  let worker;
+  try {
+    const blob = new Blob([workerSource], {type:"text/javascript"});
+    const url = URL.createObjectURL(blob);
+    worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    const channel = new MessageChannel();
+    channel.port1.onmessage = event => {
+      const data = event.data;
+      if (!data || typeof data.type !== "string" || !["log","warn","console_error","fatal","done"].includes(data.type)) return;
+      outputPort.postMessage({type:data.type,value:typeof data.value === "string" ? data.value.slice(0,2000) : ""});
+      if (data.type === "done" || data.type === "fatal") {
+        worker.terminate();
+        outputPort.close();
+      }
+    };
+    channel.port1.onmessageerror = () => {
+      outputPort.postMessage({type:"fatal",value:"Sandbox returned an unreadable message."});
+      worker.terminate(); outputPort.close();
+    };
+    worker.onerror = () => {
+      outputPort.postMessage({type:"fatal",value:"Isolated worker failed."});
+      worker.terminate(); outputPort.close();
+    };
+    worker.postMessage({source}, [channel.port2]);
+  } catch (error) {
+    outputPort.postMessage({type:"fatal",value:error && error.message ? error.message : "Could not start isolated worker."});
     outputPort.close();
   }
-}, { once: false });
-</script>
+}, {once:false});
+  </script>
 </head>
 <body></body>
 </html>
