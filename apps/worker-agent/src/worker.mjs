@@ -85,7 +85,7 @@ export function createWorkerClient(env, fetchImpl = fetch) {
           Accept: "application/json",
         },
         body: JSON.stringify({ model: modelId, messages, max_tokens: 1200, stream: false }),
-        signal: signal ?? AbortSignal.timeout(120000),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : AbortSignal.timeout(120000),
       });
       if (!response.ok) throw new Error("MODEL_RUNTIME_HTTP_" + response.status);
       return parseContent(await response.json());
