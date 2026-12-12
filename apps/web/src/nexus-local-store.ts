@@ -1,0 +1,108 @@
+export type NexusFile = { path: string; content: string; updatedAt: number };
+export type NexusSettings = {
+  id: "desktop";
+  wallpaper: "aurora" | "violet" | "ocean" | "sunset";
+  windows: string[];
+  installedApps: string[];
+};
+const DB_NAME = "nexus-pc-local";
+const DB_VERSION = 1;
+const FILES = "files";
+const SETTINGS = "settings";
+const DEFAULT_SETTINGS: NexusSettings = { id: "desktop", wallpaper: "aurora", windows: [], installedApps: ["files", "code", "settings", "system"] };
+
+function openDatabase(): Promise<IDBDatabase> {
+  if (!("indexedDB" in window)) return Promise.reject(new Error("This browser does not support local IndexedDB storage."));
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(FILES)) db.createObjectStore(FILES, { keyPath: "path" });
+      if (!db.objectStoreNames.contains(SETTINGS)) db.createObjectStore(SETTINGS, { keyPath: "id" });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("Could not open local workspace storage."));
+    request.onblocked = () => reject(new Error("Local storage upgrade is blocked by another NEXUS tab. Close older tabs and retry."));
+  });
+}
+function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("Local storage request failed."));
+  });
+}
+export async function listFiles(): Promise<NexusFile[]> {
+  const db = await openDatabase();
+  try { return await requestResult(db.transaction(FILES, "readonly").objectStore(FILES).getAll()) as NexusFile[]; }
+  finally { db.close(); }
+}
+export async function putFile(file: NexusFile): Promise<void> {
+  const db = await openDatabase();
+  try { await requestResult(db.transaction(FILES, "readwrite").objectStore(FILES).put(file)); }
+  finally { db.close(); }
+}
+export async function deleteFile(path: string): Promise<void> {
+  const db = await openDatabase();
+  try { await requestResult(db.transaction(FILES, "readwrite").objectStore(FILES).delete(path)); }
+  finally { db.close(); }
+}
+export async function replaceFiles(files: NexusFile[]): Promise<void> {
+  const db = await openDatabase();
+  try {
+    const tx = db.transaction(FILES, "readwrite");
+    const store = tx.objectStore(FILES);
+    store.clear();
+    for (const file of files) store.put(file);
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Could not save imported workspace."));
+      tx.onabort = () => reject(tx.error ?? new Error("Workspace import was cancelled."));
+    });
+  } finally { db.close(); }
+}
+export async function loadSettings(): Promise<NexusSettings> {
+  const db = await openDatabase();
+  try {
+    const value = await requestResult(db.transaction(SETTINGS, "readonly").objectStore(SETTINGS).get("desktop")) as NexusSettings | undefined;
+    if (!value || !["aurora", "violet", "ocean", "sunset"].includes(value.wallpaper)) return DEFAULT_SETTINGS;
+    return { ...DEFAULT_SETTINGS, ...value, windows: Array.isArray(value.windows) ? value.windows.filter(x => ["files", "code", "settings", "system"].includes(x)) : [] };
+  } finally { db.close(); }
+}
+export async function saveSettings(settings: NexusSettings): Promise<void> {
+  const db = await openDatabase();
+  try { await requestResult(db.transaction(SETTINGS, "readwrite").objectStore(SETTINGS).put(settings)); }
+  finally { db.close(); }
+}
+export async function seedWorkspace(): Promise<NexusFile[]> {
+  const current = await listFiles();
+  if (current.length) return current;
+  const now = Date.now();
+  const starter: NexusFile[] = [
+    { path: "hello.js", content: 'console.log("Hello from NEXUS!");\nconst platform = "your browser";\nconsole.log("Running locally in", platform);', updatedAt: now },
+    { path: "README.md", content: "# My NEXUS workspace\n\nYour files are stored locally in this browser using IndexedDB.\n\nJavaScript runs in a short-lived isolated Web Worker, not a Linux terminal.", updatedAt: now },
+  ];
+  await replaceFiles(starter);
+  return starter;
+}
+export function validateBackup(value: unknown): NexusFile[] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Backup must be a NEXUS workspace JSON object.");
+  const backup = value as { format?: unknown; files?: unknown };
+  if (backup.format !== "nexus-local-workspace-v1" || !Array.isArray(backup.files)) throw new Error("Unsupported backup format.");
+  if (backup.files.length > 500) throw new Error("Backup contains more than 500 files.");
+  const seen = new Set<string>();
+  let total = 0;
+  const files = backup.files.map((item): NexusFile => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Backup contains an invalid file entry.");
+    const file = item as Record<string, unknown>;
+    const path = typeof file.path === "string" ? file.path : "";
+    const content = typeof file.content === "string" ? file.content : null;
+    const segments = path.split("/");
+    if (!path || path.length > 240 || segments.length > 8 || segments.some(part => !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(part)) || path.startsWith("/") || path.includes("..")) throw new Error("Backup contains an unsafe file path.");
+    if (seen.has(path)) throw new Error("Backup contains duplicate file paths.");
+    if (content === null || content.length > 250000) throw new Error("A backup file is too large or has invalid content.");
+    seen.add(path); total += new TextEncoder().encode(content).byteLength;
+    return { path, content, updatedAt: typeof file.updatedAt === "number" ? file.updatedAt : Date.now() };
+  });
+  if (total > 5_000_000) throw new Error("Backup exceeds the 5 MB workspace limit.");
+  return files;
+}
