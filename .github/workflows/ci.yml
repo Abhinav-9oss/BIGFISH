@@ -27,7 +27,7 @@ jobs:
       - run: npm run test
       - name: Run standalone NEXUS browser tests
         run: npx playwright test -c apps/web/playwright.config.mjs
-      - name: Wait for the NEXUS branch preview
+      - name: Wait for the NEXUS branch preview and isolated executor policy
         if: github.event_name == 'pull_request'
         run: |
           branch_slug="$(printf '%s' "$GITHUB_HEAD_REF" | tr '[:upper:]' '[:lower:]' | tr '/' '-')"
@@ -35,14 +35,23 @@ jobs:
           echo "NEXUS_PREVIEW_URL=$preview" >> "$GITHUB_ENV"
           ready=0
           for attempt in $(seq 1 36); do
-            status=$(curl --silent --show-error --location --max-time 15 --output /tmp/nexus-preview-executor.html --write-out "%{http_code}" "$preview/nexus-executor.html" || true)
-            if [ "$status" = "200" ] && grep -q "NEXUS_PHASE2_EXECUTOR_REVISION_B16CC3EF" /tmp/nexus-preview-executor.html; then
+            status=$(curl --silent --show-error --location --max-time 15 --dump-header /tmp/nexus-preview-headers.txt --output /tmp/nexus-preview-executor.html --write-out "%{http_code}" "$preview/nexus-executor.html" || true)
+            if [ "$status" = "200" ] \
+              && grep -q "NEXUS_PHASE2_EXECUTOR_REVISION_B16CC3EF" /tmp/nexus-preview-executor.html \
+              && grep -Fqi "sandbox allow-scripts" /tmp/nexus-preview-headers.txt \
+              && grep -Fqi "connect-src 'none'" /tmp/nexus-preview-headers.txt; then
               ready=1
               break
             fi
+            echo "NEXUS preview not ready with isolated executor CSP (attempt $attempt/36)"
             sleep 10
           done
-          test "$ready" = "1"
+          if [ "$ready" != "1" ]; then
+            echo "Timed out waiting for the branch preview to serve the isolated NEXUS executor policy."
+            echo "Observed response headers:"
+            cat /tmp/nexus-preview-headers.txt || true
+            exit 1
+          fi
       - name: Verify deployed NEXUS CSP and security headers
         if: github.event_name == 'pull_request'
         run: npx playwright test -c apps/web/playwright.config.mjs --grep "deployed preview serves isolated CSP headers and executes sandboxed worker code"
