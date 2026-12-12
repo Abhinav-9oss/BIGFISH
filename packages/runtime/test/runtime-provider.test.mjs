@@ -4,6 +4,7 @@ import {
   selectRuntimeProvider,
   validateRuntimeProvider,
   validateWorkerSpec,
+  RuntimeBroker,
 } from "../dist/index.js";
 
 const requirements = {
@@ -108,4 +109,51 @@ test("worker spec cannot exceed provider resources or include inline secrets", (
   assert.deepEqual(validateWorkerSpec(base, p), []);
   assert.ok(validateWorkerSpec({ ...base, memoryMb: 2048 }, p).some((error) => error.includes("memory")));
   assert.ok(validateWorkerSpec({ ...base, environment: { API_KEY: "plaintext-secret" } }, p).some((error) => error.includes("secret")));
+});
+
+
+test("broker rechecks live capabilities before provisioning", async () => {
+  const p = provider();
+  let provisionCalls = 0;
+  const adapter = {
+    providerId: p.id,
+    async inspectCapabilities() { return { ...p.capabilities, maxMemoryMb: 256 }; },
+    async provisionWorker() { provisionCalls += 1; return { workerId: "worker-1", providerId: p.id, state: "starting", healthy: false, observedAt: new Date().toISOString() }; },
+    async inspectWorker() { throw new Error("not used"); },
+    async stopWorker() {},
+    async deleteWorker() {},
+  };
+  const broker = new RuntimeBroker({
+    async list() { return [p]; },
+    adapterFor(id) { return id === p.id ? adapter : null; },
+  }, requirements);
+  await assert.rejects(() => broker.provision({
+    workerId: "worker-1", providerId: p.id, image: "ghcr.io/example/bigfish-worker:stable",
+    cpuCores: 0.5, memoryMb: 512, environment: { NODE_ENV: "production" },
+    secretReferences: ["BIGFISH_WORKER_TOKEN"], maximumMonthlyCostUsd: 0,
+  }), /Live provider capabilities/);
+  assert.equal(provisionCalls, 0);
+});
+
+test("broker provisions only through the adapter matching the selected provider", async () => {
+  const p = provider();
+  const adapter = {
+    providerId: p.id,
+    async inspectCapabilities() { return p.capabilities; },
+    async provisionWorker(spec) { return { workerId: spec.workerId, providerId: p.id, state: "starting", healthy: false, observedAt: new Date().toISOString() }; },
+    async inspectWorker() { throw new Error("not used"); },
+    async stopWorker() {},
+    async deleteWorker() {},
+  };
+  const broker = new RuntimeBroker({
+    async list() { return [p]; },
+    adapterFor(id) { return id === p.id ? adapter : null; },
+  }, requirements);
+  const snapshot = await broker.provision({
+    workerId: "worker-1", providerId: p.id, image: "ghcr.io/example/bigfish-worker:stable",
+    cpuCores: 0.5, memoryMb: 512, environment: { NODE_ENV: "production" },
+    secretReferences: ["BIGFISH_WORKER_TOKEN"], maximumMonthlyCostUsd: 0,
+  });
+  assert.equal(snapshot.workerId, "worker-1");
+  assert.equal(snapshot.providerId, p.id);
 });
