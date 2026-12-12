@@ -1,5 +1,5 @@
 import http from "node:http";
-import { randomUUID } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { chromium } from "playwright";
@@ -7,7 +7,7 @@ import { chromium } from "playwright";
 const PORT = Number(process.env.PORT || 8790);
 const TOKEN = process.env.BROWSER_RUNTIME_TOKEN || "";
 const MAX_BODY_BYTES = 64 * 1024;
-const MAX_SESSIONS = Math.max(1, Math.min(4, Number(process.env.BROWSER_MAX_SESSIONS || 2)));
+const configuredSessions = Number(process.env.BROWSER_MAX_SESSIONS || 2);\nconst MAX_SESSIONS = Number.isFinite(configuredSessions) ? Math.max(1, Math.min(4, Math.floor(configuredSessions))) : 2;
 const SESSION_TTL_MS = Math.max(60_000, Math.min(15 * 60_000, Number(process.env.BROWSER_SESSION_TTL_MS || 600_000)));
 const NAVIGATION_TIMEOUT_MS = 15_000;
 const MAX_TEXT_CHARS = 24_000;
