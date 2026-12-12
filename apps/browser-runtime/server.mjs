@@ -7,8 +7,12 @@ import { chromium } from "playwright";
 
 const PORT = Number(process.env.PORT || 8790);
 const TOKEN = process.env.BROWSER_RUNTIME_TOKEN || "";
-const MAX_SESSIONS = Math.max(1, Math.min(20, Number(process.env.MAX_BROWSER_SESSIONS || 5)));
-const MAX_CONCURRENCY = Math.max(1, Math.min(4, Number(process.env.MAX_BROWSER_CONCURRENCY || 2)));
+function boundedInteger(value, fallback, min, max) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.max(min, Math.min(max, Math.floor(parsed))) : fallback;
+}
+const MAX_SESSIONS = boundedInteger(process.env.MAX_BROWSER_SESSIONS, 5, 1, 20);
+const MAX_CONCURRENCY = boundedInteger(process.env.MAX_BROWSER_CONCURRENCY, 2, 1, 4);
 const SESSION_TTL_MS = 15 * 60 * 1000;
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_STEPS = 20;
