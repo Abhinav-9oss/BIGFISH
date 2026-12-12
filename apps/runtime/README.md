@@ -29,3 +29,22 @@ A school Chromebook is not a suitable always-on inference host. Cloudflare's sch
 - Request bodies and concurrency are bounded.
 - Expose the service through HTTPS/Tunnel only; do not port-forward 8788 directly to the public internet.
 - The BIGFISH Worker must use the exact same token and model ID.
+
+
+## Durable recovery host
+
+The runtime container stores logical runtime and terminal-session checkpoints under `CHECKPOINT_DIR` (default `/var/lib/bigfish`). Docker Compose mounts this directory as the named `bigfish_runtime_state` volume, so it survives replacement or restart of the runtime container.
+
+Authenticated endpoints:
+
+- `GET/POST /v1/checkpoints/runtime` — persist and restore runtime ID, model IDs, queued task IDs and online/offline status.
+- `GET /v1/terminal/sessions` — list saved logical terminal sessions.
+- `GET/POST /v1/terminal/sessions/:sessionId/checkpoint` — save or restore one terminal session.
+
+The web client wrapper in `apps/web/src/terminal-session-client.ts` uses the shared `TerminalCheckpointAdapter` and `RuntimeCheckpointAdapter` to validate these payloads.
+
+On host restart the runtime is marked offline until Ollama health succeeds. Saved terminal sessions are marked interrupted, while completed output and last-known command metadata are preserved. Queue IDs are deduplicated.
+
+**Scope boundary:** this host persists terminal-session state; it is not an interactive shell/PTY executor. BIGFISH does not currently include a terminal emulator or safe command-execution service, so no shell command is executed by these endpoints. Restoring a terminal session restores its metadata and output, not a live process, open file descriptors or environment variables.
+
+The host uses atomic file replacement and restrictive file permissions. Keep the checkpoint volume on durable storage and back it up if its contents matter. The runtime token remains required for every endpoint.
