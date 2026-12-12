@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AIContextCheckpointAdapter, WorkflowRecoveryEngine, WorkflowCheckpointAdapter, sha256Hex } from "../dist/index.js";
+import { AIContextCheckpointAdapter, WorkflowRecoveryEngine, WorkflowCheckpointAdapter, sha256Hex } from "../src/index.ts";
 class MemoryStore {
  records=[]; currentFence=1;
  async loadLatest(lease,type){if(lease.fencingToken!==this.currentFence)throw new Error("TASK_LEASE_LOST");const row=[...this.records].reverse().find(x=>x.manifest.adapterType===type);if(!row)return null;if(await sha256Hex(JSON.stringify(row.payload))!==row.manifest.payloadSha256)throw new Error("CHECKPOINT_INTEGRITY_FAILURE");return row;}

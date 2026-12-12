@@ -185,7 +185,7 @@ export class WorkflowRecoveryEngine {
       const auxiliary = input.auxiliaryCheckpoint;
       const payload = await auxiliary.adapter.capture(auxiliary.state);
       await this.store.append(lease,{adapterType:auxiliary.adapter.type,adapterVersion:auxiliary.adapter.version,
-        stepId:auxiliary.stepId??"__context__",idempotencyKey:input.workflowId+":"+input.workflowVersion+":context:"+auxiliary.adapter.type,
+        stepId:auxiliary.stepId??"__context__",idempotencyKey:"wf:"+await sha256Hex(input.workflowId+"|"+input.workflowVersion+"|context|"+auxiliary.adapter.type),
         payload,compatibility:input.compatibility});
     }
     for (const step of input.steps) {
@@ -198,7 +198,7 @@ export class WorkflowRecoveryEngine {
         const payload = await step.auxiliaryCheckpoint.capture(snapshot);
         await this.store.append(lease,{adapterType:step.auxiliaryCheckpoint.adapter.type,
           adapterVersion:step.auxiliaryCheckpoint.adapter.version,stepId:step.id+":context",
-          idempotencyKey:input.workflowId+":"+input.workflowVersion+":"+step.id+":"+step.auxiliaryCheckpoint.adapter.type,
+          idempotencyKey:"wf:"+await sha256Hex(input.workflowId+"|"+input.workflowVersion+"|"+step.id+"|"+step.auxiliaryCheckpoint.adapter.type),
           payload,compatibility:input.compatibility});
       }
     }
@@ -207,6 +207,6 @@ export class WorkflowRecoveryEngine {
   private async save(lease: CheckpointLease,snapshot:WorkflowSnapshot,stepId:string,compatibility?:CheckpointCompatibility):Promise<void>{
     const payload=await this.adapter.capture(snapshot);
     await this.store.append(lease,{adapterType:this.adapter.type,adapterVersion:this.adapter.version,stepId,
-      idempotencyKey:snapshot.workflowId+":"+snapshot.workflowVersion+":"+stepId,payload,compatibility});
+      idempotencyKey:"wf:"+await sha256Hex(snapshot.workflowId+"|"+snapshot.workflowVersion+"|"+stepId+"|workflow"),payload,compatibility});
   }
 }
