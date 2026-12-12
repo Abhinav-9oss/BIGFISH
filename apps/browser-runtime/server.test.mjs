@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
@@ -7,7 +8,16 @@ import { fileURLToPath } from "node:url";
 
 test("Playwright runtime authenticates, isolates sessions, inspects pages and blocks private targets", async () => {
   const token = "test-browser-runtime-token-with-more-than-32-characters";
-  const probe = await import("node:net").then(({ createServer }) => createServer());
+  const fixture = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end('<!doctype html><html><head><title>BIGFISH Fixture</title></head><body><h1>Browser runtime test page</h1><a href="/next">Next page</a><input type="password" name="accountSecret" value="never-expose-this-value"></body></html>');
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  const fixtureAddress = fixture.address();
+  assert.ok(fixtureAddress && typeof fixtureAddress === "object");
+
+  const probe = createServer();
   probe.listen(0, "127.0.0.1");
   await once(probe, "listening");
   const address = probe.address();
@@ -21,6 +31,8 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
       ...process.env,
       PORT: String(port),
       BROWSER_RUNTIME_TOKEN: token,
+      NODE_ENV: "test",
+      BROWSER_RUNTIME_TEST_ALLOW_LOCALHOST: "1",
       BROWSER_MAX_SESSIONS: "1",
       BROWSER_SESSION_TTL_MS: "60000",
     },
@@ -66,9 +78,18 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
     const png = Buffer.from(await screenshot.arrayBuffer());
     assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
 
-    const privateTarget = await post("/v1/navigate", { sessionId, url: "http://127.0.0.1/" });
+    const privateTarget = await post("/v1/navigate", { sessionId, url: "http://127.0.0.2/" });
     assert.equal(privateTarget.status, 403);
     assert.equal((await privateTarget.json()).error, "PRIVATE_NETWORK_TARGET_BLOCKED");
+
+    const navigation = await post("/v1/navigate", { sessionId, url: `http://127.0.0.1:${fixtureAddress.port}/` });
+    assert.equal(navigation.status, 200);
+    const navigationBody = await navigation.json();
+    assert.equal(navigationBody.snapshot.title, "BIGFISH Fixture");
+    assert.ok(navigationBody.snapshot.headings.some((heading) => heading.text === "Browser runtime test page"));
+    assert.ok(navigationBody.snapshot.links.some((link) => link.text === "Next page"));
+    assert.ok(navigationBody.snapshot.inputs.some((input) => input.type === "password"));
+    assert.equal(JSON.stringify(navigationBody.snapshot).includes("never-expose-this-value"), false);
 
     const localHostname = await post("/v1/navigate", { sessionId, url: "http://service.local/" });
     assert.equal(localHostname.status, 403);
@@ -100,5 +121,6 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
   } finally {
     child.kill("SIGTERM");
     await Promise.race([once(child, "exit"), delay(2000)]);
+    await new Promise((resolve) => fixture.close(() => resolve()));
   }
 });
