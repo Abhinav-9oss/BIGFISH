@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "apps/browser-runtime/**"
+      - "docker-compose.browser-runtime.yml"
+      - "docs/architecture/browser-egress-isolation-runbook.md"
       - ".github/workflows/browser-runtime-container.yml"
 jobs:
   build:
