@@ -153,7 +153,7 @@ async function installRequestGuard(context) {
   });
 }
 
-function getSession(id) {
+function acquireSession(id) {
   const session = sessions.get(id);
   if (!session) throw Object.assign(new Error("SESSION_NOT_FOUND"), { status: 404 });
   const now = Date.now();
@@ -161,8 +161,14 @@ function getSession(id) {
     void closeSession(id);
     throw Object.assign(new Error("SESSION_EXPIRED"), { status: 410 });
   }
+  if (session.busy) throw Object.assign(new Error("SESSION_BUSY"), { status: 409 });
+  session.busy = true;
   session.expiresAt = Math.min(now + SESSION_TTL_MS, session.hardExpiresAt);
   return session;
+}
+
+function releaseSession(session) {
+  if (sessions.get(session.id) === session) session.busy = false;
 }
 
 async function createSession() {
@@ -187,7 +193,7 @@ async function createSession() {
     const id = randomUUID();
     const hardExpiresAt = now + SESSION_MAX_LIFETIME_MS;
     sessions.set(id, {
-      id, context, page, createdAt: now,
+      id, context, page, createdAt: now, busy: false,
       expiresAt: Math.min(now + SESSION_TTL_MS, hardExpiresAt),
       hardExpiresAt,
     });
@@ -350,25 +356,29 @@ async function handle(req, res) {
         return send(res, 400, { error: "SESSION_AND_URL_REQUIRED" });
       }
       const target = await assertPublicHttpUrl(body.url);
-      const session = getSession(body.sessionId);
-      const response = await session.page.goto(target.href, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
-      if (!response && !session.page.url().startsWith("http")) throw Object.assign(new Error("NAVIGATION_BLOCKED"), { status: 403 });
-      return send(res, 200, { status: response?.status() ?? 200, snapshot: await inspectPage(session.page, session.id) });
+      const session = acquireSession(body.sessionId);
+      try {
+        const response = await session.page.goto(target.href, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
+        if (!response && !session.page.url().startsWith("http")) throw Object.assign(new Error("NAVIGATION_BLOCKED"), { status: 403 });
+        return send(res, 200, { status: response?.status() ?? 200, snapshot: await inspectPage(session.page, session.id) });
+      } finally { releaseSession(session); }
     }
     if (req.method === "POST" && url.pathname === "/v1/follow-link") {
       const body = await readJson(req);
       if (typeof body.sessionId !== "string" || !Number.isInteger(body.index) || body.index < 0 || body.index >= 25) {
         return send(res, 400, { error: "SESSION_AND_LINK_INDEX_REQUIRED" });
       }
-      const session = getSession(body.sessionId);
-      const href = await getVisibleLinkHref(session.page, session.id, body.index);
-      if (!href) return send(res, 404, { error: "BROWSER_LINK_NOT_FOUND" });
-      const target = await assertPublicHttpUrl(href);
-      const response = await session.page.goto(target.href, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
-      return send(res, 200, {
-        status: response?.status() ?? 200,
-        snapshot: await inspectPage(session.page, session.id),
-      });
+      const session = acquireSession(body.sessionId);
+      try {
+        const href = await getVisibleLinkHref(session.page, session.id, body.index);
+        if (!href) return send(res, 404, { error: "BROWSER_LINK_NOT_FOUND" });
+        const target = await assertPublicHttpUrl(href);
+        const response = await session.page.goto(target.href, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
+        return send(res, 200, {
+          status: response?.status() ?? 200,
+          snapshot: await inspectPage(session.page, session.id),
+        });
+      } finally { releaseSession(session); }
     }
     if (req.method === "POST" && url.pathname === "/v1/search") {
       const body = await readJson(req);
@@ -376,38 +386,43 @@ async function handle(req, res) {
       if (typeof body.sessionId !== "string" || !query || query.length > 300) {
         return send(res, 400, { error: "SESSION_AND_SEARCH_QUERY_REQUIRED" });
       }
-      const session = getSession(body.sessionId);
-      const searchTarget = await getGetSearchTarget(session.page, session.id);
-      if (!searchTarget) return send(res, 422, { error: "SAFE_GET_SEARCH_FORM_NOT_FOUND" });
-      const target = await assertPublicHttpUrl(searchTarget.action);
-      target.searchParams.set(searchTarget.name, query);
-      const response = await session.page.goto(target.href, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
-      return send(res, 200, {
-        status: response?.status() ?? 200,
-        snapshot: await inspectPage(session.page, session.id),
-      });
+      const session = acquireSession(body.sessionId);
+      try {
+        const searchTarget = await getGetSearchTarget(session.page, session.id);
+        if (!searchTarget) return send(res, 422, { error: "SAFE_GET_SEARCH_FORM_NOT_FOUND" });
+        const target = await assertPublicHttpUrl(searchTarget.action);
+        target.searchParams.set(searchTarget.name, query);
+        const response = await session.page.goto(target.href, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
+        return send(res, 200, {
+          status: response?.status() ?? 200,
+          snapshot: await inspectPage(session.page, session.id),
+        });
+      } finally { releaseSession(session); }
     }
     if (req.method === "POST" && url.pathname === "/v1/inspect") {
       const body = await readJson(req);
       if (typeof body.sessionId !== "string") return send(res, 400, { error: "SESSION_ID_REQUIRED" });
-      const session = getSession(body.sessionId);
-      return send(res, 200, { snapshot: await inspectPage(session.page, session.id) });
+      const session = acquireSession(body.sessionId);
+      try { return send(res, 200, { snapshot: await inspectPage(session.page, session.id) }); }
+      finally { releaseSession(session); }
     }
     if (req.method === "POST" && url.pathname === "/v1/screenshot") {
       const body = await readJson(req);
       if (typeof body.sessionId !== "string") return send(res, 400, { error: "SESSION_ID_REQUIRED" });
-      const session = getSession(body.sessionId);
-      const image = await session.page.screenshot({ type: "png", fullPage: false, animations: "disabled", timeout: 5000 });
-      if (image.byteLength > MAX_SCREENSHOT_BYTES) {
-        return send(res, 413, { error: "BROWSER_SCREENSHOT_TOO_LARGE" });
-      }
-      res.writeHead(200, {
-        "content-type": "image/png",
-        "content-length": image.length,
-        "cache-control": "no-store",
-        "x-content-type-options": "nosniff",
-      });
-      return res.end(image);
+      const session = acquireSession(body.sessionId);
+      try {
+        const image = await session.page.screenshot({ type: "png", fullPage: false, animations: "disabled", timeout: 5000 });
+        if (image.byteLength > MAX_SCREENSHOT_BYTES) {
+          return send(res, 413, { error: "BROWSER_SCREENSHOT_TOO_LARGE" });
+        }
+        res.writeHead(200, {
+          "content-type": "image/png",
+          "content-length": image.length,
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        });
+        return res.end(image);
+      } finally { releaseSession(session); }
     }
     if (req.method === "DELETE" && url.pathname.startsWith("/v1/sessions/")) {
       const id = decodeURIComponent(url.pathname.slice("/v1/sessions/".length));
