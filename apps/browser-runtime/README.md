@@ -41,7 +41,7 @@ Sessions are isolated and workspace-scoped, but currently live in this process's
 
 The service validates every navigation and intercepted subresource. It rejects non-HTTP(S) schemes, credential-bearing URLs, localhost names and DNS answers that are not public unicast addresses. Downloads and popups are cancelled; service workers are blocked.
 
-This is defense in depth, not a substitute for an egress firewall. Production deployment must place the browser worker in an isolated network with no route to private infrastructure or cloud metadata endpoints. DNS validation alone cannot fully eliminate DNS-rebinding and time-of-check/time-of-use risks.
+This is defense in depth, not a substitute for an egress firewall. The Compose configuration places the browser worker on a separate bridge network from the Ollama inference runtime. Production deployment must additionally place the browser worker in an isolated network with no route to private infrastructure or cloud metadata endpoints. DNS validation alone cannot fully eliminate DNS-rebinding and time-of-check/time-of-use risks.
 
 ## Run locally
 
