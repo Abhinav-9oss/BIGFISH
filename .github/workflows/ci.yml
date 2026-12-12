@@ -40,7 +40,7 @@ jobs:
             page_status=$(curl --silent --show-error --location --max-time 15 --dump-header /tmp/nexus-preview-page-headers.txt --output /dev/null --write-out "%{http_code}" "$preview/nexus.html" || true)
             if [ "$status" = "200" ] \
               && [ "$page_status" = "200" ] \
-              && grep -q "NEXUS_PHASE2_EXECUTOR_REVISION_B16CC3EF" /tmp/nexus-preview-executor.html \
+              && grep -q "NEXUS_PHASE2_EXECUTOR_REVISION_NESTED_WORKER_GUARD_20261212" /tmp/nexus-preview-executor.html \
               && grep -Fqi "sandbox allow-scripts" /tmp/nexus-preview-headers.txt \
               && grep -Fqi "connect-src 'none'" /tmp/nexus-preview-headers.txt \
               && grep -Fqi "worker-src 'none'" /tmp/nexus-preview-page-headers.txt; then
