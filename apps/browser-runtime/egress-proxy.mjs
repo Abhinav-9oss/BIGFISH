@@ -145,6 +145,7 @@ function sendProxyError(res, error) {
 export async function createPinnedEgressProxy({
   resolver = lookup,
   connect = net.connect,
+  httpRequest = http.request,
   allowLoopbackForTests = false,
 } = {}) {
   const clientSockets = new Set();
@@ -159,7 +160,7 @@ export async function createPinnedEgressProxy({
       const connectionTokens = String(headers.connection || "").split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
       for (const token of connectionTokens) delete headers[token];
       for (const name of ["connection", "proxy-authorization", "proxy-connection", "keep-alive", "te", "trailer", "upgrade"]) delete headers[name];
-      upstream = http.request({
+      upstream = httpRequest({
         hostname: pinned.address,
         family: pinned.family,
         port: target.port,
