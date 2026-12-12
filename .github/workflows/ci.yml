@@ -75,6 +75,8 @@ jobs:
                   "delegation_key", "schedule_id"} <= columns
           tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
           assert {"agent_schedules", "agent_runtime_heartbeats", "browser_sessions"} <= tables
+          browser_columns = {row[1] for row in db.execute("PRAGMA table_info(browser_sessions)")}
+          assert {"runtime_session_id", "expires_at", "hard_expires_at"} <= browser_columns
           assert db.execute("PRAGMA foreign_key_check").fetchall() == []
           print("Validated isolated production migration against the existing BIGFISH baseline")
           PY
