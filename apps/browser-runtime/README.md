@@ -23,7 +23,7 @@ The service listens on port 8790 by default. Every endpoint, including health, r
 - `DELETE /v1/sessions/{sessionId}` — close a session and discard its context.
 - `GET /health` — authenticated readiness and capacity information.
 
-JSON request bodies are capped at 64 KiB. At most four sessions can exist per process; the default is two. Capacity is reserved before asynchronous context creation so concurrent requests cannot exceed the limit. Sessions expire after ten minutes of inactivity and have a hard absolute lifetime of fifteen minutes; activity cannot extend the hard limit. Contexts are isolated and do not persist cookies, local storage, or downloads.
+JSON request bodies are capped at 64 KiB. At most four sessions can exist per process; the default is two. Capacity is reserved before asynchronous context creation so concurrent requests cannot exceed the limit. Browser operations within one session are serialized; overlapping requests receive `409 SESSION_BUSY` rather than racing the same page. Sessions expire after ten minutes of inactivity and have a hard absolute lifetime of fifteen minutes; activity cannot extend the hard limit. Contexts are isolated and do not persist cookies, local storage, or downloads.
 
 ## Network and data safeguards
 
