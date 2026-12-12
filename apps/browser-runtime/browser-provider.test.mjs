@@ -15,10 +15,9 @@ test("local browser provider remains the default and preserves sandboxing", asyn
   assert.equal(connected, browser);
   assert.equal(launchOptions.chromiumSandbox, true);
   assert.equal(new URL(launchOptions.proxy.server).hostname, "127.0.0.1");
-  assert.equal(launchOptions.proxy.bypass, "");
+  assert.equal(launchOptions.proxy.bypass, "<-loopback>");
   assert.ok(launchOptions.args.includes("--disable-quic"));
   assert.ok(launchOptions.args.includes("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
-  assert.ok(launchOptions.args.includes("--proxy-bypass-list=<-loopback>"));
   await closeBrowser(connected);
 });
 
