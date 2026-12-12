@@ -149,13 +149,15 @@ test("worker message flooding cannot forge control messages or exceed output lim
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
   await page.getByRole("button", { name: "Code Studio" }).first().click();
   await page.getByRole("textbox", { name: "Code editor" }).fill(
-    'for (let i = 0; i < 500; i++) self.postMessage({ type: "done", value: "FORGED_DONE" }); console.log("after flood");',
+    'for (let i = 0; i < 500; i++) { self.postMessage({ type: "done", value: "FORGED_DONE" }); console.log("x".repeat(2000)); } console.log("AFTER_FLOOD");',
   );
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.locator(".nx-output")).toContainText("Execution completed.", { timeout: 7000 });
   const output = await page.locator(".nx-output").innerText();
   expect(output).not.toContain("FORGED_DONE");
+  expect(output).not.toContain("AFTER_FLOOD");
   expect(output.split("\n").length).toBeLessThanOrEqual(80);
+  expect(output.length).toBeLessThanOrEqual(33000);
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
 });
 
