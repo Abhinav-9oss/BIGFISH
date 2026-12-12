@@ -12,6 +12,14 @@ A separate Playwright-powered browser service for BIGFISH. The first milestone p
 
 The service listens on port 8790 by default. Every endpoint, including health, requires `Authorization: Bearer <BROWSER_RUNTIME_TOKEN>`.
 
+## Browser provider and CDP modes
+
+The runtime now uses a provider abstraction. The default `BROWSER_RUNTIME_PROVIDER=local` launches local Chromium with the sandbox enabled. `BROWSER_RUNTIME_PROVIDER=cdp` connects to an operator-supplied secure WebSocket CDP endpoint using Playwright's `connectOverCDP`; configure `BROWSER_CDP_ENDPOINT` and `BROWSER_CDP_TOKEN` as server-side secrets.
+
+An optional `BROWSER_RUNTIME_PROVIDER=cloudflare-browser-run` adapter connects through Cloudflare Browser Run's CDP endpoint. It requires `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, and the explicit `CLOUDFLARE_BROWSER_RUN_FREE_PLAN_CONFIRMED=true` guard. The adapter limits a single remote session keep-alive to ten minutes. Cloudflare documents a Workers Free allowance of 10 browser minutes per day and three concurrent browsers; exceeding included usage on paid plans can incur charges. The environment guard is an operator assertion, not an automatic billing-plan check. Verify the account is actually on Workers Free before enabling it, and do not set the guard otherwise. The adapter is not enabled or deployed by this change.
+
+Remote CDP sessions are controlled by the same BIGFISH session ownership, URL validation, request interception, context isolation, and session expiry policies. The direct CDP connection is server-side only; no public debugging endpoint is exposed.
+
 ## API
 
 - `POST /v1/sessions` — create an isolated, ephemeral browser session.
@@ -32,7 +40,7 @@ JSON request bodies are capped at 64 KiB. At most four sessions can exist per pr
 - Downloads are disabled and cancelled; service workers and WebSockets are blocked.
 - DOM snapshots never collect input values, including passwords and other form contents. Snapshot metadata and total response size are bounded, and inspection has a five-second deadline.
 - Visual layout metadata is derived only from visible DOM elements; it includes viewport coordinates, roles, labels and selected computed styles. It does not claim to understand pixels or infer content from images.
-- The service does not expose a generic proxy, arbitrary JavaScript evaluation, filesystem, shell, or CDP endpoint.
+- The service does not expose a generic proxy, arbitrary JavaScript evaluation, filesystem, shell, or public CDP endpoint.
 - Use HTTPS/Tunnel between BIGFISH's control plane and this service. Do not expose port 8790 directly to the public internet. The only sandbox exception is an explicit test-mode flag used by CI against a local fixture; production always launches Chromium with sandboxing enabled.
 
 DNS checks reduce SSRF risk but cannot provide a formal network boundary against all DNS rebinding or browser/network-stack edge cases. Run as the non-root `pwuser` account with Chromium sandboxing enabled (never add `--no-sandbox`). Use the Playwright-recommended seccomp profile and `--ipc=host` when running the container, plus outbound egress controls that deny private, loopback, link-local, and cloud metadata ranges. Treat the runtime as an untrusted browsing sandbox and keep it isolated from internal services.
