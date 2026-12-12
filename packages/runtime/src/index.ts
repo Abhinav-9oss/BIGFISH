@@ -192,6 +192,7 @@ export function validateWorkerSpec(spec: RuntimeWorkerSpec, provider: RuntimePro
   if (!spec.image.trim()) errors.push("worker image is required");
   if (!Number.isFinite(spec.cpuCores) || spec.cpuCores <= 0 || spec.cpuCores > provider.capabilities.maxCpuCores) errors.push("worker CPU request exceeds provider capacity");
   if (!Number.isFinite(spec.memoryMb) || spec.memoryMb <= 0 || spec.memoryMb > provider.capabilities.maxMemoryMb) errors.push("worker memory request exceeds provider capacity");
+  if (spec.region && !provider.capabilities.regions.includes(spec.region)) errors.push("worker region is not supported by provider");
   if (!Number.isFinite(spec.maximumMonthlyCostUsd) || spec.maximumMonthlyCostUsd < 0 || spec.maximumMonthlyCostUsd > provider.maximumMonthlyCostUsd) errors.push("worker cost exceeds the approved provider ceiling");
   if (Object.keys(spec.environment).some((key) => /TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY/i.test(key))) errors.push("secret-like environment keys must use provider secret references");
   if (spec.secretReferences.some((name) => !/^[A-Z][A-Z0-9_]{1,79}$/.test(name))) errors.push("secret references must be environment-variable names");
@@ -235,7 +236,9 @@ export class RuntimeBroker {
         (this.requirements.docker && !live.docker) ||
         (this.requirements.outboundHttps && !live.outboundHttps) ||
         live.maxMemoryMb < spec.memoryMb ||
-        live.maxCpuCores < spec.cpuCores) {
+        live.maxCpuCores < spec.cpuCores ||
+        live.maxExecutionSeconds < this.requirements.minimumExecutionSeconds ||
+        (spec.region !== undefined && !live.regions.includes(spec.region))) {
       throw new Error("Live provider capabilities no longer satisfy the approved worker specification");
     }
 
