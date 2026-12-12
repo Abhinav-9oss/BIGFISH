@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Cpu, LoaderCircle, Play, ShieldCheck, Square } from "lucide-react";
-import { takeTaskClaim, releaseTaskTerminalOperation, createBrowserSessionForClaim } from "./task-claim-lifecycle.mjs";
+import { takeTaskClaim, releaseTaskTerminalOperation, createBrowserSessionForClaim, isCurrentTaskClaim } from "./task-claim-lifecycle.mjs";
 import { loadBrowserCheckpoint, saveBrowserCheckpoint, deleteBrowserCheckpoint } from "./browser-checkpoint.mjs";
 
 type DeviceMode = "webgpu" | "wasm";
