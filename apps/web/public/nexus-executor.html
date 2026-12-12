@@ -47,7 +47,7 @@ self.addEventListener("message", async event => {
     warn:(...v)=>emit("warn",args(v)), error:(...v)=>emit("console_error",args(v))
   });
   try {
-    const execute = new Function("console", '"use strict"; return (async () => {\\n' + source + "\\n})();");
+    const execute = new Function("console", '"use strict"; return (async () => {\n' + source + "\n})();");
     await execute(safeConsole);
     emit("done","Execution completed.");
   } catch (error) {
