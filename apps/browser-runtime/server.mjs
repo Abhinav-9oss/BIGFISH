@@ -145,27 +145,48 @@ async function installRequestGuard(context) {
 function getSession(id) {
   const session = sessions.get(id);
   if (!session) throw Object.assign(new Error("SESSION_NOT_FOUND"), { status: 404 });
-  if (session.expiresAt <= Date.now()) {
+  const now = Date.now();
+  if (session.expiresAt <= now || session.hardExpiresAt <= now) {
     void closeSession(id);
     throw Object.assign(new Error("SESSION_EXPIRED"), { status: 410 });
   }
-  session.expiresAt = Date.now() + SESSION_TTL_MS;
+  session.expiresAt = Math.min(now + SESSION_TTL_MS, session.hardExpiresAt);
   return session;
 }
 
 async function createSession() {
-  if (sessions.size >= MAX_SESSIONS) throw Object.assign(new Error("SESSION_CAPACITY_REACHED"), { status: 429 });
-  const context = await browser.newContext({
-    acceptDownloads: false,
-    javaScriptEnabled: true,
-    serviceWorkers: "block",
-    viewport: { width: 1280, height: 800 },
-  });
-  await installRequestGuard(context);
-  const page = await context.newPage();
-  const id = randomUUID();
-  sessions.set(id, { id, context, page, createdAt: Date.now(), expiresAt: Date.now() + SESSION_TTL_MS });
-  return { sessionId: id, expiresInMs: SESSION_TTL_MS };
+  if (sessions.size + reservedSessions >= MAX_SESSIONS) {
+    throw Object.assign(new Error("SESSION_CAPACITY_REACHED"), { status: 429 });
+  }
+  reservedSessions += 1;
+  let context;
+  try {
+    context = await browser.newContext({
+      acceptDownloads: false,
+      javaScriptEnabled: true,
+      serviceWorkers: "block",
+      viewport: { width: 1280, height: 800 },
+    });
+    await installRequestGuard(context);
+    const page = await context.newPage();
+    page.setDefaultTimeout(5_000);
+    page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
+    context.on("page", (popup) => { if (popup !== page) void popup.close().catch(() => {}); });
+    const now = Date.now();
+    const id = randomUUID();
+    const hardExpiresAt = now + SESSION_MAX_LIFETIME_MS;
+    sessions.set(id, {
+      id, context, page, createdAt: now,
+      expiresAt: Math.min(now + SESSION_TTL_MS, hardExpiresAt),
+      hardExpiresAt,
+    });
+    return { sessionId: id, expiresInMs: Math.min(SESSION_TTL_MS, SESSION_MAX_LIFETIME_MS) };
+  } catch (error) {
+    await context?.close().catch(() => {});
+    throw error;
+  } finally {
+    reservedSessions -= 1;
+  }
 }
 
 async function closeSession(id) {
