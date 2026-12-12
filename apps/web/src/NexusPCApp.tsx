@@ -185,11 +185,12 @@ export default function NexusPCApp() {
     frame.style.cssText = "position:fixed;width:1px;height:1px;left:-10px;top:-10px;border:0;opacity:0;pointer-events:none";
     executorRef.current = frame;
     let channel: MessageChannel;
+    let onExecutorReady: ((event: MessageEvent) => void) | null = null;
     let finished = false;
     const finish = (message?: string) => {
       if (finished) return;
       finished = true;
-      window.removeEventListener("message", onExecutorReady);
+      if (onExecutorReady) window.removeEventListener("message", onExecutorReady);
       frame.remove();
       channel?.port1.close();
       if (executorRef.current === frame) executorRef.current = null;
@@ -211,9 +212,9 @@ export default function NexusPCApp() {
       };
       channel.port1.onmessageerror = () => finish("Sandbox returned an unreadable message.");
       frame.onerror = () => finish("Could not load the isolated execution environment.");
-      const onExecutorReady = (event: MessageEvent) => {
+      onExecutorReady = (event: MessageEvent) => {
         if (event.source !== frame.contentWindow || event.data?.type !== "nexus-executor-ready" || finished) return;
-        window.removeEventListener("message", onExecutorReady);
+        if (onExecutorReady) window.removeEventListener("message", onExecutorReady);
         frame.contentWindow?.postMessage({ source }, "*", [channel.port2]);
       };
       window.addEventListener("message", onExecutorReady);
