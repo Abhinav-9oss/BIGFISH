@@ -57,6 +57,13 @@ self.addEventListener("message", async event => {
 }, {once:true});
 `;
   let worker;
+  outputPort.onmessage = event => {
+    if (event.data && event.data.type === "stop") {
+      worker?.terminate();
+      outputPort.postMessage({type:"fatal",value:"Execution timed out after 3 seconds."});
+      outputPort.close();
+    }
+  };
   try {
     const blob = new Blob([workerSource], {type:"text/javascript"});
     const url = URL.createObjectURL(blob);
