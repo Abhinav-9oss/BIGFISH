@@ -24,6 +24,7 @@ tags:
   - name: Memory
   - name: Global Chat
   - name: Intelligence
+  - name: Browser
 paths:
   /health:
     get:
@@ -497,6 +498,228 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           description: Memory not found
+
+  /v1/browser/sessions:
+    post:
+      tags: [Browser]
+      summary: Create an isolated browser session
+      operationId: createBrowserSession
+      description: Creates an ephemeral browser session owned by the authenticated workspace user. Owner or admin role required.
+      security:
+        - BearerAuth: []
+      responses:
+        '201':
+          description: Browser session created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserSessionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Workspace role is not permitted to create browser sessions
+        '429':
+          description: Browser session capacity reached
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/browser/sessions/{sessionId}/navigate:
+    post:
+      tags: [Browser]
+      summary: Navigate a browser session to a public website
+      operationId: navigateBrowserSession
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrowserNavigateRequest'
+      responses:
+        '200':
+          description: Navigation completed with a bounded DOM snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserNavigationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Navigation target is not permitted by browser network policy
+        '404':
+          description: Browser session not found
+        '410':
+          description: Browser session expired
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/browser/sessions/{sessionId}/inspect:
+    post:
+      tags: [Browser]
+      summary: Inspect the current browser page
+      operationId: inspectBrowserSession
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Current page DOM and visible content summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserInspectResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Workspace role is not permitted to use browser sessions
+        '404':
+          description: Browser session not found
+        '410':
+          description: Browser session expired
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/browser/sessions/{sessionId}/follow-link:
+    post:
+      tags: [Browser]
+      summary: Follow a visible link by snapshot index
+      operationId: followBrowserLink
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [index]
+              properties:
+                index: { type: integer, minimum: 0, maximum: 24 }
+      responses:
+        '200':
+          description: Link destination opened with a bounded DOM snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserNavigationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Link destination is blocked by browser network policy
+        '404':
+          description: Visible link or browser session not found
+        '410':
+          description: Browser session expired
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/browser/sessions/{sessionId}/search:
+    post:
+      tags: [Browser]
+      summary: Search using a visible GET-only search form
+      operationId: searchBrowserPage
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string, minLength: 1, maxLength: 300 }
+      responses:
+        '200':
+          description: Search results opened with a bounded DOM snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserNavigationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Search destination is blocked by browser network policy
+        '404':
+          description: Browser session not found
+        '410':
+          description: Browser session expired
+        '422':
+          description: No supported visible GET-only search form was found
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/browser/sessions/{sessionId}/screenshot:
+    post:
+      tags: [Browser]
+      summary: Capture the current browser viewport
+      operationId: screenshotBrowserSession
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: PNG screenshot of the current viewport
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Workspace role is not permitted to use browser sessions
+        '404':
+          description: Browser session not found
+        '410':
+          description: Browser session expired
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /v1/browser/sessions/{sessionId}/close:
+    post:
+      tags: [Browser]
+      summary: Close an isolated browser session
+      operationId: closeBrowserSession
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Browser session closed and ownership record deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Workspace role is not permitted to use browser sessions
+        '404':
+          description: Browser session not found
+        '410':
+          description: Browser session expired
+
   /v1/global-chat:
     get:
       tags: [Global Chat]
@@ -828,3 +1051,77 @@ components:
             properties:
               role: { type: string, enum: [system, user, assistant] }
               content: { type: string, minLength: 1, maxLength: 8000 }
+    BrowserSessionResponse:
+      type: object
+      required: [session]
+      properties:
+        session:
+          type: object
+          required: [id, expiresAt]
+          properties:
+            id: { type: string, format: uuid }
+            expiresAt: { type: string, format: date-time }
+    BrowserNavigateRequest:
+      type: object
+      additionalProperties: false
+      required: [url]
+      properties:
+        url: { type: string, format: uri, maxLength: 2048 }
+    BrowserSnapshot:
+      type: object
+      required: [title, url, headings, text, links, buttons, inputs]
+      properties:
+        title: { type: string }
+        url: { type: string, format: uri-reference }
+        text: { type: string, maxLength: 16000 }
+        headings:
+          type: array
+          items:
+            type: object
+            required: [level, text]
+            properties:
+              level: { type: integer, minimum: 1, maximum: 3 }
+              text: { type: string }
+        links:
+          type: array
+          items:
+            type: object
+            required: [text, href, ariaLabel]
+            properties:
+              text: { type: string }
+              href: { type: string, format: uri-reference }
+              ariaLabel: { type: string }
+        buttons:
+          type: array
+          items:
+            type: object
+            required: [text, ariaLabel, disabled, type]
+            properties:
+              text: { type: string }
+              ariaLabel: { type: string }
+              disabled: { type: boolean }
+              type: { type: string }
+        inputs:
+          description: Input metadata only; input values are never collected.
+          type: array
+          items:
+            type: object
+            required: [tag, type, name, placeholder, ariaLabel, disabled]
+            properties:
+              tag: { type: string }
+              type: { type: string }
+              name: { type: string }
+              placeholder: { type: string }
+              ariaLabel: { type: string }
+              disabled: { type: boolean }
+    BrowserNavigationResponse:
+      type: object
+      required: [status, snapshot]
+      properties:
+        status: { type: integer }
+        snapshot: { $ref: '#/components/schemas/BrowserSnapshot' }
+    BrowserInspectResponse:
+      type: object
+      required: [snapshot]
+      properties:
+        snapshot: { $ref: '#/components/schemas/BrowserSnapshot' }

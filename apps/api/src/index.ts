@@ -1,5 +1,6 @@
 import { runAgentWorker } from "./agent-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
+import { BrowserRuntimeError, HttpBrowserRuntime } from "./browser-execution-client.js";
 
 interface Env {
   DB: D1Database;
@@ -10,6 +11,8 @@ interface Env {
   LOCAL_RUNTIME_URL?: string;
   LOCAL_RUNTIME_TOKEN?: string;
   LOCAL_MODEL_ID?: string;
+  BROWSER_RUNTIME_URL?: string;
+  BROWSER_RUNTIME_TOKEN?: string;
 }
 
 interface AuthClaims {
@@ -248,7 +251,6 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       return json({ error: "SESSION_INITIALIZATION_FAILED" }, 503, corsOrigin);
     }
   }
-
   if (request.method === "GET" && url.pathname === "/v1/session") {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
@@ -849,6 +851,183 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   }
 
 
+
+
+  const browserSessionMatch = url.pathname.match(/^\/v1\/browser\/sessions(?:\/([^/]+)\/(navigate|inspect|screenshot|close|follow-link|search))?$/);
+  if (browserSessionMatch) {
+    let session;
+    try {
+      session = await requireSession(request, env);
+    } catch {
+      return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    if (session.membership.role !== "owner" && session.membership.role !== "admin") {
+      return json({ error: "FORBIDDEN" }, 403, corsOrigin);
+    }
+    if (!env.BROWSER_RUNTIME_URL?.trim() || !env.BROWSER_RUNTIME_TOKEN?.trim()) {
+      return json({ error: "BROWSER_RUNTIME_NOT_CONFIGURED" }, 503, corsOrigin);
+    }
+
+    let runtime: HttpBrowserRuntime;
+    try {
+      runtime = new HttpBrowserRuntime(env.BROWSER_RUNTIME_URL, env.BROWSER_RUNTIME_TOKEN);
+    } catch {
+      return json({ error: "BROWSER_RUNTIME_CONFIGURATION_INVALID" }, 503, corsOrigin);
+    }
+
+    const publicSessionId = browserSessionMatch[1];
+    const action = browserSessionMatch[2];
+    if (!publicSessionId) {
+      if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405, corsOrigin);
+      try {
+        await env.DB.prepare(
+          "DELETE FROM browser_sessions WHERE expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now') OR hard_expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        ).run();
+        const id = crypto.randomUUID();
+        const createdAt = Date.now();
+        const provisionalExpiresAt = new Date(createdAt + 10 * 60 * 1000).toISOString();
+        const provisionalHardExpiresAt = new Date(createdAt + 15 * 60 * 1000).toISOString();
+        const reservation = await env.DB.prepare(
+          "INSERT INTO browser_sessions (id,workspace_id,user_id,runtime_session_id,expires_at,hard_expires_at) SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM browser_sessions WHERE workspace_id=? AND user_id=? AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now') AND hard_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) < 2",
+        ).bind(
+          id,
+          session.membership.workspace_id,
+          session.membership.id,
+          "pending:" + id,
+          provisionalExpiresAt,
+          provisionalHardExpiresAt,
+          session.membership.workspace_id,
+          session.membership.id,
+        ).run();
+        if (Number(reservation.meta?.changes ?? 0) !== 1) {
+          return json({ error: "BROWSER_SESSION_LIMIT_REACHED" }, 429, corsOrigin);
+        }
+
+        let remote: Awaited<ReturnType<HttpBrowserRuntime["createSession"]>> | undefined;
+        try {
+          remote = await runtime.createSession();
+          const hardExpiresAt = new Date(createdAt + remote.maxLifetimeMs).toISOString();
+          const expiresAt = new Date(Math.min(createdAt + remote.expiresInMs, createdAt + remote.maxLifetimeMs)).toISOString();
+          const persisted = await env.DB.prepare(
+            "UPDATE browser_sessions SET runtime_session_id=?,expires_at=?,hard_expires_at=? WHERE id=? AND workspace_id=? AND user_id=?",
+          ).bind(
+            remote.sessionId,
+            expiresAt,
+            hardExpiresAt,
+            id,
+            session.membership.workspace_id,
+            session.membership.id,
+          ).run();
+          if (Number(persisted.meta?.changes ?? 0) !== 1) {
+            await runtime.closeSession(remote.sessionId).catch(() => {});
+            await env.DB.prepare(
+              "DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?",
+            ).bind(id, session.membership.workspace_id, session.membership.id).run();
+            return json({ error: "BROWSER_SESSION_PERSISTENCE_FAILED" }, 503, corsOrigin);
+          }
+          return json({ session: { id, expiresAt } }, 201, corsOrigin);
+        } catch (error) {
+          if (remote) await runtime.closeSession(remote.sessionId).catch(() => {});
+          await env.DB.prepare(
+            "DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?",
+          ).bind(id, session.membership.workspace_id, session.membership.id).run();
+          if (error instanceof BrowserRuntimeError) return json({ error: error.message }, error.status, corsOrigin);
+          return json({ error: "BROWSER_RUNTIME_UNAVAILABLE" }, 503, corsOrigin);
+        }
+      } catch {
+        return json({ error: "BROWSER_SESSION_PERSISTENCE_FAILED" }, 503, corsOrigin);
+      }
+    }
+
+    if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405, corsOrigin);
+    const owned = await env.DB.prepare(
+      "SELECT id,runtime_session_id,expires_at,hard_expires_at FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=? LIMIT 1",
+    ).bind(publicSessionId, session.membership.workspace_id, session.membership.id).first<{
+      id: string;
+      runtime_session_id: string;
+      expires_at: string;
+      hard_expires_at: string;
+    }>();
+    if (!owned) return json({ error: "BROWSER_SESSION_NOT_FOUND" }, 404, corsOrigin);
+    if (owned.expires_at <= new Date().toISOString() || owned.hard_expires_at <= new Date().toISOString()) {
+      await env.DB.prepare(
+        "DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?",
+      ).bind(publicSessionId, session.membership.workspace_id, session.membership.id).run();
+      return json({ error: "BROWSER_SESSION_EXPIRED" }, 410, corsOrigin);
+    }
+
+    if (action === "close") {
+      try {
+        await runtime.closeSession(owned.runtime_session_id);
+      } catch {
+        // Runtime TTL remains the cleanup fallback.
+      }
+      await env.DB.prepare(
+        "DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?",
+      ).bind(publicSessionId, session.membership.workspace_id, session.membership.id).run();
+      return json({ closed: true }, 200, corsOrigin);
+    }
+
+    const idleExpiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    await env.DB.prepare(
+      "UPDATE browser_sessions SET last_used_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),expires_at=MIN(?,hard_expires_at) WHERE id=? AND workspace_id=? AND user_id=?",
+    ).bind(idleExpiresAt, publicSessionId, session.membership.workspace_id, session.membership.id).run();
+
+    const readActionBody = async (): Promise<Record<string, unknown>> => {
+      const contentLength = Number(request.headers.get("content-length") || 0);
+      if (contentLength > 4096) throw new BrowserRuntimeError("REQUEST_BODY_TOO_LARGE", 413);
+      const rawBody = await request.text();
+      if (rawBody.length > 4096) throw new BrowserRuntimeError("REQUEST_BODY_TOO_LARGE", 413);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawBody);
+      } catch {
+        throw new BrowserRuntimeError("INVALID_JSON", 400);
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new BrowserRuntimeError("INVALID_JSON", 400);
+      }
+      return parsed as Record<string, unknown>;
+    };
+
+    try {
+      if (action === "navigate") {
+        const body = await readActionBody();
+        const target = typeof body.url === "string" ? body.url.trim() : "";
+        if (!target || target.length > 2048) return json({ error: "INVALID_BROWSER_URL" }, 400, corsOrigin);
+        return json(await runtime.navigate(owned.runtime_session_id, target), 200, corsOrigin);
+      }
+      if (action === "inspect") {
+        return json(await runtime.inspect(owned.runtime_session_id), 200, corsOrigin);
+      }
+      if (action === "follow-link") {
+        const body = await readActionBody();
+        const index = body.index;
+        if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= 25) {
+          return json({ error: "INVALID_BROWSER_LINK_INDEX" }, 400, corsOrigin);
+        }
+        return json(await runtime.followLink(owned.runtime_session_id, index), 200, corsOrigin);
+      }
+      if (action === "search") {
+        const body = await readActionBody();
+        const query = typeof body.query === "string" ? body.query.trim() : "";
+        if (!query || query.length > 300) return json({ error: "INVALID_SEARCH_QUERY" }, 400, corsOrigin);
+        return json(await runtime.search(owned.runtime_session_id, query), 200, corsOrigin);
+      }
+      if (action === "screenshot") {
+        const image = await runtime.screenshot(owned.runtime_session_id);
+        const headers = responseHeaders(corsOrigin);
+        headers.set("Content-Type", "image/png");
+        headers.set("Content-Length", String(image.byteLength));
+        return new Response(image, { status: 200, headers });
+      }
+      return json({ error: "BROWSER_ACTION_NOT_FOUND" }, 404, corsOrigin);
+    } catch (error) {
+      if (error instanceof BrowserRuntimeError) return json({ error: error.message }, error.status, corsOrigin);
+      return json({ error: "BROWSER_RUNTIME_REQUEST_FAILED" }, 503, corsOrigin);
+    }
+  }
 
   return json({ error: "NOT_FOUND" }, 404, corsOrigin);
 }

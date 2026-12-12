@@ -1,0 +1,62 @@
+# BIGFISH Browser Execution Runtime
+
+## Current architecture
+
+BIGFISH now has a dedicated Node.js + Playwright service in `apps/browser-runtime`. It is intentionally separate from `apps/runtime`, which is the local model-inference bridge.
+
+The request path is:
+
+1. A signed-in workspace owner/admin calls the BIGFISH API.
+2. The Cloudflare Worker verifies AUTHCORE identity and workspace membership.
+3. D1 records a public session ID mapped to a private runtime session ID and binds it to the user and workspace.
+4. The Worker calls the browser service over an operator-configured HTTPS endpoint using a separate service token.
+5. The browser service owns an isolated Playwright context and Chromium page.
+6. Navigation and inspection results return through the Worker; the runtime session ID is never exposed to the browser client.
+
+## Runtime boundaries
+
+- One isolated browser context per session.
+- Maximum two active sessions per workspace user at the API boundary; runtime capacity is independently bounded.
+- Browser actions within one runtime session are serialized; overlapping calls are rejected with `SESSION_BUSY`.
+- Sessions expire after ten minutes of inactivity and have a hard absolute lifetime of fifteen minutes; activity cannot extend the hard limit.
+- Only HTTP(S) destinations on standard ports are accepted.
+- Loopback, private, link-local, reserved, multicast and local/internal host targets are blocked; every browser request and redirect is checked.
+- Downloads, service workers, and WebSockets are disabled; popups are closed.
+- DOM inspection returns bounded visible text and element metadata. It deliberately omits input values.
+- No arbitrary JavaScript evaluation, generic proxy, shell, filesystem, public CDP endpoint, or general click/type/submit action endpoint is exposed. The only page actions are safe visible-link navigation and GET-only search.
+
+DNS validation is a defence-in-depth check, not a substitute for network isolation. The browser host must also enforce outbound egress rules that block private, loopback, link-local and cloud metadata ranges.
+
+## API surface
+
+- `POST /v1/browser/sessions`
+- `POST /v1/browser/sessions/{id}/navigate`
+- `POST /v1/browser/sessions/{id}/inspect`
+- `POST /v1/browser/sessions/{id}/follow-link`
+- `POST /v1/browser/sessions/{id}/search` (GET forms only)
+- `POST /v1/browser/sessions/{id}/screenshot`
+- `POST /v1/browser/sessions/{id}/close`
+
+The API requires a verified AUTHCORE session and an owner/admin workspace role. Runtime credentials are server-side configuration only.
+
+## Capability status
+
+Implemented in this milestone:
+- Real Chromium startup and isolated sessions.
+- Public website navigation.
+- Visible-link following without executing click handlers.
+- GET-only search through visible search forms.
+- DOM/visible-text understanding.
+- Viewport screenshots.
+- Workspace/user session ownership and expiry.
+- SSRF-focused request checks and automated regression tests.
+
+Not implemented yet:
+- Agent tool-loop integration and autonomous action planning.
+- Safe click/type/fill actions and confirmation policy for consequential actions.
+- Visual grounding that maps screenshot coordinates to browser elements.
+- Direct CDP adapter and capability fallback.
+- Durable checkpoints, crash recovery and long-running task orchestration.
+- Production runtime hosting, secrets, tunnel routing and end-to-end live verification.
+
+These items remain explicit follow-up milestones; this runtime must not be described as a complete TinyFish-equivalent agent until they are built and verified.

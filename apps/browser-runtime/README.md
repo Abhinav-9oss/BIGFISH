@@ -1,0 +1,60 @@
+# BIGFISH Browser Execution Runtime
+
+A separate Playwright-powered browser service for BIGFISH. The first milestone provides isolated ephemeral browser sessions, public-web navigation, visible-link following, GET-only search, DOM inspection, and viewport screenshots. It does not execute general clicks, type into forms, submit forms, download files, or persist cookies/storage.
+
+## Run locally
+
+- Node.js 20+
+- Install dependencies with `npm install` from the repository root.
+- Install Chromium with `npx playwright install --with-deps chromium`.
+- Set `BROWSER_RUNTIME_TOKEN` to a random secret of at least 32 characters.
+- Start with `npm run start --workspace @bigfish/browser-runtime`.
+
+The service listens on port 8790 by default. Every endpoint, including health, requires `Authorization: Bearer <BROWSER_RUNTIME_TOKEN>`.
+
+## API
+
+- `POST /v1/sessions` — create an isolated, ephemeral browser session.
+- `POST /v1/navigate` — navigate a session to a public HTTP(S) URL and return a bounded DOM snapshot.
+- `POST /v1/inspect` — return the current page's title, URL, headings, visible text, links, buttons, and input metadata.
+- `POST /v1/follow-link` — navigate to a visible anchor's public HTTP(S) href by its snapshot index; it does not execute page click handlers.
+- `POST /v1/search` — use a visible search input only when its enclosing form uses GET; POST forms are rejected.
+- `POST /v1/screenshot` — return a viewport PNG.
+- `DELETE /v1/sessions/{sessionId}` — close a session and discard its context.
+- `GET /health` — authenticated readiness and capacity information.
+
+JSON request bodies are capped at 64 KiB. At most four sessions can exist per process; the default is two. Capacity is reserved before asynchronous context creation so concurrent requests cannot exceed the limit. Browser operations within one session are serialized; overlapping requests receive `409 SESSION_BUSY` rather than racing the same page. Sessions expire after ten minutes of inactivity and have a hard absolute lifetime of fifteen minutes; activity cannot extend the hard limit. Contexts are isolated and do not persist cookies, local storage, or downloads.
+
+## Network and data safeguards
+
+- Only HTTP and HTTPS navigation is accepted.
+- Loopback, private, link-local, multicast, reserved IPv4/IPv6 ranges, and local/internal hostnames are blocked. Every browser request and redirect is checked again before it is sent.
+- Downloads are disabled and cancelled; service workers and WebSockets are blocked.
+- DOM snapshots never collect input values, including passwords and other form contents. Snapshot metadata and total response size are bounded, and inspection has a five-second deadline.
+- The service does not expose a generic proxy, arbitrary JavaScript evaluation, filesystem, shell, or CDP endpoint.
+- Use HTTPS/Tunnel between BIGFISH's control plane and this service. Do not expose port 8790 directly to the public internet. The only sandbox exception is an explicit test-mode flag used by CI against a local fixture; production always launches Chromium with sandboxing enabled.
+
+DNS checks reduce SSRF risk but cannot provide a formal network boundary against all DNS rebinding or browser/network-stack edge cases. Run as the non-root `pwuser` account with Chromium sandboxing enabled (never add `--no-sandbox`). Use the Playwright-recommended seccomp profile and `--ipc=host` when running the container, plus outbound egress controls that deny private, loopback, link-local, and cloud metadata ranges. Treat the runtime as an untrusted browsing sandbox and keep it isolated from internal services.
+
+## Current milestone boundary
+
+This is the browser execution foundation, not complete TinyFish parity. Agent orchestration integration, explicit interaction policies, durable session checkpoints, visual reasoning, and end-to-end agent workflows remain subsequent milestones. Any future click/type/submit capability must add policy checks and tests before being enabled.
+
+
+## BIGFISH API integration
+
+The Cloudflare Worker exposes authenticated workspace-scoped endpoints:
+
+- `POST /v1/browser/sessions`
+- `POST /v1/browser/sessions/{id}/navigate` with `{"url":"https://example.com"}`
+- `POST /v1/browser/sessions/{id}/inspect`
+- `POST /v1/browser/sessions/{id}/follow-link` with `{"index":0}`
+- `POST /v1/browser/sessions/{id}/search` with `{"query":"search terms"}`; only GET forms are allowed
+- `POST /v1/browser/sessions/{id}/screenshot` (returns PNG bytes)
+- `POST /v1/browser/sessions/{id}/close`
+
+The Worker stores a private mapping between the public session ID and the runtime session ID in D1. The mapping is bound to the AUTHCORE user and workspace; one user cannot access another user's session. Only workspace owners/admins can currently use these endpoints.
+
+To connect a separately hosted runtime, configure the Worker-side `BROWSER_RUNTIME_URL` (HTTPS endpoint) and `BROWSER_RUNTIME_TOKEN` (same secret configured as `BROWSER_RUNTIME_TOKEN` on the browser service). Use Cloudflare secrets or the dashboard; never commit the token. Apply the additive browser-session D1 migration through the normal staging process before enabling the endpoints.
+
+No production URL, secret, tunnel or migration is configured or applied by this pull request.
