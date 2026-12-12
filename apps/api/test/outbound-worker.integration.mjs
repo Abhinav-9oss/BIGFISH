@@ -254,16 +254,17 @@ try {
         if (error?.code !== "ESRCH") console.error("[integration] server cleanup signal failed:", error);
       }
     };
-    if (server.exitCode === null) {
-      signalServerTree("SIGTERM");
+    // Signal the group even if Wrangler's parent has already exited: workerd
+    // or esbuild may still be alive and holding inherited stdout/stderr pipes.
+    signalServerTree("SIGTERM");
+    if (server.exitCode === null || !server.stdout?.destroyed || !server.stderr?.destroyed) {
       await new Promise((resolve) => {
         const timeout = setTimeout(resolve, 3_000);
         server.once("close", () => { clearTimeout(timeout); resolve(); });
       });
     }
-    // A child may exit while grandchildren still hold its stdout/stderr pipes.
-    // Force-stop the process group, then close our pipe handles so Node can exit.
-    if (server.exitCode === null) signalServerTree("SIGKILL");
+    // Ensure no descendant survives the grace period, then release our pipe handles.
+    signalServerTree("SIGKILL");
     server.stdout?.destroy();
     server.stderr?.destroy();
     if (server.exitCode === null) server.kill("SIGKILL");
