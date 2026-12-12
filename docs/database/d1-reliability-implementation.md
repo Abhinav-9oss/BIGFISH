@@ -23,7 +23,7 @@ Use `createRequestHash(value)` to produce a stable SHA-256 hash of a JSON reques
 - `conflict`: the same key was reused for a different request hash.
 - `failed`: the prior execution recorded a terminal failure.
 
-Complete or fail only a pending reservation. Expired records can be removed in bounded batches using `deleteExpired()`. The default retention is 24 hours and the maximum accepted TTL is 30 days.
+Complete or fail only a pending reservation, and pass the `recordId` returned by `begin()` as the reservation ID. The adapter checks that ID as a fencing token, so a slow worker from an expired reservation cannot overwrite a newer reservation for the same key. Expired records can be removed in bounded batches using `deleteExpired()`. The default retention is 24 hours and the maximum accepted TTL is 30 days.
 
 ## Transactional outbox
 
@@ -40,7 +40,7 @@ await db.batch([
 
 Do not call `append()` after committing the domain mutation if atomic delivery is required.
 
-The publisher claims a bounded set of events using a lease token. Acknowledgement and failure updates require that same token, preventing stale workers from acknowledging another worker's claim. Events are retried with bounded delays and dead-lettered after ten claimed attempts. Delivery is at-least-once; consumers must deduplicate by event ID.
+The publisher claims a bounded set of events using a lease token. Acknowledgement and failure updates require that same token, preventing stale workers from acknowledging another worker's claim. Events are retried with bounded delays and dead-lettered after ten claimed attempts. If the final lease expires before the publisher can record a failure, the next claim cycle moves the event to the dead-letter state with `LEASE_EXPIRED_MAX_ATTEMPTS` rather than leaving it permanently unclaimable. Delivery is at-least-once; consumers must deduplicate by event ID.
 
 ## Operational safeguards
 
