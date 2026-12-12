@@ -33,36 +33,50 @@ export class BrowserCheckpointAdapter implements CheckpointAdapter<BrowserSessio
   }
 }
 
+export interface TerminalCommandSnapshot { commandId:string; command:string; output:string; exitCode:number; completedAt:number; }
 export interface TerminalSessionSnapshot {
-  sessionId: string;
-  workingDirectory: string;
-  shell: "bash" | "sh" | "zsh" | "unknown";
-  lastCommandId?: string;
-  lastExitCode?: number | null;
-  outputTail?: string;
-  interrupted?: boolean;
+  sessionId: string; workingDirectory: string; shell: "bash" | "sh" | "zsh" | "unknown" | "restricted";
+  lastCommandId?: string; lastExitCode?: number | null; outputTail?: string;
+  commandHistory?: TerminalCommandSnapshot[]; createdAt?: number; interrupted?: boolean;
 }
 export class TerminalCheckpointAdapter implements CheckpointAdapter<TerminalSessionSnapshot, TerminalSessionSnapshot> {
   readonly type = "terminal" as const;
   readonly version = "1.0.0";
   capture(state: TerminalSessionSnapshot): unknown {
     if (!state.sessionId || typeof state.workingDirectory !== "string" ||
-      !["bash", "sh", "zsh", "unknown"].includes(state.shell)) throw new Error("TERMINAL_CHECKPOINT_INVALID");
+      !["bash", "sh", "zsh", "unknown", "restricted"].includes(state.shell)) throw new Error("TERMINAL_CHECKPOINT_INVALID");
+    const commandHistory = Array.isArray(state.commandHistory) ? state.commandHistory.slice(-100).map((entry) => {
+      if (!entry || !/^[a-zA-Z0-9-]{8,80}$/.test(entry.commandId) || typeof entry.command !== "string" || entry.command.length > 1000 ||
+        typeof entry.output !== "string" || entry.output.length > 8000 || !Number.isInteger(entry.exitCode) || !Number.isFinite(entry.completedAt))
+        throw new Error("TERMINAL_CHECKPOINT_HISTORY_INVALID");
+      return { commandId:entry.commandId, command:entry.command, output:entry.output, exitCode:entry.exitCode, completedAt:entry.completedAt };
+    }) : undefined;
     return { sessionId: state.sessionId, workingDirectory: state.workingDirectory.slice(0, 1024), shell: state.shell,
       ...(state.lastCommandId ? { lastCommandId: state.lastCommandId.slice(0, 120) } : {}),
       ...(typeof state.lastExitCode === "number" || state.lastExitCode === null ? { lastExitCode: state.lastExitCode } : {}),
       ...(typeof state.outputTail === "string" ? { outputTail: state.outputTail.slice(-8000) } : {}),
+      ...(commandHistory ? { commandHistory } : {}), ...(Number.isFinite(state.createdAt) ? { createdAt:state.createdAt } : {}),
       interrupted: state.interrupted === true };
   }
   restore(payload: unknown, _context: { manifest: CheckpointManifest }): TerminalSessionSnapshot {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("TERMINAL_CHECKPOINT_INVALID");
     const v = payload as Record<string, unknown>;
     if (typeof v.sessionId !== "string" || typeof v.workingDirectory !== "string" ||
-      !["bash", "sh", "zsh", "unknown"].includes(String(v.shell))) throw new Error("TERMINAL_CHECKPOINT_INVALID");
-    return { sessionId: v.sessionId, workingDirectory: v.workingDirectory, shell: v.shell as TerminalSessionSnapshot["shell"],
-      ...(typeof v.lastCommandId === "string" ? { lastCommandId: v.lastCommandId } : {}),
-      ...(typeof v.lastExitCode === "number" || v.lastExitCode === null ? { lastExitCode: v.lastExitCode as number | null } : {}),
-      ...(typeof v.outputTail === "string" ? { outputTail: v.outputTail } : {}), interrupted: v.interrupted === true };
+      !["bash", "sh", "zsh", "unknown", "restricted"].includes(String(v.shell))) throw new Error("TERMINAL_CHECKPOINT_INVALID");
+    const commandHistory = Array.isArray(v.commandHistory) ? v.commandHistory.map((entry) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("TERMINAL_CHECKPOINT_HISTORY_INVALID");
+      const item=entry as Record<string,unknown>;
+      if (typeof item.commandId!=="string" || !/^[a-zA-Z0-9-]{8,80}$/.test(item.commandId) || typeof item.command!=="string" ||
+        item.command.length>1000 || typeof item.output!=="string" || item.output.length>8000 || !Number.isInteger(item.exitCode) ||
+        typeof item.completedAt!=="number" || !Number.isFinite(item.completedAt)) throw new Error("TERMINAL_CHECKPOINT_HISTORY_INVALID");
+      return {commandId:item.commandId,command:item.command,output:item.output,exitCode:item.exitCode as number,completedAt:item.completedAt};
+    }) : undefined;
+    if(commandHistory && commandHistory.length>100) throw new Error("TERMINAL_CHECKPOINT_HISTORY_INVALID");
+    return { sessionId:v.sessionId, workingDirectory:v.workingDirectory, shell:v.shell as TerminalSessionSnapshot["shell"],
+      ...(typeof v.lastCommandId==="string"?{lastCommandId:v.lastCommandId}:{}),
+      ...(typeof v.lastExitCode==="number"||v.lastExitCode===null?{lastExitCode:v.lastExitCode as number|null}:{}),
+      ...(typeof v.outputTail==="string"?{outputTail:v.outputTail}:{}), ...(commandHistory?{commandHistory}:{}),
+      ...(typeof v.createdAt==="number"?{createdAt:v.createdAt}:{}), interrupted:v.interrupted===true };
   }
 }
 

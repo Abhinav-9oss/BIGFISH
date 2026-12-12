@@ -1,9 +1,10 @@
 import {useEffect,useRef,useState,type FormEvent} from "react";
 import {ArrowUpRight,CheckCircle2,ChevronRight,Clock3,Terminal as TerminalIcon} from "lucide-react";
-import {openTerminalSocket} from "./terminal-session-client";
+import {openTerminalSocket,restoreTerminalSession} from "./terminal-session-client";
 
 type Props={apiBase:string;token:string};
 type Session={sessionId:string;outputTail?:string;lastCommandId?:string;interrupted?:boolean;createdAt?:number};
+type SavedCommand={commandId:string;command:string;output:string;exitCode:number;completedAt:number};
 type Line={id:string;command:string;output:string;exitCode:number|null};
 
 function newId(){return crypto.randomUUID();}
@@ -25,13 +26,17 @@ export function TerminalPage({apiBase,token}:Props){
   let cancelled=false;
   fetch(base+"/v1/terminal/sessions",{headers:{Authorization:"Bearer "+token}})
    .then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not restore terminal sessions.");return d;})
-   .then(d=>{
+   .then(async d=>{
     if(cancelled)return;
     const saved=(Array.isArray(d.sessions)?d.sessions:[]).sort((a:Session,b:Session)=>(b.createdAt||0)-(a.createdAt||0))[0] as Session|undefined;
     if(saved){
+     const checkpoint=await restoreTerminalSession(base,token,saved.sessionId);
+     if(cancelled)return;
      setSessionId(saved.sessionId);
-     if(saved.outputTail)setLines([{id:newId(),command:"",output:saved.outputTail,exitCode:null}]);
-     if(saved.interrupted)setError("Previous runtime stopped. Saved output was restored; unfinished commands were not repeated.");
+     const history=(checkpoint?.commandHistory||[]) as SavedCommand[];
+     if(history.length)setLines(history.map(item=>({id:item.commandId,command:item.command,output:item.output,exitCode:item.exitCode})));
+     else if(checkpoint?.outputTail||saved.outputTail)setLines([{id:newId(),command:"",output:checkpoint?.outputTail||saved.outputTail||"",exitCode:null}]);
+     if(checkpoint?.interrupted||saved.interrupted)setError("Previous runtime stopped. The latest saved terminal state was restored; unfinished commands were not repeated.");
     }else setSessionId(newId());
    })
    .catch(e=>{if(!cancelled){setSessionId(newId());setError(e instanceof Error?e.message:"Terminal recovery unavailable.");}});
@@ -50,7 +55,10 @@ export function TerminalPage({apiBase,token}:Props){
     let data:any;
     try{data=JSON.parse(String(event.data));}catch{setError("Terminal sent an invalid response.");return;}
     if(data.type==="ready"){
-     if(data.interrupted)setError("Previous runtime stopped. Saved output was restored; unfinished commands were not repeated.");
+     const history=Array.isArray(data.commandHistory)?data.commandHistory as SavedCommand[]:[];
+     if(history.length)setLines(history.map(item=>({id:item.commandId,command:item.command,output:item.output,exitCode:item.exitCode})));
+     else if(typeof data.outputTail==="string"&&data.outputTail)setLines([{id:newId(),command:"",output:data.outputTail,exitCode:null}]);
+     if(data.interrupted)setError("Previous runtime stopped. The latest saved terminal state was restored; unfinished commands were not repeated.");
      return;
     }
     if(data.type==="result"){

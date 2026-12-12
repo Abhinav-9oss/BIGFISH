@@ -379,6 +379,32 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
   }
 
+  const terminalCheckpointMatch=url.pathname.match(/^\/v1\/terminal\/sessions\/([^/]+)\/checkpoint$/);
+  if(terminalCheckpointMatch&&(request.method==="GET"||request.method==="POST")){
+    let session;try{session=await requireSession(request,env);}catch{return json({error:"AUTH_VERIFICATION_UNAVAILABLE"},503,corsOrigin);}
+    if(!session)return json({error:"UNAUTHORIZED"},401,corsOrigin);
+    if(!env.LOCAL_RUNTIME_URL||!env.LOCAL_RUNTIME_TOKEN)return json({error:"TERMINAL_RUNTIME_NOT_CONFIGURED"},503,corsOrigin);
+    const sessionId=decodeURIComponent(terminalCheckpointMatch[1]);
+    if(!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/.test(sessionId))return json({error:"INVALID_TERMINAL_SESSION"},400,corsOrigin);
+    const runtimeUrl=env.LOCAL_RUNTIME_URL.replace(/\/+$/,""),workspaceId=session.membership.workspace_id;
+    const headers={Authorization:"Bearer "+env.LOCAL_RUNTIME_TOKEN,Accept:"application/json",
+      ...(request.method==="POST"?{"Content-Type":"application/json"}:{})};
+    try{
+      const target=runtimeUrl+"/v1/terminal/sessions/"+encodeURIComponent(sessionId)+"/checkpoint"+
+        (request.method==="GET"?"?workspaceId="+encodeURIComponent(workspaceId):"");
+      let init:RequestInit;
+      if(request.method==="GET")init={method:"GET",headers,signal:AbortSignal.timeout(8000)};
+      else{
+        let body:Record<string,unknown>;
+        try{const parsed=await request.json();if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))return json({error:"INVALID_JSON"},400,corsOrigin);body=parsed as Record<string,unknown>;}
+        catch{return json({error:"INVALID_JSON"},400,corsOrigin);}
+        init={method:"POST",headers,body:JSON.stringify({...body,sessionId,workspaceId}),signal:AbortSignal.timeout(8000)};
+      }
+      const upstream=await fetch(target,init),payload=await upstream.json().catch(()=>({error:"TERMINAL_RUNTIME_INVALID_RESPONSE"}));
+      return json(payload,upstream.status,corsOrigin);
+    }catch{return json({error:"TERMINAL_RUNTIME_UNAVAILABLE"},503,corsOrigin);}
+  }
+
   if ((url.pathname === "/v1/terminal/execute" && request.method === "POST") ||
       (url.pathname === "/v1/terminal/sessions" && request.method === "GET")) {
     let session;
