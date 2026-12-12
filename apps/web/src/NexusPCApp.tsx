@@ -85,7 +85,7 @@ export default function NexusPCApp() {
     if (entered === null) return;
     const name = entered.trim();
     const markerPath = name + "/nexus-folder-marker.txt";
-    if (!validPath(markerPath) || files.some(file => file.path === name || file.path === markerPath || file.path.startsWith(name + "/") || name.startsWith(file.path + "/"))) { setError("Choose a valid, unused folder name."); return; }
+    if (!validPath(markerPath) || files.some(file => file.path === name || file.path === markerPath || file.path.startsWith(name + "/") || name.startsWith(file.path + "/"))) { setError("Choose a valid folder name without file or folder collisions."); return; }
     await updateFile(markerPath, "");
     setStatus("Folder created locally");
   };
