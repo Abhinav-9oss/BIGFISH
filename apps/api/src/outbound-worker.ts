@@ -12,8 +12,32 @@ async function constantTimeTokenMatch(expected: string, supplied: string): Promi
   return difference===0;
 }
 async function readBody(request: Request): Promise<Record<string,unknown>|null> {
-  try { const raw=await request.text(); if(raw.length>24000)return null; const value:unknown=JSON.parse(raw||"{}");
-    return value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:null;
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+  if (declaredLength > 24000) return null;
+  const reader = request.body?.getReader();
+  if (!reader) return {};
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > 24000) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  try {
+    const value: unknown = JSON.parse(new TextDecoder().decode(bytes) || "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
   } catch { return null; }
 }
 async function leasedTask(db:D1Database,workspaceId:string,taskId:string,leaseToken:string):Promise<ClaimedTask|null> {
@@ -21,11 +45,10 @@ async function leasedTask(db:D1Database,workspaceId:string,taskId:string,leaseTo
     .bind(taskId,workspaceId,leaseToken).first<ClaimedTask>();
 }
 function parseJson(value:string):unknown { try{return JSON.parse(value) as unknown;}catch{return {};} }
-function parseObject(value:string):Record<string,unknown> { const v=parseJson(value); return v&&typeof v==="object"&&!Array.isArray(v)?v as Record<string,unknown>:{}; }
 
 export async function handleOutboundWorkerRequest(request:Request,env:OutboundWorkerEnv):Promise<Response|null> {
   const url=new URL(request.url);
-  const match=url.pathname.match(/^\/v1\/worker\/(claim|heartbeat|checkpoint|complete|fail)$/);
+  const match=url.pathname.match(/^\\/v1\\/worker\\/(claim|heartbeat|checkpoint|complete|fail)$/);
   if(!match)return null;
   if(request.method!=="POST")return json({error:"METHOD_NOT_ALLOWED"},405);
   const expectedToken=env.WORKER_AGENT_TOKEN?.trim()??"", workspaceId=env.WORKER_AGENT_WORKSPACE_ID?.trim()??"";
@@ -41,9 +64,9 @@ export async function handleOutboundWorkerRequest(request:Request,env:OutboundWo
   if(action==="claim") {
     const store=new D1TaskStore(env.DB);
     try {
-      const task=await store.claimNext(workspaceId,"outbound:"+workerId,90);
+      // Outbound model workers only process tasks explicitly assigned to an active agent.
+      const task=await store.claimNext(workspaceId,"outbound:"+workerId,90,true);
       if(!task)return json({claim:null});
-      if(!task.agent_id){await store.fail(task,"AGENT_REQUIRED");return json({claim:null});}
       const agent=await env.DB.prepare("SELECT id,name,description,role,status,configuration_json FROM agents WHERE id=? AND workspace_id=? AND status='active' LIMIT 1")
         .bind(task.agent_id,workspaceId).first<{id:string;name:string;description:string;role:string;status:string;configuration_json:string}>();
       if(!agent){await store.fail(task,"AGENT_NOT_ACTIVE");return json({claim:null});}
