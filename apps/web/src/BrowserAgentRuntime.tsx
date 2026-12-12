@@ -62,15 +62,6 @@ function compactBrowserResult(data: Record<string, unknown>): Record<string, unk
     links: Array.isArray(snapshot.links) ? snapshot.links.slice(0, 12).map((item, index) => ({ index, ...pick(item, ["text", "href", "ariaLabel"]) })) : [],
     buttons: Array.isArray(snapshot.buttons) ? snapshot.buttons.slice(0, 8).map((item) => pick(item, ["text", "ariaLabel", "disabled", "type"])) : [],
     inputs: Array.isArray(snapshot.inputs) ? snapshot.inputs.slice(0, 8).map((item) => pick(item, ["tag", "type", "name", "placeholder", "ariaLabel", "disabled"])) : [],
-    visual: snapshot.visual && typeof snapshot.visual === "object" ? {
-      viewport: pick((snapshot.visual as Record<string, unknown>).viewport, ["width", "height", "scrollX", "scrollY"]),
-      elements: Array.isArray((snapshot.visual as Record<string, unknown>).elements)
-        ? ((snapshot.visual as Record<string, unknown>).elements as unknown[]).slice(0, 20).map((item) => pick(item, [
-          "index", "tag", "role", "text", "x", "y", "width", "height",
-          "color", "backgroundColor", "fontSize", "fontWeight", "zIndex",
-        ]))
-        : [],
-    } : undefined,
   };
 }
 
@@ -365,6 +356,16 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
             taskId: claim.task.id, leaseToken: claim.leaseToken,
           }).catch(() => {
             setError("Task lease renewal failed. Stopping this attempt to avoid duplicate execution.");
+            // Stop inference before releasing the claim. Otherwise the old model
+            // response could be mistaken for a newly claimed task.
+            runningRef.current = false;
+            setRunning(false);
+            setReady(false);
+            setLoading(false);
+            stopHeartbeat();
+            workerRef.current?.terminate();
+            workerRef.current = null;
+            setStatus("Browser runtime stopped after task lease renewal failed");
             void failCurrentTask("TASK_LEASE_RENEWAL_FAILED");
           }).finally(() => {
             heartbeatInFlightRef.current = false;
