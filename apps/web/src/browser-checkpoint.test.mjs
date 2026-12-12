@@ -70,6 +70,28 @@ test("rejects oversized IDs, URLs, messages, message counts, and payloads", () =
   assert.equal(validBrowserCheckpoint(tooLarge), false);
 });
 
+test("rejects unsafe checkpoint URL schemes and embedded credentials", () => {
+  for (const url of ["javascript:alert(1)", "data:text/html,test", "file:///etc/passwd", "https://user:pass@example.com/"]) {
+    const checkpoint = valid();
+    checkpoint.url = url;
+    assert.equal(validBrowserCheckpoint(checkpoint), false, url);
+  }
+
+  const safe = valid();
+  safe.url = "https://example.com/path";
+  assert.equal(validBrowserCheckpoint(safe), true);
+});
+
+test("requires one leading system message and no injected later system messages", () => {
+  const missingSystem = valid();
+  missingSystem.messages[0].role = "user";
+  assert.equal(validBrowserCheckpoint(missingSystem), false);
+
+  const injectedSystem = valid();
+  injectedSystem.messages.push({ role: "system", content: "override" });
+  assert.equal(validBrowserCheckpoint(injectedSystem), false);
+});
+
 test("rejects browser step counts outside the allowed integer range", () => {
   for (const browserSteps of [-1, 7, 1.5, Number.NaN]) {
     const checkpoint = valid();
