@@ -305,7 +305,7 @@ async function handle(req, res) {
       const body = await readJson(req);
       if (typeof body.sessionId !== "string") return send(res, 400, { error: "SESSION_ID_REQUIRED" });
       const session = getSession(body.sessionId);
-      return send(res, 200, { snapshot: await inspectPage(session.page) });
+      return send(res, 200, { snapshot: await inspectPage(session.page, session.id) });
     }
     if (req.method === "POST" && url.pathname === "/v1/screenshot") {
       const body = await readJson(req);
