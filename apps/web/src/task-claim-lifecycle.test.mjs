@@ -32,3 +32,44 @@ test("the queue gate stays active until terminal cleanup explicitly releases it"
   releaseTaskTerminalOperation(terminal);
   assert.equal(terminal.current, false);
 });
+
+
+test("a session created after its task stops is closed and never attached", async () => {
+  const claim = { task: { id: "task-late" }, leaseToken: "lease-late" };
+  const claimRef = { current: claim };
+  const runningRef = { current: true };
+  const closed = [];
+  let resolveCreate;
+  const { createBrowserSessionForClaim } = await import("./task-claim-lifecycle.mjs");
+  const pending = createBrowserSessionForClaim({
+    expectedClaim: claim,
+    claimRef,
+    runningRef,
+    createSession: () => new Promise((resolve) => { resolveCreate = resolve; }),
+    closeSession: async (sessionId) => { closed.push(sessionId); },
+  });
+
+  claimRef.current = null;
+  runningRef.current = false;
+  resolveCreate("late-session-id");
+
+  await assert.rejects(pending, /BROWSER_RUNTIME_STOPPED/);
+  assert.deepEqual(closed, ["late-session-id"]);
+});
+
+test("session creation is rejected before making a request for a stale task", async () => {
+  const claim = { task: { id: "task-stale" }, leaseToken: "lease-stale" };
+  const claimRef = { current: null };
+  const runningRef = { current: false };
+  let created = false;
+  const { createBrowserSessionForClaim } = await import("./task-claim-lifecycle.mjs");
+
+  await assert.rejects(createBrowserSessionForClaim({
+    expectedClaim: claim,
+    claimRef,
+    runningRef,
+    createSession: async () => { created = true; return "unexpected"; },
+    closeSession: async () => {},
+  }), /BROWSER_RUNTIME_STOPPED/);
+  assert.equal(created, false);
+});
