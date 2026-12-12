@@ -87,6 +87,8 @@ test("worker releases its lease and stops inference when shutdown is requested",
   const shutdown = new AbortController();
   let completeCalled = false;
   let failCode = null;
+  let markInferenceStarted;
+  const inferenceStarted = new Promise((resolve) => { markInferenceStarted = resolve; });
   const claim = {
     task: { id: "task-12345678", title: "Shutdown task", input: { instructions: "Do it" } },
     leaseToken: "outbound:node-01:lease",
@@ -96,6 +98,7 @@ test("worker releases its lease and stops inference when shutdown is requested",
   const client = {
     async claim() { return claim; },
     async infer(_messages, signal) {
+      markInferenceStarted();
       return new Promise((resolve, reject) => {
         const abort = () => reject(new DOMException("Aborted", "AbortError"));
         if (signal.aborted) abort();
@@ -106,6 +109,7 @@ test("worker releases its lease and stops inference when shutdown is requested",
     async complete() { completeCalled = true; },
   };
   const running = runOnce(client, { signal: shutdown.signal, heartbeatIntervalMs: 60000 });
+  await inferenceStarted;
   shutdown.abort();
   const result = await running;
   assert.equal(result.status, "stopped");
