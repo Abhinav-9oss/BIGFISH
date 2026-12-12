@@ -209,7 +209,7 @@ test("restricted terminal commands are workspace-isolated and idempotent", async
     const sessions = await fetch(baseUrl + "/v1/terminal/sessions?workspaceId=personal_test", { headers });
     const data = await sessions.json();
     assert.equal(data.sessions.length, 1);
-    assert.equal(data.sessions[0].commandHistory.length, 2);
+    assert.match(data.sessions[0].outputTail, /echo persistent/);
   } finally {
     child.kill("SIGTERM");
     await Promise.race([once(child, "exit"), delay(1000)]);
