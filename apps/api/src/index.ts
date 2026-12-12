@@ -392,8 +392,14 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     try{
       const target=runtimeUrl+"/v1/terminal/sessions/"+encodeURIComponent(sessionId)+"/checkpoint"+
         (request.method==="GET"?"?workspaceId="+encodeURIComponent(workspaceId):"");
-      const init:RequestInit=request.method==="GET"?{method:"GET",headers,signal:AbortSignal.timeout(8000)}:
-        {method:"POST",headers,body:JSON.stringify({...await request.json().catch(()=>({})),sessionId,workspaceId}),signal:AbortSignal.timeout(8000)};
+      let init:RequestInit;
+      if(request.method==="GET")init={method:"GET",headers,signal:AbortSignal.timeout(8000)};
+      else{
+        let body:Record<string,unknown>;
+        try{const parsed=await request.json();if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))return json({error:"INVALID_JSON"},400,corsOrigin);body=parsed as Record<string,unknown>;}
+        catch{return json({error:"INVALID_JSON"},400,corsOrigin);}
+        init={method:"POST",headers,body:JSON.stringify({...body,sessionId,workspaceId}),signal:AbortSignal.timeout(8000)};
+      }
       const upstream=await fetch(target,init),payload=await upstream.json().catch(()=>({error:"TERMINAL_RUNTIME_INVALID_RESPONSE"}));
       return json(payload,upstream.status,corsOrigin);
     }catch{return json({error:"TERMINAL_RUNTIME_UNAVAILABLE"},503,corsOrigin);}
