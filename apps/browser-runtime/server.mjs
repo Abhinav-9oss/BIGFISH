@@ -88,8 +88,13 @@ function privateIpv6(address) {
   }
   if (value === "::" || value === "::1" || value.startsWith("fc") || value.startsWith("fd")
       || value.startsWith("fe8") || value.startsWith("fe9") || value.startsWith("fea")
-      || value.startsWith("feb") || value.startsWith("ff")) return true;
-  return !(value.startsWith("2") || value.startsWith("3")) || value.startsWith("2001:db8:");
+      || value.startsWith("feb") || value.startsWith("ff") || value.startsWith("2002:")
+      || value.startsWith("3fff:") || value.startsWith("2001:db8:")) return true;
+  if (value.startsWith("2001:")) {
+    const secondHextet = Number.parseInt(value.split(":")[1] || "0", 16);
+    if (Number.isFinite(secondHextet) && secondHextet <= 0x01ff) return true;
+  }
+  return !(value.startsWith("2") || value.startsWith("3"));
 }
 
 function isPrivateAddress(address) {
