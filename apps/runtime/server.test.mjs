@@ -160,3 +160,59 @@ test("terminal and runtime checkpoints survive runtime process restart", async (
     await rm(checkpointDir, { recursive: true, force: true });
   }
 });
+
+
+test("restricted terminal commands are workspace-isolated and idempotent", async () => {
+  const checkpointDir = await mkdtemp(join(tmpdir(), "bigfish-terminal-test-"));
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const address = probe.address();
+  assert.ok(address && typeof address === "object");
+  const port = address.port;
+  await new Promise((resolve, reject) => probe.close(error => error ? reject(error) : resolve()));
+  const token = "test-runtime-token-that-is-at-least-32-characters";
+  const runtimeFile = fileURLToPath(new URL("./server.mjs", import.meta.url));
+  const child = spawn(process.execPath, [runtimeFile], { env: {
+    ...process.env, PORT: String(port), LOCAL_RUNTIME_TOKEN: token, OLLAMA_BASE_URL: "http://127.0.0.1:9",
+    LOCAL_MODEL_IDS: "qwen2.5:3b", CHECKPOINT_DIR: checkpointDir,
+  }, stdio: "ignore" });
+  const baseUrl = "http://127.0.0.1:" + port;
+  const headers = { authorization: "Bearer " + token, "content-type": "application/json" };
+  const execute = (workspaceId, sessionId, commandId, command) => fetch(baseUrl + "/v1/terminal/execute", {
+    method: "POST", headers, body: JSON.stringify({ workspaceId, sessionId, commandId, command }),
+  });
+  try {
+    let ready = false;
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (child.exitCode !== null) throw new Error("Runtime exited before readiness");
+      try {
+        const response = await fetch(baseUrl + "/v1/terminal/sessions?workspaceId=personal_test", { headers });
+        if (response.ok) { ready = true; break; }
+      } catch {}
+      await delay(50);
+    }
+    assert.equal(ready, true);
+    const created = await execute("personal_test", "session-a", "command-00000001", "touch note.txt");
+    assert.equal(created.status, 200);
+    const duplicate = await execute("personal_test", "session-a", "command-00000001", "touch note.txt");
+    assert.equal(duplicate.status, 200);
+    assert.equal((await duplicate.json()).duplicate, true, "replayed command IDs must not execute twice");
+    const echo = await execute("personal_test", "session-a", "command-00000002", "echo persistent");
+    assert.equal((await echo.json()).output, "persistent");
+    const traversal = await execute("personal_test", "session-a", "command-00000003", "cat ../outside.txt");
+    assert.equal(traversal.status, 400, "workspace traversal must be rejected");
+    const shell = await execute("personal_test", "session-a", "command-00000004", "echo safe; whoami");
+    assert.equal(shell.status, 400, "shell operators must be rejected");
+    const otherWorkspace = await execute("personal_other", "session-a", "command-00000005", "ls");
+    assert.equal((await otherWorkspace.json()).output, "(empty directory)", "workspaces must not share files");
+    const sessions = await fetch(baseUrl + "/v1/terminal/sessions?workspaceId=personal_test", { headers });
+    const data = await sessions.json();
+    assert.equal(data.sessions.length, 1);
+    assert.equal(data.sessions[0].commandHistory.length, 2);
+  } finally {
+    child.kill("SIGTERM");
+    await Promise.race([once(child, "exit"), delay(1000)]);
+    await rm(checkpointDir, { recursive: true, force: true });
+  }
+});
