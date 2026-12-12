@@ -3,7 +3,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { chromium } from "playwright";
-import { connectBrowser, getBrowserProviderConfig } from "./browser-provider.mjs";
+import { closeBrowser, connectBrowser, getBrowserProviderConfig } from "./browser-provider.mjs";
 
 const PORT = Number(process.env.PORT || 8790);
 const TOKEN = process.env.BROWSER_RUNTIME_TOKEN || "";
@@ -498,7 +498,7 @@ async function shutdown() {
   clearInterval(cleanup);
   for (const id of [...sessions.keys()]) await closeSession(id);
   await new Promise((resolve) => server.close(() => resolve()));
-  await browser?.close().catch(() => {});
+  await closeBrowser(browser).catch(() => {});
 }
 process.on("SIGTERM", () => { void shutdown().finally(() => process.exit(0)); });
 process.on("SIGINT", () => { void shutdown().finally(() => process.exit(0)); });
