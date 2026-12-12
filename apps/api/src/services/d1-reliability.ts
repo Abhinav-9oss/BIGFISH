@@ -271,6 +271,7 @@ export class D1OutboxStore implements OutboxStore {
       SET published_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
           claim_token = NULL, claimed_until = NULL, next_attempt_at = NULL, last_error_code = NULL
       WHERE id = ? AND claim_token = ? AND published_at IS NULL
+        AND claimed_until > strftime('%Y-%m-%dT%H:%M:%fZ','now')
     `).bind(eventId, claimToken).run();
     return Number(result.meta.changes ?? 0) === 1;
   }
@@ -293,6 +294,7 @@ export class D1OutboxStore implements OutboxStore {
           claimed_until = NULL,
           last_error_code = ?
       WHERE id = ? AND claim_token = ? AND published_at IS NULL
+        AND claimed_until > strftime('%Y-%m-%dT%H:%M:%fZ','now')
     `).bind(retryDelay, MAX_OUTBOX_ATTEMPTS, safeErrorCode(errorCode, "PUBLISH_FAILED"), eventId, claimToken).run();
     return Number(result.meta.changes ?? 0) === 1;
   }
