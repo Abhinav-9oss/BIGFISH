@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useState} from "react";
 import {Activity,AlertTriangle,Bot,CheckCircle2,Clock3,RefreshCw,ShieldCheck,Workflow} from "lucide-react";
 import {BrowserAgentRuntime} from "./BrowserAgentRuntime";
+import {ShadowEnvironmentManager} from "./ShadowEnvironmentManager";
 
 type Agent={id:string;name:string;description:string;role:string;status:string;created_at:string;manager_agent_id?:string|null};
 type Event={id:string;event_type:string;created_at:string;title:string};
@@ -90,6 +91,7 @@ export function AgentOSPage({apiBase,token}:Props){
   </div>
   <div className="agent-os-intro"><div className="metric-icon"><Bot size={19}/></div><div><b>Built inside BIGFISH — no Paperclip dependency.</b><p className="agent-os-muted">The control plane is native. It uses BIGFISH authentication, workspace isolation, D1 task records and the local-only intelligence policy.</p></div></div>
   <BrowserAgentRuntime apiBase={apiBase} token={token}/>
+  <ShadowEnvironmentManager apiBase={apiBase} token={token}/>
   <article className="resource-card agent-os-section">
    <div className="resource-card-top"><b>Chromebook diagnostics</b><button className="secondary" onClick={()=>void runDiagnostics()} disabled={diagnosticsLoading}>{diagnosticsLoading?"Testing…":"Run device tests"}</button></div>
    <p>Checks this browser's WebGPU, WASM, local storage, service worker and live API connection. Run this on the Chromebook you want BIGFISH to use.</p>
