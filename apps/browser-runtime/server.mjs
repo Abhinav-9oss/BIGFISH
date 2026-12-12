@@ -9,7 +9,8 @@ const TOKEN = process.env.BROWSER_RUNTIME_TOKEN || "";
 const MAX_BODY_BYTES = 64 * 1024;
 const configuredSessions = Number(process.env.BROWSER_MAX_SESSIONS || 2);
 const MAX_SESSIONS = Number.isFinite(configuredSessions) ? Math.max(1, Math.min(4, Math.floor(configuredSessions))) : 2;
-const SESSION_TTL_MS = Math.max(60_000, Math.min(15 * 60_000, Number(process.env.BROWSER_SESSION_TTL_MS || 600_000)));
+const configuredTtl = Number(process.env.BROWSER_SESSION_TTL_MS || 600_000);
+const SESSION_TTL_MS = Number.isFinite(configuredTtl) ? Math.max(60_000, Math.min(15 * 60_000, configuredTtl)) : 600_000;
 const NAVIGATION_TIMEOUT_MS = 15_000;
 const MAX_TEXT_CHARS = 16_000;
 const MAX_SNAPSHOT_BYTES = 64_000;
@@ -334,13 +335,13 @@ const cleanup = setInterval(() => {
 cleanup.unref();
 
 async function start() {
-  browser = await chromium.launch({ headless: true, args: ["--disable-dev-shm-usage"] });
+  browser = await chromium.launch({ headless: true, chromiumSandbox: true, args: ["--disable-dev-shm-usage"] });
   server.listen(PORT, "0.0.0.0", () => {
     console.log(JSON.stringify({ event: "bigfish.browser_runtime.started", port: PORT, maxSessions: MAX_SESSIONS }));
   });
 }
 start().catch((error) => {
-  console.error("BROWSER_RUNTIME_START_FAILED", error?.message || "unknown");
+  console.error("BROWSER_RUNTIME_START_FAILED", error?.stack || error?.message || "unknown");
   process.exit(1);
 });
 
