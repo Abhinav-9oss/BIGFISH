@@ -279,6 +279,119 @@ test("file and folder name collisions cannot remove unrelated root files", async
   await expect(page.getByRole("button", { name: "assets" })).toBeVisible();
 });
 
+
+test("desktop settings continue saving after workspace status changes", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Settings" }).first().click();
+  await page.getByRole("button", { name: "violet", exact: true }).click();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  page.once("dialog", dialog => dialog.accept("settings-trigger.js"));
+  await page.getByRole("button", { name: "New file" }).click();
+  await page.getByRole("button", { name: "Settings" }).first().click();
+  await page.getByRole("button", { name: "ocean", exact: true }).click();
+  await page.waitForTimeout(400);
+  await page.reload();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await expect(page.locator(".nexus-pc")).toHaveClass(/nx-wallpaper-ocean/);
+});
+
+test("renaming files preserves drafts and a no-op rename keeps the file", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  const editor = page.getByRole("textbox", { name: "Code editor" });
+  await editor.fill("const preservedDraft = true;");
+  await page.getByRole("combobox", { name: "Choose source file" }).selectOption("README.md");
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  let row = page.locator(".nx-file-row").filter({ hasText: "hello.js" });
+  page.once("dialog", dialog => dialog.accept("renamed-hello.js"));
+  await row.getByTitle("Rename").click();
+  row = page.locator(".nx-file-row").filter({ hasText: "renamed-hello.js" });
+  page.once("dialog", dialog => dialog.accept("renamed-hello.js"));
+  await row.getByTitle("Rename").click();
+  await expect(page.getByRole("button", { name: "renamed-hello.js" })).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await page.getByRole("combobox", { name: "Choose source file" }).selectOption("renamed-hello.js");
+  await expect(editor).toHaveValue("const preservedDraft = true;");
+});
+
+test("multi-file import rejects duplicate names before writing either file", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  await page.locator('input[type="file"]:not([accept])').setInputFiles([
+    { name: "duplicate.js", mimeType: "text/javascript", buffer: Buffer.from("first") },
+    { name: "duplicate.js", mimeType: "text/javascript", buffer: Buffer.from("second") },
+  ]);
+  await expect(page.locator(".nx-error")).toContainText("duplicated");
+  await expect(page.getByRole("button", { name: "duplicate.js" })).toHaveCount(0);
+});
+
+test("restoring an empty backup clears the editor and stays empty after reload", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  const editor = page.getByRole("textbox", { name: "Code editor" });
+  await editor.fill("stale editor content");
+  await page.getByRole("button", { name: "Settings" }).first().click();
+  const emptyBackup = Buffer.from(JSON.stringify({
+    format: "nexus-local-workspace-v1",
+    exportedAt: new Date().toISOString(),
+    files: [],
+  }));
+  await page.locator('input[type="file"][accept="application/json,.json"]').setInputFiles({
+    name: "empty-nexus-backup.json",
+    mimeType: "application/json",
+    buffer: emptyBackup,
+  });
+  await expect(page.getByText("Backup restored locally")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await expect(page.getByRole("combobox", { name: "Choose source file" })).toHaveValue("");
+  await expect(editor).toHaveValue("");
+  await page.reload();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  await expect(page.locator(".nx-file-row")).toHaveCount(0);
+});
+
+test("valid workspace backups larger than 5 MB JSON overhead can be restored and re-exported", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Settings" }).first().click();
+  const files = Array.from({ length: 4 }, (_, index) => ({
+    path: `control-${index}.txt`,
+    content: "\\u0000".repeat(250000),
+    updatedAt: Date.now(),
+  }));
+  const backup = Buffer.from(JSON.stringify({
+    format: "nexus-local-workspace-v1",
+    exportedAt: new Date().toISOString(),
+    files,
+  }));
+  expect(backup.byteLength).toBeGreaterThan(5_000_000);
+  const backupInput = page.locator('input[type="file"][accept="application/json,.json"]');
+  await backupInput.setInputFiles({
+    name: "large-valid-workspace.json",
+    mimeType: "application/json",
+    buffer: backup,
+  });
+  await expect(page.getByText("Backup restored locally")).toBeVisible();
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export backup" }).click();
+  const download = await downloadPromise;
+  const exportPath = await download.path();
+  expect(exportPath).toBeTruthy();
+  const exported = await readFile(exportPath);
+  expect(exported.byteLength).toBeGreaterThan(5_000_000);
+  await backupInput.setInputFiles({
+    name: "reimported-nexus-workspace.json",
+    mimeType: "application/json",
+    buffer: exported,
+  });
+  await expect(page.getByText("Backup restored locally")).toBeVisible();
+});
+
 test("deployed preview serves isolated CSP headers and executes sandboxed worker code", async ({ page }) => {
   const previewUrl = process.env.NEXUS_PREVIEW_URL;
   test.skip(!previewUrl, "Run this check only after the Pages preview is deployed.");
