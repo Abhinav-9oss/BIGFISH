@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Cpu, LoaderCircle, Play, ShieldCheck, Square } from "lucide-react";
-import { takeTaskClaim, releaseTaskTerminalOperation } from "./task-claim-lifecycle.mjs";
+import { takeTaskClaim, releaseTaskTerminalOperation, createBrowserSessionForClaim } from "./task-claim-lifecycle.mjs";
 import { loadBrowserCheckpoint, saveBrowserCheckpoint, deleteBrowserCheckpoint } from "./browser-checkpoint.mjs";
 
 type DeviceMode = "webgpu" | "wasm";
@@ -115,25 +115,30 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   };
 
   const ensureBrowserSession = useCallback(async (expectedClaim: BrowserClaim) => {
-    if (claimRef.current !== expectedClaim || !runningRef.current) {
-      throw new Error("BROWSER_RUNTIME_STOPPED");
+    if (browserSessionRef.current) {
+      if (claimRef.current !== expectedClaim || !runningRef.current) {
+        throw new Error("BROWSER_RUNTIME_STOPPED");
+      }
+      return browserSessionRef.current;
     }
-    if (browserSessionRef.current) return browserSessionRef.current;
-    const data = await apiPost("/v1/browser/sessions");
-    const session = data.session as { id?: unknown } | undefined;
-    if (!session || typeof session.id !== "string" || !session.id) {
-      throw new Error("BROWSER_SESSION_CREATION_INVALID");
-    }
-    // Session creation can finish after Stop has already released its task.
-    // Close that late session directly instead of attaching it to a later task.
-    if (claimRef.current !== expectedClaim || !runningRef.current) {
-      try {
-        await apiPost("/v1/browser/sessions/" + encodeURIComponent(session.id) + "/close");
-      } catch { /* idle and hard expiry remain the fallback */ }
-      throw new Error("BROWSER_RUNTIME_STOPPED");
-    }
-    browserSessionRef.current = session.id;
-    return session.id;
+    const sessionId = await createBrowserSessionForClaim({
+      expectedClaim,
+      claimRef,
+      runningRef,
+      createSession: async () => {
+        const data = await apiPost("/v1/browser/sessions");
+        const session = data.session as { id?: unknown } | undefined;
+        if (!session || typeof session.id !== "string" || !session.id) {
+          throw new Error("BROWSER_SESSION_CREATION_INVALID");
+        }
+        return session.id;
+      },
+      closeSession: async (id) => {
+        await apiPost("/v1/browser/sessions/" + encodeURIComponent(id) + "/close");
+      },
+    });
+    browserSessionRef.current = sessionId;
+    return sessionId;
   }, [apiPost]);
 
   const closeBrowserSession = useCallback(async () => {
