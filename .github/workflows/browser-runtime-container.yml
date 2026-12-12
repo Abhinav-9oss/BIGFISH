@@ -1,0 +1,16 @@
+name: Browser Runtime Container
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "apps/browser-runtime/**"
+      - ".github/workflows/browser-runtime-container.yml"
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build browser runtime image
+        run: docker build --file apps/browser-runtime/Dockerfile --tag bigfish-browser-runtime:ci apps/browser-runtime
+      - name: Verify packaged provider modules load
+        run: docker run --rm --entrypoint node bigfish-browser-runtime:ci -e "import('./browser-provider.mjs').then(() => console.log('Browser provider and egress proxy modules load'))"
