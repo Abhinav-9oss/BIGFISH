@@ -17,6 +17,7 @@ The request path is:
 
 - One isolated browser context per session.
 - Maximum two active sessions per workspace user at the API boundary; runtime capacity is independently bounded.
+- Browser actions within one runtime session are serialized; overlapping calls are rejected with `SESSION_BUSY`.
 - Sessions expire after ten minutes of inactivity and have a hard absolute lifetime of fifteen minutes; activity cannot extend the hard limit.
 - Only HTTP(S) destinations on standard ports are accepted.
 - Loopback, private, link-local, reserved, multicast and local/internal host targets are blocked; every browser request and redirect is checked.
