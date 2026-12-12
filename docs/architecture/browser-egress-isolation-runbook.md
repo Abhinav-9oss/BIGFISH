@@ -2,16 +2,18 @@
 
 ## Status
 
-Design/runbook only. This document does not implement host firewall rules, create a network namespace, deploy a container, or certify any provider. Keep PR #39 in draft and issue #37 open until the acceptance checks below are run against the actual hosting environment.
+The repository now contains an initial Docker Compose isolation topology and CI coverage for its container-network boundary. This document does not implement host firewall rules, configure a production host, deploy a container, or certify any provider. Keep PR #39 in draft and issue #37 open until the acceptance checks below are run against the actual hosting environment.
 
 ## What the repository currently proves
 
 - The local Chromium provider starts Chromium with a pinned HTTP/HTTPS proxy.
 - The proxy resolves A and AAAA records together, rejects mixed/non-public answers, and connects to the selected numeric address.
 - Browser proxy integration tests cover redirects, subresources, and fail-closed behavior when the proxy stops.
-- Production startup has an operator-attestation guard.
+- Production startup requires both the operator attestation and a separately configured proxy URL.
+- `docker-compose.browser-runtime.yml` places the browser-runtime container on an internal-only network and runs the proxy in a separate container attached to that network plus an outbound bridge.
+- The Browser Runtime Container workflow now tests that the browser container cannot open a direct public TCP connection while it can reach the proxy for an HTTP request.
 
-These are application-level controls and regression tests. The attestation variable is not enforcement. The browser-runtime Dockerfile runs the API service and Chromium in the same container; the current proxy is created inside that process and binds to loopback. The existing `docker-compose.runtime.yml` deploys the separate model/Ollama runtime, not the browser runtime. No production browser-runtime network boundary is defined by those files.
+The attestation variable is not enforcement. The Compose topology enforces a container-level no-direct-public-route boundary for the browser container when deployed as written, but it does not replace host/provider firewall rules protecting the proxy container, host gateway, and cloud metadata services. The existing `docker-compose.runtime.yml` still deploys the separate model/Ollama runtime, not the browser runtime. No production browser-runtime deployment has been performed.
 
 ## Required local-provider topology
 
@@ -23,7 +25,7 @@ Use two distinct network trust zones:
 4. **Host enforcement** — apply host/provider firewall policy to the proxy container's outbound interface. Deny loopback, private, link-local, multicast, reserved, host-management, and cloud-metadata destinations; permit only the required DNS resolution path and public HTTP/HTTPS destinations. Also prevent the browser container from reaching the host gateway or using the proxy container as a general IP router.
 5. **Remote CDP** — this topology does not protect a remote browser provider. The provider host must enforce and demonstrate its own equivalent network boundary. If the provider cannot supply verifiable controls, keep that provider disabled.
 
-The current code does not yet implement this split topology. It needs a separately runnable proxy service, configurable proxy bind address/port, a browser-provider option to use the private proxy service URL, and a deployment manifest that attaches the browser runtime only to an internal network. Those changes must be tested before setting any production attestation variable.
+The repository now implements the split proxy service, configurable bind address/port, browser-provider support for the private proxy URL, and the internal-only browser network manifest. Exact-head CI must pass before treating the code as verified. Real-host route, firewall, host-gateway, metadata, restart, and authenticated-tunnel checks remain outstanding before setting any production attestation variable.
 
 ## Acceptance checks (must run on the real host)
 
@@ -41,10 +43,10 @@ Do not use a successful page load, a proxy configuration, a passing unit test, o
 
 ## Rollout gate
 
-1. Implement and test the separate proxy service and private-network topology.
+1. Pass exact-head CI for the separate proxy service and private-network topology.
 2. Select the actual hosting provider and confirm it supports the required network controls.
 3. Apply host/provider firewall policy in a non-production environment.
-4. Run and independently review every acceptance check above.
+4. Run and independently review every acceptance check above, including the automated container-network test and the additional real-host checks.
 5. Only then set `BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED=true` for the local provider.
 6. Keep `BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED` unset unless the remote provider's own boundary has separately passed equivalent checks.
 
