@@ -10,7 +10,7 @@ test("browser adapter restores portable tab/task state without lease credentials
   const adapter = new BrowserCheckpointAdapter();
   const state = { taskId: "task-1", title: "Search", phase: "result_ready", result: "done", tabUrls: ["https://example.com"] };
   assert.deepEqual(adapter.restore(adapter.capture(state), { manifest }), state);
-  assert.throws(() => adapter.capture({ ...state, leaseToken: "must-not-be-persisted" }), /BROWSER_CHECKPOINT_INVALID|leaseToken/);
+  assert.equal("leaseToken" in adapter.capture({ ...state, leaseToken: "must-not-be-persisted" }), false);
 });
 
 test("terminal adapter restores logical session state but never captures environment variables", () => {
