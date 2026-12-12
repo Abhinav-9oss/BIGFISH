@@ -178,8 +178,8 @@ export default function NexusPCApp() {
     worker.onmessage = (event: MessageEvent<{ type?: string; value?: unknown }>) => {
       const type = event.data?.type; if (typeof type !== "string") return;
       if (type === "ready") {
-        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-        timerRef.current = window.setTimeout(() => finish("Execution timed out after 3 seconds."), 3000);
+        // The execution deadline starts before posting source, so synchronous
+        // infinite loops are covered even before the worker can answer.
       } else if (["log", "warn", "console_error", "fatal", "done"].includes(type)) {
         const line = String(event.data.value ?? "").slice(0, 2000);
         setOutput(current => [...current, line].slice(-80));
@@ -188,8 +188,8 @@ export default function NexusPCApp() {
     };
     worker.onerror = event => finish(event.message || "Worker execution failed.");
     worker.onmessageerror = () => finish("Worker returned an unreadable message.");
+    timerRef.current = window.setTimeout(() => finish("Execution timed out after 3 seconds."), 3000);
     worker.postMessage({ source });
-    timerRef.current = window.setTimeout(() => finish("Worker startup timed out."), 10000);
   };
 
   const folders = useMemo(() => Array.from(new Set(files.flatMap(file => file.path.includes("/") ? file.path.split("/").slice(0,-1).map((_,i) => file.path.split("/").slice(0,i+1).join("/")) : []))).sort(), [files]);
