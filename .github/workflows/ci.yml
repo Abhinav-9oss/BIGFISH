@@ -72,8 +72,14 @@ jobs:
               db.executescript((legacy / name).read_text())
           production_migration = Path("apps/api/agent-os-migrations/0001_agent_os_execution.sql")
           db.executescript(production_migration.read_text())
+          checkpoint_migration = Path("apps/api/agent-os-migrations/0002_runtime_checkpoints.sql")
+          db.executescript(checkpoint_migration.read_text())
           browser_session_migration = Path("apps/api/agent-os-migrations/0003_browser_sessions.sql")
           db.executescript(browser_session_migration.read_text())
+          checkpoint_columns = {row[1] for row in db.execute("PRAGMA table_info(runtime_checkpoints)")}
+          assert {"workspace_id", "task_id", "version", "completed_step_ids_json",
+                  "state_json", "updated_at"} <= checkpoint_columns
+          assert db.execute("PRAGMA foreign_key_check").fetchall() == []
           columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
           assert {"parent_task_id", "delegated_by_agent_id", "delegation_depth",
                   "delegation_key", "schedule_id"} <= columns
