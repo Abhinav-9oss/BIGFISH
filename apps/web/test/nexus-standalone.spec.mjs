@@ -195,6 +195,78 @@ test("standalone desktop fits desktop and Chromebook-sized viewports", async ({ 
 });
 
 
+
+
+test("an intentionally empty workspace stays empty after reload", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("nexus-pc-local", 2);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("files", "readwrite");
+      tx.objectStore("files").clear();
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  });
+  await page.reload();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  await expect(page.locator(".nx-file-row")).toHaveCount(0);
+});
+
+test("maximized window state survives reload", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Code Studio window" });
+  await dialog.getByRole("button", { name: "Maximize" }).click();
+  await expect(dialog).toHaveClass(/is-max/);
+  await page.waitForTimeout(400);
+  await page.reload();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Code Studio window" })).toHaveClass(/is-max/);
+});
+
+test("switching editor files preserves unsaved per-file drafts", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  const editor = page.getByRole("textbox", { name: "Code editor" });
+  await editor.fill("const unsavedDraft = true;");
+  const selector = page.getByRole("combobox", { name: "Choose source file" });
+  await selector.selectOption("README.md");
+  await selector.selectOption("hello.js");
+  await expect(editor).toHaveValue("const unsavedDraft = true;");
+});
+
+test("editor cannot save a file larger than the workspace backup limit", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await page.getByRole("textbox", { name: "Code editor" }).fill("x".repeat(250001));
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.locator(".nx-error")).toContainText("250,000 characters");
+});
+
+test("file and folder name collisions cannot remove unrelated root files", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  page.once("dialog", dialog => dialog.accept("assets"));
+  await page.getByRole("button", { name: "New file" }).click();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  page.once("dialog", dialog => dialog.accept("assets"));
+  await page.getByRole("button", { name: "New folder" }).click();
+  await expect(page.locator(".nx-error")).toContainText("collide");
+  await expect(page.getByRole("button", { name: "assets" })).toBeVisible();
+});
+
 test("deployed preview serves isolated CSP headers and executes worker code", async ({ page }) => {
   const previewUrl = process.env.NEXUS_PREVIEW_URL;
   test.skip(!previewUrl, "Run this check only after the Pages preview is deployed.");
