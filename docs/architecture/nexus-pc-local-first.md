@@ -67,4 +67,12 @@ The standalone entry is `apps/web/nexus.html`, served at `/nexus.html` by the we
 - `test/nexus-standalone.spec.mjs`: browser tests for independent startup, reload persistence, code execution, wallpaper persistence, worker restrictions, and execution timeout.
 - `vite.config.ts`: emits both BIGFISH and standalone NEXUS entry points in the same web build.
 
+### Launching the standalone entry
+
+- In a deployed preview, open `/nexus.html` on that preview's URL.
+- For local development from the repository root, run `npm run dev:web`, then open `/nexus.html` on the Vite server.
+- The existing BIGFISH root entry remains separate and keeps its existing login flow.
+
+The browser test suite covers independent startup, IndexedDB reload persistence, local code execution, wallpaper restoration, disabled worker network/storage APIs, and execution timeout/cancellation.
+
 This checkpoint is an implementation record, not a release sign-off. The app is currently developed in the BIGFISH repository on `feat/nexus-pc-local-first` and reviewed in draft PR #19. It is not yet a separate GitHub repository or a separate Cloudflare Pages project. Do not change BIGFISH production routing or publish a production NEXUS domain without a separate release decision.
