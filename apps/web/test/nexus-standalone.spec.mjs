@@ -76,6 +76,7 @@ test("file manager creates, saves, renames, and deletes files", async ({ page })
 
   await page.getByRole("textbox", { name: "Code editor" }).fill('console.log("saved lifecycle");');
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saving changes…")).toBeVisible();
   await expect(page.getByText("Saved locally")).toBeVisible();
 
   await page.reload();
