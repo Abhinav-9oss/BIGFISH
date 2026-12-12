@@ -225,7 +225,9 @@ async function inspectPage(page, sessionId) {
       const style = window.getComputedStyle(element);
       const rect = element.getBoundingClientRect();
       return style.display !== "none" && style.visibility !== "hidden"
-        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
+        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0
+        && rect.bottom > 0 && rect.right > 0
+        && rect.top < window.innerHeight && rect.left < window.innerWidth;
     };
     const text = (element) => (element.innerText ?? "").trim().replace(/\s+/g, " ");
     const links = Array.from(document.querySelectorAll("a[href]")).filter(visible).slice(0, 25).map((a) => ({
@@ -340,7 +342,9 @@ async function getVisibleLinkHref(page, sessionId, index) {
       const style = window.getComputedStyle(element);
       const rect = element.getBoundingClientRect();
       return style.display !== "none" && style.visibility !== "hidden"
-        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
+        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0
+        && rect.bottom > 0 && rect.right > 0
+        && rect.top < window.innerHeight && rect.left < window.innerWidth;
     };
     const links = Array.from(document.querySelectorAll("a[href]")).filter(visible).slice(0, 25);
     const link = links[targetIndex];
@@ -355,7 +359,9 @@ async function getGetSearchTarget(page, sessionId) {
       const style = window.getComputedStyle(element);
       const rect = element.getBoundingClientRect();
       return style.display !== "none" && style.visibility !== "hidden"
-        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
+        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0
+        && rect.bottom > 0 && rect.right > 0
+        && rect.top < window.innerHeight && rect.left < window.innerWidth;
     };
     const candidates = Array.from(document.querySelectorAll(
       'input[type="search"],input[type="text"][name="q"],input[type="text"][name="query"],[role="searchbox"]',
