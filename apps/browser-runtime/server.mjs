@@ -180,7 +180,7 @@ async function createSession() {
       expiresAt: Math.min(now + SESSION_TTL_MS, hardExpiresAt),
       hardExpiresAt,
     });
-    return { sessionId: id, expiresInMs: Math.min(SESSION_TTL_MS, SESSION_MAX_LIFETIME_MS) };
+    return { sessionId: id, expiresInMs: Math.min(SESSION_TTL_MS, SESSION_MAX_LIFETIME_MS), maxLifetimeMs: SESSION_MAX_LIFETIME_MS };
   } catch (error) {
     await context?.close().catch(() => {});
     throw error;
