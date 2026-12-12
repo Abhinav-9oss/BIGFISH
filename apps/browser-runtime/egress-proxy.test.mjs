@@ -142,6 +142,41 @@ test("plain HTTP requests use the proxy's pinned loopback test fixture and prese
 });
 
 
+test("the proxy rejects mutating HTTP methods before DNS or upstream connection", async () => {
+  let resolverCalls = 0;
+  let upstreamCalls = 0;
+  const proxy = await createPinnedEgressProxy({
+    resolver: async () => {
+      resolverCalls += 1;
+      return [{ address: "93.184.216.34", family: 4 }];
+    },
+    httpRequest: () => {
+      upstreamCalls += 1;
+      throw new Error("mutating upstream request must not be opened");
+    },
+  });
+  try {
+    const response = await new Promise((resolve, reject) => {
+      const request = http.request({
+        host: "127.0.0.1",
+        port: Number(new URL(proxy.url).port),
+        method: "POST",
+        path: "http://example.test/submit",
+        headers: { host: "example.test" },
+      }, resolve);
+      request.once("error", reject);
+      request.end("side effect");
+    });
+    response.resume();
+    assert.equal(response.statusCode, 403);
+    assert.equal(resolverCalls, 0);
+    assert.equal(upstreamCalls, 0);
+  } finally {
+    await proxy.close();
+  }
+});
+
+
 test("the proxy rejects cleartext HTTP protocol upgrades", async () => {
   let resolverCalls = 0;
   const proxy = await createPinnedEgressProxy({
