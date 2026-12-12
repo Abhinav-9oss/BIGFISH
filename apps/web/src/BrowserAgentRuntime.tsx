@@ -108,6 +108,8 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
 
   const start = (device: DeviceMode) => {
     if (loading || ready || running) return;
+    setResumeDevice(device);
+    if (autoResume) saveRuntimeSettings({ autoResume: true, device });
     setLoading(true);
     setError("");
     setStatus(device === "webgpu" ? "Loading Qwen3 with WebGPU…" : "Loading Qwen3 with CPU / WASM…");
