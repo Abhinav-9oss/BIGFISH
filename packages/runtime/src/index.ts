@@ -193,7 +193,7 @@ export function validateWorkerSpec(spec: RuntimeWorkerSpec, provider: RuntimePro
   if (!Number.isFinite(spec.cpuCores) || spec.cpuCores <= 0 || spec.cpuCores > provider.capabilities.maxCpuCores) errors.push("worker CPU request exceeds provider capacity");
   if (!Number.isFinite(spec.memoryMb) || spec.memoryMb <= 0 || spec.memoryMb > provider.capabilities.maxMemoryMb) errors.push("worker memory request exceeds provider capacity");
   if (!Number.isFinite(spec.maximumMonthlyCostUsd) || spec.maximumMonthlyCostUsd < 0 || spec.maximumMonthlyCostUsd > provider.maximumMonthlyCostUsd) errors.push("worker cost exceeds the approved provider ceiling");
-  if (Object.values(spec.environment).some((value) => /TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY/i.test(value))) errors.push("secret-like values must not be passed as plain environment values");
+  if (Object.keys(spec.environment).some((key) => /TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY/i.test(key))) errors.push("secret-like environment keys must use provider secret references");
   if (spec.secretReferences.some((name) => !/^[A-Z][A-Z0-9_]{1,79}$/.test(name))) errors.push("secret references must be environment-variable names");
   return errors;
 }
