@@ -286,6 +286,55 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }, 200, corsOrigin);
   }
 
+
+  if ((url.pathname === "/v1/terminal/execute" && request.method === "POST") ||
+      (url.pathname === "/v1/terminal/sessions" && request.method === "GET")) {
+    let session;
+    try { session = await requireSession(request, env); } catch {
+      return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    if (!env.LOCAL_RUNTIME_URL || !env.LOCAL_RUNTIME_TOKEN) {
+      return json({ error: "TERMINAL_RUNTIME_NOT_CONFIGURED" }, 503, corsOrigin);
+    }
+    const runtimeUrl = env.LOCAL_RUNTIME_URL.replace(/\\/+$/, "");
+    const headers = {
+      Authorization: "Bearer " + env.LOCAL_RUNTIME_TOKEN,
+      Accept: "application/json",
+      ...(request.method === "POST" ? { "Content-Type": "application/json" } : {}),
+    };
+    try {
+      let target: string;
+      let init: RequestInit;
+      if (request.method === "GET") {
+        target = runtimeUrl + "/v1/terminal/sessions?workspaceId=" + encodeURIComponent(session.membership.workspace_id);
+        init = { method: "GET", headers, signal: AbortSignal.timeout(8000) };
+      } else {
+        let body: Record<string, unknown>;
+        try { body = await request.json() as Record<string, unknown>; }
+        catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+        const sessionId = typeof body.sessionId === "string" ? body.sessionId : "";
+        const commandId = typeof body.commandId === "string" ? body.commandId : "";
+        const command = typeof body.command === "string" ? body.command : "";
+        if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/.test(sessionId) ||
+            !/^[a-zA-Z0-9-]{8,80}$/.test(commandId) || !command.trim() || command.length > 1000) {
+          return json({ error: "INVALID_TERMINAL_REQUEST" }, 400, corsOrigin);
+        }
+        target = runtimeUrl + "/v1/terminal/execute";
+        init = {
+          method: "POST", headers,
+          body: JSON.stringify({ workspaceId: session.membership.workspace_id, sessionId, commandId, command }),
+          signal: AbortSignal.timeout(8000),
+        };
+      }
+      const upstream = await fetch(target, init);
+      const payload = await upstream.json().catch(() => ({ error: "TERMINAL_RUNTIME_INVALID_RESPONSE" }));
+      return json(payload, upstream.status, corsOrigin);
+    } catch {
+      return json({ error: "TERMINAL_RUNTIME_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
   if (url.pathname === "/v1/agent-os/status" && request.method === "GET") {
     // Reject requests without a bearer token before touching auth services or D1.
     const authorization = request.headers.get("Authorization") ?? "";
