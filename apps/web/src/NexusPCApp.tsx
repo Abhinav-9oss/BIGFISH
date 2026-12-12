@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { AppWindow, Code2, FilePlus2, FileText, Folder, FolderPlus, HardDrive, LayoutGrid, Maximize2, Minus, Monitor, Play, Save, Settings2, Square, Trash2, Upload, Download, X } from "lucide-react";
-import { deleteFile, loadSettings, putFile, replaceFiles, saveSettings, seedWorkspace, validateBackup, type NexusFile, type NexusSettings } from "./nexus-local-store";
+import { deleteFile, loadSettings, putFile, putFiles, replaceFiles, saveSettings, seedWorkspace, validateBackup, type NexusFile, type NexusSettings } from "./nexus-local-store";
 
 type AppId = "files" | "code" | "settings" | "system";
 type WindowState = { id: AppId; minimized: boolean; maximized: boolean; z: number };
@@ -138,7 +138,13 @@ export default function NexusPCApp() {
         if (file.size > 250000 || !validPath(file.name) || selectedNames.has(file.name) || collision) throw new Error(file.name + " is too large, invalid, duplicated, or already exists.");
         selectedNames.add(file.name);
       }
-      for (const file of selected) await updateFile(file.name, await file.text());
+      const imported = await Promise.all(selected.map(async file => ({
+        path: file.name,
+        content: await file.text(),
+        updatedAt: Date.now(),
+      })));
+      await putFiles(imported);
+      setFiles(current => [...current, ...imported].sort((a,b) => a.path.localeCompare(b.path)));
       setStatus("Imported files into local workspace");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "File import failed."); }
     finally { event.target.value = ""; }
