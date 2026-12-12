@@ -23,6 +23,8 @@ const MAX_WORKSPACE_ENTRIES = 500;
 let active = 0;
 const activeTerminalSessions = new Set();
 const terminalWorkspaceRates = new Map();
+const activeTerminalWorkspaceSockets = new Map();
+let activeTerminalWebSockets = 0;
 let state = { runtimeId: process.env.RUNTIME_ID || randomUUID(), runtimeVersion: "1.1.0", modelIds: MODEL_IDS,
   queuedTaskIds: [], status: "offline", capturedAt: Date.now(), terminalSessions: {}, terminalTicketNonces: {} };
 let stateWrite = Promise.resolve();
@@ -402,6 +404,22 @@ function closeWebSocket(socket, code = 1000, reason = "") {
   socket.end();
 }
 
+function reserveTerminalSocket(workspaceId) {
+  const workspaceCount = activeTerminalWorkspaceSockets.get(workspaceId) || 0;
+  if (activeTerminalWebSockets >= 100 || workspaceCount >= 3) return null;
+  activeTerminalWebSockets += 1;
+  activeTerminalWorkspaceSockets.set(workspaceId, workspaceCount + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeTerminalWebSockets = Math.max(0, activeTerminalWebSockets - 1);
+    const remaining = Math.max(0, (activeTerminalWorkspaceSockets.get(workspaceId) || 1) - 1);
+    if (remaining === 0) activeTerminalWorkspaceSockets.delete(workspaceId);
+    else activeTerminalWorkspaceSockets.set(workspaceId, remaining);
+  };
+}
+
 function allowWorkspaceTerminalCommand(workspaceId, now = Date.now()) {
   let rate = terminalWorkspaceRates.get(workspaceId);
   if (!rate || now - rate.startedAt >= 60_000) {
@@ -413,7 +431,7 @@ function allowWorkspaceTerminalCommand(workspaceId, now = Date.now()) {
   return true;
 }
 
-function attachTerminalWebSocket(socket, ticket) {
+function attachTerminalWebSocket(socket, ticket, releaseSocket) {
   const workspaceId = ticket.workspaceId;
   const sessionId = ticket.sessionId;
   const key = terminalKey(workspaceId, sessionId);
@@ -526,8 +544,11 @@ function attachTerminalWebSocket(socket, ticket) {
       handleText(text);
     }
   });
-  socket.on("close", () => { closed = true; });
-  socket.on("error", () => { closed = true; });
+  const release = () => { if (!closed) closed = true; releaseSocket(); };
+  socket.on("close", release);
+  socket.on("end", release);
+  socket.on("error", release);
+  socket.setTimeout(5 * 60_000, () => closeWebSocket(socket, 1001, "Idle timeout"));
   socket.setNoDelay(true);
 }
 
@@ -553,11 +574,18 @@ server.on("upgrade", async (req, socket) => {
   }
   const ticket = consumeTerminalTicket(req.headers["x-bigfish-terminal-ticket"], origin);
   if (!ticket) {
-    socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+    socket.write("HTTP/1.1 401 Unauthorized\\r\\nConnection: close\\r\\n\\r\\n");
+    socket.destroy();
+    return;
+  }
+  const releaseSocket = reserveTerminalSocket(ticket.workspaceId);
+  if (!releaseSocket) {
+    socket.write("HTTP/1.1 429 Too Many Requests\\r\\nConnection: close\\r\\n\\r\\n");
     socket.destroy();
     return;
   }
   try { await persistState(); } catch {
+    releaseSocket();
     socket.write("HTTP/1.1 503 Service Unavailable\\r\\nConnection: close\\r\\n\\r\\n");
     socket.destroy();
     return;
@@ -565,7 +593,7 @@ server.on("upgrade", async (req, socket) => {
   const accept = createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
   socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
     accept + "\r\nSec-WebSocket-Protocol: bigfish.terminal.v1\r\n\r\n");
-  attachTerminalWebSocket(socket, ticket);
+  attachTerminalWebSocket(socket, ticket, releaseSocket);
 });
 
 await loadState();
