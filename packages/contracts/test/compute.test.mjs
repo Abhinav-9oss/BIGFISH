@@ -34,11 +34,11 @@ test("volunteer execution fails closed until an attested sandbox and sanitized t
   assert.equal(isNodeEligible(volunteer, { ...task, taskClass: "private_local" }), false);
 });
 
-test("scheduler prefers browser then native then volunteer", () => {
+test("scheduler prefers browser then native and never dispatches to volunteers", () => {
   const task = { taskClass: "public_batch", ownerId: owner, modelId: "qwen-local", allowVolunteer: true };
   assert.equal(selectComputeNode([volunteer, native, browser], task)?.id, "browser-1");
   assert.equal(selectComputeNode([volunteer, native], task)?.id, "native-1");
-  assert.equal(selectComputeNode([volunteer], task)?.id, "volunteer-1");
+  assert.equal(selectComputeNode([volunteer], task), null);
 });
 
 test("offline and undersized nodes are never selected", () => {
