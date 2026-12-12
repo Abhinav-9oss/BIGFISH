@@ -18,6 +18,7 @@ let serverOutput = "";
 
 function run(command, args) {
   return new Promise((resolve, reject) => {
+    console.log("[integration] command start:", command, args.join(" "));
     const child = spawn(command, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
@@ -32,7 +33,7 @@ function run(command, args) {
     child.once("exit", (code) => {
       clearTimeout(timeout);
       if (timedOut) reject(new Error(command + " " + args.join(" ") + " timed out after 90 seconds\\n" + stdout + "\\n" + stderr));
-      else if (code === 0) resolve({ stdout, stderr });
+      else if (code === 0) { console.log("[integration] command complete:", command, args.join(" ")); resolve({ stdout, stderr }); }
       else reject(new Error(command + " " + args.join(" ") + " failed (" + code + ")\\n" + stdout + "\\n" + stderr));
     });
   });
@@ -52,8 +53,11 @@ async function executeSql(sql, name) {
   ]);
 }
 
-function request(url, options = {}, timeoutMs = 15_000) {
-  return fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
+async function request(url, options = {}, timeoutMs = 15_000) {
+  console.log("[integration] HTTP start:", options.method ?? "GET", new URL(url).pathname);
+  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
+  console.log("[integration] HTTP complete:", options.method ?? "GET", new URL(url).pathname, response.status);
+  return response;
 }
 
 function headers(overrides = {}) {
@@ -133,6 +137,7 @@ try {
   server.stdout.on("data", (chunk) => { serverOutput += chunk; });
   server.stderr.on("data", (chunk) => { serverOutput += chunk; });
   await waitForServer();
+  console.log("[integration] Wrangler dev server ready");
 
   const noAuth = await request(`${baseUrl}/v1/worker/claim`, { method: "POST" });
   assert.equal(noAuth.status, 401, "missing worker token must be rejected");
