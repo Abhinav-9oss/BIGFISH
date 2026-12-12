@@ -499,7 +499,8 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   const scheduleActionMatch=url.pathname.match(/^\/v1\/schedules\/([^/]+)\/(pause|resume)$/);
   if (request.method === "POST" && scheduleActionMatch) {
     let session;
-    try { session=await requireSession(request,env); } catch { return json({error:"AUTH_VERIFICATION_UNAVAILABLE"},503,corsOrigin); }    if (!session) return json({error:"UNAUTHORIZED"},401,corsOrigin);
+    try { session=await requireSession(request,env); } catch { return json({error:"AUTH_VERIFICATION_UNAVAILABLE"},503,corsOrigin); }
+    if (!session) return json({error:"UNAUTHORIZED"},401,corsOrigin);
     if (session.membership.role !== "owner" && session.membership.role !== "admin") return json({error:"FORBIDDEN"},403,corsOrigin);
     const scheduleId=decodeURIComponent(scheduleActionMatch[1]);
     const status=scheduleActionMatch[2]==="pause"?"paused":"active";
@@ -748,7 +749,8 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (action === "claim") {
       try {
         const claim = await claimBrowserTask(env.DB, session.membership.workspace_id, session.membership.id);
-        return json({ claim }, 200, corsOrigin);      } catch { return json({ error: "TASK_CLAIM_FAILED" }, 503, corsOrigin); }
+        return json({ claim }, 200, corsOrigin);
+      } catch { return json({ error: "TASK_CLAIM_FAILED" }, 503, corsOrigin); }
     }
     const taskId = typeof body.taskId === "string" ? body.taskId : "";
     const leaseToken = typeof body.leaseToken === "string" ? body.leaseToken : "";
@@ -924,7 +926,9 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     try {
       if (action === "navigate") {
         let body: {url?:unknown};
-        try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+        const rawBody = await request.text();
+        if (rawBody.length > 4096) return json({ error: "REQUEST_BODY_TOO_LARGE" }, 413, corsOrigin);
+        try { body = JSON.parse(rawBody) as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
         const target = typeof body.url === "string" ? body.url.trim() : "";
         if (!target || target.length > 2048) return json({ error: "INVALID_BROWSER_URL" }, 400, corsOrigin);
         return json(await runtime.navigate(owned.runtime_session_id, target), 200, corsOrigin);
