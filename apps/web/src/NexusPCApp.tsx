@@ -216,8 +216,9 @@ export default function NexusPCApp() {
         frame.contentWindow.postMessage({ source }, "*", [channel.port2]);
       };
       timerRef.current = window.setTimeout(() => { channel.port1.postMessage({ type: "stop" }); timerRef.current = window.setTimeout(() => finish("Execution timed out after 3 seconds."), 500); }, 3000);
-      frame.src = "/nexus-executor.html";
       document.body.appendChild(frame);
+      // Attach the sandbox flags before initiating the navigation.
+      frame.src = "/nexus-executor.html";
     } catch (reason) {
       finish(reason instanceof Error ? reason.message : "Could not start isolated execution.");
     }
