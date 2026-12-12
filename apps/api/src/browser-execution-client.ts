@@ -69,12 +69,12 @@ export class HttpBrowserRuntime {
     return payload as T;
   }
 
-  async createSession(): Promise<{ sessionId: string; expiresInMs: number }> {
-    const result = await this.jsonRequest<{ sessionId?: unknown; expiresInMs?: unknown }>("v1/sessions", "POST", {});
-    if (typeof result.sessionId !== "string" || typeof result.expiresInMs !== "number") {
+  async createSession(): Promise<{ sessionId: string; expiresInMs: number; maxLifetimeMs: number }> {
+    const result = await this.jsonRequest<{ sessionId?: unknown; expiresInMs?: unknown; maxLifetimeMs?: unknown }>("v1/sessions", "POST", {});
+    if (typeof result.sessionId !== "string" || typeof result.expiresInMs !== "number" || typeof result.maxLifetimeMs !== "number") {
       throw new BrowserRuntimeError("BROWSER_RUNTIME_INVALID_SESSION", 502);
     }
-    return { sessionId: result.sessionId, expiresInMs: result.expiresInMs };
+    return { sessionId: result.sessionId, expiresInMs: result.expiresInMs, maxLifetimeMs: result.maxLifetimeMs };
   }
 
   async navigate(sessionId: string, url: string): Promise<{ status: number; snapshot: BrowserRuntimeSnapshot }> {
