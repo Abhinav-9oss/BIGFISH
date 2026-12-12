@@ -81,9 +81,10 @@ The standalone entry is `apps/web/nexus.html`, served at `/nexus.html`. It mount
 ### Repository and release status
 
 - Repository: `Abhinav-9oss/BIGFISH`.
-- Development branch: `feat/nexus-pc-standalone`.
-- Pull request: [#21 — NEXUS PC: standalone local-first browser desktop](https://github.com/Abhinav-9oss/BIGFISH/pull/21).
-- PR status at this checkpoint: open and ready for review; latest recorded CI run passed; no review submissions or inline review threads were present at the last status check.
-- Preview: `https://feat-nexus-pc-standalone.bigfish-web.pages.dev/nexus.html`.
+- Clean release branch: `release/nexus-clean-mainline-20261212`, based directly on current `main`.
+- Pull request: [#38 — NEXUS PC: standalone local-first browser desktop](https://github.com/Abhinav-9oss/BIGFISH/pull/38).
+- The earlier PR #21 carries superseded commit history and is not the release candidate. Do not merge it.
+- Fresh CI and branch-preview security verification for PR #38 must pass before review approval.
+- This branch changes only the 12-file NEXUS standalone delta; BIGFISH browser-runtime/API/migration implementation remains in `main`.
 
-This is a verified preview checkpoint, not a production release. NEXUS is not yet in a separate GitHub repository or a separate Cloudflare Pages project. Do not merge the PR, change BIGFISH production routing, or publish a production NEXUS domain without a separate release decision.
+This is a release candidate under verification, not a production release. NEXUS is not yet in a separate GitHub repository or a separate Cloudflare Pages project. Do not merge the PR, change BIGFISH production routing, or publish a production NEXUS domain without a separate release decision.
