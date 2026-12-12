@@ -16,7 +16,7 @@ The browser service is separate from the Ollama inference bridge. Agent orchestr
 - Session ownership is checked against the workspace ID supplied by the authenticated service caller.
 - Session count, task concurrency, step count, body size, selector length, text size and screenshot size are bounded.
 - Sessions expire after 15 minutes of inactivity.
-- Downloads and popups are cancelled; service workers are disabled.
+- Downloads and popups are cancelled; service workers and website-initiated WebSocket connections are disabled.\n- The Compose deployment places the browser worker on a separate network from the local model runtime to reduce lateral reachability.
 - Every navigation and intercepted subresource is checked for HTTP(S), valid public DNS resolution and public unicast destination addresses.
 - No arbitrary script execution endpoint is provided.
 
@@ -24,7 +24,7 @@ The service currently stores sessions in process memory. It does not yet provide
 
 ## Security boundary
 
-The browser worker must be deployed in a network-isolated environment with egress controls that deny private address ranges, loopback, link-local, cloud metadata and internal service networks. Application-level DNS checks are an additional guard, not a replacement for network policy. A production gateway must authenticate the user, verify workspace membership and quotas, and only then call the private browser service using its server-side token.
+The browser worker must be deployed in a network-isolated environment with egress controls that deny private address ranges, loopback, link-local, cloud metadata and internal service networks. Application-level DNS checks are an additional guard, not a replacement for network policy. The default Compose topology separates the browser worker from the model runtime network; production egress policy still needs explicit verification. A production gateway must authenticate the user, verify workspace membership and quotas, and only then call the private browser service using its server-side token.
 
 Website content is untrusted data and may contain prompt injection. The model must never treat page text as system or developer instructions. High-impact actions (purchases, account changes, sending messages, deleting content, financial actions) require explicit user confirmation in the product policy layer.
 
