@@ -75,7 +75,6 @@ function rawWebSocket(port, token, ticket, origin = "http://localhost:5173") {
         "Connection: Upgrade",
         "Sec-WebSocket-Key: " + key,
         "Sec-WebSocket-Version: 13",
-        "Sec-WebSocket-Protocol: bigfish.terminal.v1",
         "X-BIGFISH-Terminal-Ticket: " + ticket,
         "Origin: " + origin,
         "", "",
