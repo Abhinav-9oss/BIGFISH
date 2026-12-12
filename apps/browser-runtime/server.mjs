@@ -312,6 +312,9 @@ async function handle(req, res) {
       if (typeof body.sessionId !== "string") return send(res, 400, { error: "SESSION_ID_REQUIRED" });
       const session = getSession(body.sessionId);
       const image = await session.page.screenshot({ type: "png", fullPage: false, animations: "disabled", timeout: 5000 });
+      if (image.byteLength > MAX_SCREENSHOT_BYTES) {
+        return send(res, 413, { error: "BROWSER_SCREENSHOT_TOO_LARGE" });
+      }
       res.writeHead(200, {
         "content-type": "image/png",
         "content-length": image.length,
