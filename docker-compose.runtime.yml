@@ -49,6 +49,8 @@ services:
       MAX_BROWSER_CONCURRENCY: ${MAX_BROWSER_CONCURRENCY:-2}
     expose:
       - "8790"
+    networks:
+      - browser-egress
 
   cloudflared:
     image: cloudflare/cloudflared:latest
@@ -57,6 +59,13 @@ services:
     depends_on:
       - runtime
       - browser-runtime
+    networks:
+      - default
+      - browser-egress
+
+networks:
+  browser-egress:
+    driver: bridge
 
 volumes:
   ollama_data:
