@@ -1,0 +1,39 @@
+# BIGFISH Browser Execution Runtime
+
+A separate Playwright-powered browser service for BIGFISH. The first milestone provides isolated ephemeral browser sessions, public-web navigation, DOM inspection, and viewport screenshots. It does not yet execute clicks, type into forms, submit forms, download files, or persist cookies/storage.
+
+## Run locally
+
+- Node.js 20+
+- Install dependencies with `npm install` from the repository root.
+- Install Chromium with `npx playwright install --with-deps chromium`.
+- Set `BROWSER_RUNTIME_TOKEN` to a random secret of at least 32 characters.
+- Start with `npm run start --workspace @bigfish/browser-runtime`.
+
+The service listens on port 8790 by default. Every endpoint, including health, requires `Authorization: Bearer <BROWSER_RUNTIME_TOKEN>`.
+
+## API
+
+- `POST /v1/sessions` — create an isolated, ephemeral browser session.
+- `POST /v1/navigate` — navigate a session to a public HTTP(S) URL and return a bounded DOM snapshot.
+- `POST /v1/inspect` — return the current page's title, URL, headings, visible text, links, buttons, and input metadata.
+- `POST /v1/screenshot` — return a viewport PNG.
+- `DELETE /v1/sessions/{sessionId}` — close a session and discard its context.
+- `GET /health` — authenticated readiness and capacity information.
+
+JSON request bodies are capped at 64 KiB. At most four sessions can exist per process; the default is two. Sessions expire after ten minutes of inactivity, with a hard maximum of fifteen minutes. Contexts are isolated and do not persist cookies, local storage, or downloads.
+
+## Network and data safeguards
+
+- Only HTTP and HTTPS navigation is accepted.
+- Loopback, private, link-local, multicast, reserved IPv4/IPv6 ranges, and local/internal hostnames are blocked. Every browser request and redirect is checked again before it is sent.
+- Downloads are disabled and cancelled; service workers are blocked.
+- DOM snapshots never collect input values, including passwords and other form contents.
+- The service does not expose a generic proxy, arbitrary JavaScript evaluation, filesystem, shell, or CDP endpoint.
+- Use HTTPS/Tunnel between BIGFISH's control plane and this service. Do not expose port 8790 directly to the public internet.
+
+DNS checks reduce SSRF risk but cannot provide a formal network boundary against all DNS rebinding or browser/network-stack edge cases. Run the container with outbound network egress controls that deny private, loopback, link-local, and cloud metadata ranges. Treat the runtime as an untrusted browsing sandbox and keep it isolated from internal services.
+
+## Current milestone boundary
+
+This is the browser execution foundation, not complete TinyFish parity. Agent orchestration integration, explicit interaction policies, durable session checkpoints, visual reasoning, and end-to-end agent workflows remain subsequent milestones. Any future click/type/submit capability must add policy checks and tests before being enabled.
