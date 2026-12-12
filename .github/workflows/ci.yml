@@ -6,18 +6,22 @@ on:
   pull_request:
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
+      - run: PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install
+      - name: Install Chromium for browser runtime tests
+        run: npx playwright install --with-deps chromium
       - run: npm run typecheck
       - run: npm run build
       - name: Bundle Cloudflare Worker without deploying
         run: npx wrangler deploy --dry-run --outdir /tmp/bigfish-worker --config apps/api/wrangler.toml
       - run: npm run test
+      - name: Validate browser runtime syntax
+        run: node --check apps/browser-runtime/server.mjs
       - name: Validate local runtime bridge syntax
         run: node --check apps/runtime/server.mjs
       - name: Test local runtime request validation and concurrency
@@ -39,7 +43,7 @@ jobs:
           assert {"workspaces", "users", "projects", "agents", "tasks", "memories",
                   "global_chat_messages", "global_chat_reports", "usage_budgets",
                   "usage_reservations", "task_events", "agent_schedules",
-                  "agent_runtime_heartbeats"} <= tables
+                  "agent_runtime_heartbeats", "browser_sessions"} <= tables
           task_columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
           assert {"attempt_count", "max_attempts", "scheduled_at", "locked_until",
                   "worker_id", "last_error", "parent_task_id", "delegated_by_agent_id",
@@ -51,6 +55,8 @@ jobs:
           assert db.execute("PRAGMA foreign_key_check").fetchall() == []
           print(f"Validated complete D1 migration chain ({len(migrations)} files)")
           PY
+      - name: Test browser session ownership and expiry
+        run: python .github/scripts/test_browser_sessions.py
       - name: Validate isolated production Agent OS migration
         run: |
           python3 - <<'PY'
@@ -64,11 +70,15 @@ jobs:
               db.executescript((legacy / name).read_text())
           production_migration = Path("apps/api/agent-os-migrations/0001_agent_os_execution.sql")
           db.executescript(production_migration.read_text())
+          browser_session_migration = Path("apps/api/agent-os-migrations/0003_browser_sessions.sql")
+          db.executescript(browser_session_migration.read_text())
           columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
           assert {"parent_task_id", "delegated_by_agent_id", "delegation_depth",
                   "delegation_key", "schedule_id"} <= columns
           tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-          assert {"agent_schedules", "agent_runtime_heartbeats"} <= tables
+          assert {"agent_schedules", "agent_runtime_heartbeats", "browser_sessions"} <= tables
+          browser_columns = {row[1] for row in db.execute("PRAGMA table_info(browser_sessions)")}
+          assert {"runtime_session_id", "expires_at", "hard_expires_at"} <= browser_columns
           assert db.execute("PRAGMA foreign_key_check").fetchall() == []
           print("Validated isolated production migration against the existing BIGFISH baseline")
           PY
