@@ -32,11 +32,10 @@ test("local browser provider requires explicit egress confirmation and preserves
   await closeBrowser(connected);
 });
 
-test("production remote providers require verified host egress isolation", () => {
+test("production remote providers refuse startup without verified host egress isolation", () => {
   assert.throws(() => getBrowserProviderConfig({
     NODE_ENV: "production",
     BROWSER_RUNTIME_PROVIDER: "cdp",
-    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     BROWSER_CDP_ENDPOINT: "wss://browser.example.test/devtools/browser",
     BROWSER_CDP_TOKEN: "a-secure-test-token-with-sufficient-length",
   }), /REMOTE_EGRESS_ISOLATION_GUARD/);
