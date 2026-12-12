@@ -23,7 +23,7 @@ The browser does not persist authentication tokens, passwords, task prompts, mod
 5. On the next BIGFISH visit, if auto-resume was enabled, the browser reloads the saved runtime preference and loads the local model.
 6. The browser runtime polls the durable queue and claims the recovered task when its lease is available.
 
-A browser cannot guarantee that asynchronous cleanup runs during power loss. Correctness therefore relies on D1 lease expiry and idempotent task recovery, not on a shutdown callback.
+A browser cannot guarantee that asynchronous cleanup runs during power loss. Correctness therefore relies on D1 lease expiry and idempotent task recovery, not on a shutdown callback. Recovery is currently task-level: an interrupted generation is retried from the beginning of that task after the lease expires. It does not restore the model internal KV cache or continue at the exact token/instruction inside a generation. Fine-grained step checkpoints require tasks to be split into independently persisted steps.
 
 ## User controls
 
