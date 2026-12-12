@@ -38,3 +38,8 @@ export async function createBrowserSessionForClaim({ expectedClaim, claimRef, ru
   }
   return sessionId;
 }
+
+/** True only while the same task still owns the runtime. */
+export function isCurrentTaskClaim({ expectedClaim, claimRef, runningRef }) {
+  return claimRef.current === expectedClaim && runningRef.current === true;
+}
