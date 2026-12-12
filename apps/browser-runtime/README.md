@@ -21,18 +21,18 @@ The service listens on port 8790 by default. Every endpoint, including health, r
 - `DELETE /v1/sessions/{sessionId}` — close a session and discard its context.
 - `GET /health` — authenticated readiness and capacity information.
 
-JSON request bodies are capped at 64 KiB. At most four sessions can exist per process; the default is two. Sessions expire after ten minutes of inactivity, with a hard maximum of fifteen minutes. Contexts are isolated and do not persist cookies, local storage, or downloads.
+JSON request bodies are capped at 64 KiB. At most four sessions can exist per process; the default is two. Capacity is reserved before asynchronous context creation so concurrent requests cannot exceed the limit. Sessions expire after ten minutes of inactivity and have a hard absolute lifetime of fifteen minutes; activity cannot extend the hard limit. Contexts are isolated and do not persist cookies, local storage, or downloads.
 
 ## Network and data safeguards
 
 - Only HTTP and HTTPS navigation is accepted.
 - Loopback, private, link-local, multicast, reserved IPv4/IPv6 ranges, and local/internal hostnames are blocked. Every browser request and redirect is checked again before it is sent.
 - Downloads are disabled and cancelled; service workers are blocked.
-- DOM snapshots never collect input values, including passwords and other form contents.
+- DOM snapshots never collect input values, including passwords and other form contents. Snapshot metadata and total response size are bounded, and inspection has a five-second deadline.
 - The service does not expose a generic proxy, arbitrary JavaScript evaluation, filesystem, shell, or CDP endpoint.
 - Use HTTPS/Tunnel between BIGFISH's control plane and this service. Do not expose port 8790 directly to the public internet.
 
-DNS checks reduce SSRF risk but cannot provide a formal network boundary against all DNS rebinding or browser/network-stack edge cases. Run the container with outbound network egress controls that deny private, loopback, link-local, and cloud metadata ranges. Treat the runtime as an untrusted browsing sandbox and keep it isolated from internal services.
+DNS checks reduce SSRF risk but cannot provide a formal network boundary against all DNS rebinding or browser/network-stack edge cases. Run as the non-root `pwuser` account with Chromium sandboxing enabled (never add `--no-sandbox`). Use the Playwright-recommended seccomp profile and `--ipc=host` when running the container, plus outbound egress controls that deny private, loopback, link-local, and cloud metadata ranges. Treat the runtime as an untrusted browsing sandbox and keep it isolated from internal services.
 
 ## Current milestone boundary
 
