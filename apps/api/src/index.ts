@@ -297,7 +297,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (!env.LOCAL_RUNTIME_URL || !env.LOCAL_RUNTIME_TOKEN) {
       return json({ error: "TERMINAL_RUNTIME_NOT_CONFIGURED" }, 503, corsOrigin);
     }
-    const runtimeUrl = env.LOCAL_RUNTIME_URL.replace(/\\/+$/, "");
+    const runtimeUrl = env.LOCAL_RUNTIME_URL.replace(/\/+$/, "");
     const headers = {
       Authorization: "Bearer " + env.LOCAL_RUNTIME_TOKEN,
       Accept: "application/json",
