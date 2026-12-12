@@ -42,7 +42,8 @@ export async function handleShadowEnvironmentRequest(request:Request,db:D1Databa
   let body:Record<string,unknown>;try{const raw=await request.text();if(byteLength(raw)>56*1024)return respond({error:"CHECKPOINT_REQUEST_TOO_LARGE"},413,origin);const p:unknown=JSON.parse(raw);if(!p||typeof p!=="object"||Array.isArray(p))return respond({error:"INVALID_JSON"},400,origin);body=p as Record<string,unknown>;}catch{return respond({error:"INVALID_JSON"},400,origin);}
   if(!isCheckpointAdapterType(body.adapterType)||!isValidSemver(body.adapterVersion))return respond({error:"INVALID_CHECKPOINT_ADAPTER"},400,origin);
   if(typeof body.idempotencyKey!=="string"||!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{7,119}$/.test(body.idempotencyKey))return respond({error:"INVALID_IDEMPOTENCY_KEY"},400,origin);
-  if(!Number.isSafeInteger(body.expectedLatestSequence)||(body.expectedLatestSequence as number)<0)return respond({error:"INVALID_EXPECTED_SEQUENCE"},400,origin);\n  const expectedLatestSequence=body.expectedLatestSequence as number;
+  if(!Number.isSafeInteger(body.expectedLatestSequence)||(body.expectedLatestSequence as number)<0)return respond({error:"INVALID_EXPECTED_SEQUENCE"},400,origin);
+  const expectedLatestSequence=body.expectedLatestSequence as number;
   const taskId=body.taskId??null,stepId=body.stepId??null;
   if((taskId!==null&&!isValidCheckpointId(taskId))||(stepId!==null&&!isValidCheckpointId(stepId)))return respond({error:"INVALID_TASK_OR_STEP_ID"},400,origin);
   const compatibility=validateCompatibility(body.compatibility??{});if(!compatibility)return respond({error:"INVALID_COMPATIBILITY_METADATA"},400,origin);
