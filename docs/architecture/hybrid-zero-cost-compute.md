@@ -213,7 +213,8 @@ Still not complete:
 - Volunteer execution is deliberately hard-disabled in the shared scheduler. Registration/consent records are not proof of isolation; no volunteer task-offer transport or independently attested sandbox is shipped. Do not enable community execution.
 - End-to-end multi-node lease/recovery tests against a live authenticated D1 environment remain outstanding.
 - The API CORS fix is in the feature branch but has not been deployed to the production Worker; the Pages preview alone does not prove browser-to-API connectivity.
-- PWA installation, WebGPU/WASM inference, checkpoint recovery and real hardware resource behavior still need testing on the user's actual Chromebook.
+- The Agent OS page now includes an on-device diagnostic panel for secure context, WebGPU adapter, WASM, IndexedDB writes, service worker, API connectivity, device-memory reporting and PWA display mode. It must still be run on the user's actual Chromebook.
+- Sustained inference speed, thermal behavior, battery use, checkpoint recovery and real model loading still need testing on Chromebook hardware.
 - Resource quotas currently cover task starts and native model limits; browser inference memory/time budgets, UI quota controls, free-tier exhaustion and broader multi-node load testing remain outstanding.
 
 Do not mark all roadmap phases complete until these items pass the acceptance criteria above.
