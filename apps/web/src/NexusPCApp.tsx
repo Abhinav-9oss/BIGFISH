@@ -213,7 +213,7 @@ export default function NexusPCApp() {
         if (finished || !frame.contentWindow) return;
         frame.contentWindow.postMessage({ source }, "*", [channel.port2]);
       };
-      timerRef.current = window.setTimeout(() => finish("Execution timed out after 3 seconds."), 3000);
+      timerRef.current = window.setTimeout(() => { channel.port1.postMessage({ type: "stop" }); timerRef.current = window.setTimeout(() => finish("Execution timed out after 3 seconds."), 500); }, 3000);
       frame.src = "/nexus-executor.html";
       document.body.appendChild(frame);
     } catch (reason) {
