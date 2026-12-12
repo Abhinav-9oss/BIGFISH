@@ -102,6 +102,32 @@ def main() -> None:
     assert reclaimed["request_hash"] == "b" * 64
     assert reclaimed["status"] == "pending"
 
+    # A stale worker cannot complete a reservation after an expired key is reclaimed.
+    db.execute("UPDATE idempotency_records SET expires_at='2000-01-01T00:00:00Z' WHERE id='idem-reclaimed'")
+    db.execute(
+        """INSERT INTO idempotency_records
+           (id,workspace_id,idempotency_key,request_hash,status,expires_at)
+           VALUES ('idem-current','ws-a','request-1',?,'pending','2999-01-01T00:00:00Z')
+           ON CONFLICT(workspace_id,idempotency_key) DO UPDATE SET
+             id=excluded.id, request_hash=excluded.request_hash,
+             response_json=NULL, status='pending',
+             created_at=excluded.created_at, expires_at=excluded.expires_at
+           WHERE idempotency_records.expires_at <= strftime('%Y-%m-%dT%H:%M:%fZ','now')""",
+        ("c" * 64,),
+    )
+    stale_completion = db.execute(
+        """UPDATE idempotency_records SET status='completed',response_json='{"stale":true}'
+           WHERE workspace_id='ws-a' AND idempotency_key='request-1'
+             AND id='idem-reclaimed' AND status='pending'"""
+    )
+    assert stale_completion.rowcount == 0, "A stale reservation must not complete a newer reservation"
+    current_completion = db.execute(
+        """UPDATE idempotency_records SET status='completed',response_json='{"current":true}'
+           WHERE workspace_id='ws-a' AND idempotency_key='request-1'
+             AND id='idem-current' AND status='pending'"""
+    )
+    assert current_completion.rowcount == 1
+
     # Validate bounded outbox claiming, lease exclusion, acknowledgement and retry/dead-letter behavior.
     payload = json.dumps({"taskId": "task-1", "status": "queued"})
     db.execute(
@@ -148,6 +174,31 @@ def main() -> None:
            WHERE id='event-1' AND claim_token='claim-a' AND published_at IS NULL"""
     )
     assert db.execute("SELECT published_at FROM outbox_events WHERE id='event-1'").fetchone()[0]
+
+    # An expired final-attempt lease must transition to dead-letter, not remain invisible.
+    db.execute(
+        """INSERT INTO outbox_events
+           (id,workspace_id,event_type,event_version,aggregate_type,aggregate_id,payload_json,
+            attempt_count,claim_token,claimed_until)
+           VALUES ('event-final','ws-a','task.failed',1,'task','task-final',?,10,
+                   'expired-final-claim','2000-01-01T00:00:00Z')""",
+        (payload,),
+    )
+    db.execute(
+        """UPDATE outbox_events
+           SET dead_lettered_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+               claim_token=NULL,claimed_until=NULL,next_attempt_at=NULL,
+               last_error_code='LEASE_EXPIRED_MAX_ATTEMPTS'
+           WHERE published_at IS NULL AND dead_lettered_at IS NULL
+             AND attempt_count >= 10 AND claimed_until IS NOT NULL
+             AND claimed_until <= strftime('%Y-%m-%dT%H:%M:%fZ','now')"""
+    )
+    final_event = db.execute(
+        "SELECT dead_lettered_at,claim_token,last_error_code FROM outbox_events WHERE id='event-final'"
+    ).fetchone()
+    assert final_event["dead_lettered_at"] is not None
+    assert final_event["claim_token"] is None
+    assert final_event["last_error_code"] == "LEASE_EXPIRED_MAX_ATTEMPTS"
 
     # A domain write and its outbox event must roll back together on failure.
     db.commit()
