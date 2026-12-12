@@ -88,7 +88,8 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
     assert.equal(navigationBody.snapshot.title, "BIGFISH Fixture");
     assert.ok(navigationBody.snapshot.headings.some((heading) => heading.text === "Browser runtime test page"));
     assert.ok(navigationBody.snapshot.links.some((link) => link.text === "Next page"));
-    assert.ok(navigationBody.snapshot.inputs.some((input) => input.type === "password"));\n    assert.equal(navigationBody.snapshot.text.includes("hidden page instruction"), false);
+    assert.ok(navigationBody.snapshot.inputs.some((input) => input.type === "password"));
+    assert.equal(navigationBody.snapshot.text.includes("hidden page instruction"), false);
     assert.equal(JSON.stringify(navigationBody.snapshot).includes("never-expose-this-value"), false);
 
     const localHostname = await post("/v1/navigate", { sessionId, url: "http://service.local/" });
