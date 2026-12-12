@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connectBrowser, getBrowserProviderConfig } from "./browser-provider.mjs";
+import { closeBrowser, connectBrowser, getBrowserProviderConfig } from "./browser-provider.mjs";
 
 test("local browser provider remains the default and preserves sandboxing", async () => {
   const config = getBrowserProviderConfig({ NODE_ENV: "production" });
@@ -8,12 +8,18 @@ test("local browser provider remains the default and preserves sandboxing", asyn
   assert.equal(config.remote, false);
   assert.equal(config.maxSessionLifetimeMs, 900_000);
   let launchOptions;
-  const browser = { local: true };
+  const browser = { local: true, close: async () => {}, on: () => {} };
   const connected = await connectBrowser({
     launch: async (options) => { launchOptions = options; return browser; },
   }, { NODE_ENV: "production" });
   assert.equal(connected, browser);
   assert.equal(launchOptions.chromiumSandbox, true);
+  assert.equal(new URL(launchOptions.proxy.server).hostname, "127.0.0.1");
+  assert.equal(launchOptions.proxy.bypass, "");
+  assert.ok(launchOptions.args.includes("--disable-quic"));
+  assert.ok(launchOptions.args.includes("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
+  assert.ok(launchOptions.args.includes("--proxy-bypass-list=<-loopback>"));
+  await closeBrowser(connected);
 });
 
 test("generic remote CDP requires WSS and authenticated production configuration", () => {
