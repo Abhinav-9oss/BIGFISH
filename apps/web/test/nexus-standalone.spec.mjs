@@ -80,6 +80,28 @@ console.log("NETWORK_" + network);`;
   await expect(page.locator(".nx-output")).toContainText("NETWORK_BLOCKED");
 });
 
+test("JavaScript execution cannot spawn detached nested workers", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await page.getByRole("textbox", { name: "Code editor" }).fill(`
+    console.log("NESTED_WORKER_API_" + typeof Worker);
+    console.log("NESTED_SHARED_WORKER_API_" + typeof SharedWorker);
+    try {
+      new Worker(URL.createObjectURL(new Blob(["while (true) {}"])));
+      console.log("NESTED_WORKER_STARTED_UNEXPECTEDLY");
+    } catch {
+      console.log("NESTED_WORKER_CREATION_BLOCKED");
+    }
+  `);
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  const output = page.locator(".nx-output");
+  await expect(output).toContainText("NESTED_WORKER_API_undefined", { timeout: 7000 });
+  await expect(output).toContainText("NESTED_SHARED_WORKER_API_undefined");
+  await expect(output).toContainText("NESTED_WORKER_CREATION_BLOCKED");
+  await expect(output).not.toContainText("NESTED_WORKER_STARTED_UNEXPECTEDLY");
+});
+
 test("Code Studio stops an infinite loop after its execution time limit", async ({ page }) => {
   await page.goto("/nexus.html");
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
