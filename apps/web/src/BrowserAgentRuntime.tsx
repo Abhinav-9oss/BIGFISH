@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Cpu, LoaderCircle, Play, ShieldCheck, Square } from "lucide-react";
+import { takeTaskClaim } from "./task-claim-lifecycle.mjs";
 
 type DeviceMode = "webgpu" | "wasm";
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
@@ -123,7 +124,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   }, [apiPost]);
 
   const failCurrentTask = useCallback(async (code: string) => {
-    const claim = claimRef.current;
+    const claim = takeTaskClaim(claimRef);
     if (!claim) {
       await closeBrowserSession();
       return;
@@ -140,7 +141,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   }, [apiPost, closeBrowserSession]);
 
   const completeCurrentTask = useCallback(async (raw: string) => {
-    const claim = claimRef.current;
+    const claim = takeTaskClaim(claimRef);
     if (!claim) {
       await closeBrowserSession();
       return;
@@ -319,11 +320,13 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     runningRef.current = false;
     setRunning(false);
     stopHeartbeat();
-    await failCurrentTask("BROWSER_RUNTIME_STOPPED");
+    // Stop local inference before releasing the task lease. Any late worker
+    // message is ignored because failCurrentTask atomically consumes the claim.
     workerRef.current?.terminate();
     workerRef.current = null;
     setReady(false);
     setLoading(false);
+    await failCurrentTask("BROWSER_RUNTIME_STOPPED");
     setStatus("Browser runtime stopped");
   };
 
