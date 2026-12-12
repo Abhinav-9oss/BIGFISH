@@ -6,7 +6,8 @@ CREATE TABLE IF NOT EXISTS browser_sessions (
   runtime_session_id TEXT NOT NULL UNIQUE,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   last_used_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-  expires_at TEXT NOT NULL
+  expires_at TEXT NOT NULL,
+  hard_expires_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_browser_sessions_owner_expiry
   ON browser_sessions(workspace_id, user_id, expires_at);
