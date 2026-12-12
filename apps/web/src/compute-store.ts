@@ -1,3 +1,4 @@
+import { BrowserCheckpointAdapter } from "@bigfish/checkpoint-sdk";
 export type CheckpointPhase = "claimed" | "result_ready";
 
 export interface ExecutionCheckpoint {
@@ -12,6 +13,8 @@ export interface ExecutionCheckpoint {
 const DATABASE = "bigfish-compute";
 const STORE = "execution-checkpoints";
 const VERSION = 1;
+const browserCheckpointAdapter = new BrowserCheckpointAdapter();
+const browserManifest = { schemaVersion: 1 as const, engineVersion: "1.1.0", adapterType: "browser" as const, adapterVersion: "1.0.0", taskId: null, stepId: null, sequence: 0, parentCheckpointId: null, createdAt: new Date(0).toISOString(), compatibility: {}, payloadSha256: "" };
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -58,7 +61,9 @@ export async function saveExecutionCheckpoint(
   checkpoint: Omit<ExecutionCheckpoint, "savedAt">,
 ): Promise<void> {
   await transact<void>("readwrite", (store, resolve, reject) => {
-    const request = store.put({ ...checkpoint, savedAt: Date.now() });
+    const savedAt = Date.now();
+    const portable = browserCheckpointAdapter.capture({ taskId: checkpoint.taskId, title: checkpoint.title, phase: checkpoint.phase, ...(checkpoint.result ? { result: checkpoint.result } : {}), savedAt });
+    const request = store.put({ ...checkpoint, savedAt, portable });
     request.onsuccess = () => resolve();
     request.onerror = () => reject(request.error);
   });
@@ -68,8 +73,12 @@ export async function getExecutionCheckpoint(): Promise<ExecutionCheckpoint | nu
   return transact<ExecutionCheckpoint | null>("readonly", (store, resolve, reject) => {
     const request = store.getAll();
     request.onsuccess = () => {
-      const entries = request.result as ExecutionCheckpoint[];
-      resolve(entries.sort((a, b) => b.savedAt - a.savedAt)[0] ?? null);
+      const entries = request.result as Array<ExecutionCheckpoint & { portable?: unknown }>;
+      const latest = entries.sort((a, b) => b.savedAt - a.savedAt)[0];
+      if (!latest) { resolve(null); return; }
+      if (!latest.portable) { resolve(latest); return; }
+      const restored = browserCheckpointAdapter.restore(latest.portable, { manifest: browserManifest });
+      resolve({ ...latest, taskId: restored.taskId, title: restored.title, phase: restored.phase, ...(restored.result ? { result: restored.result } : {}) });
     };
     request.onerror = () => reject(request.error);
   });
