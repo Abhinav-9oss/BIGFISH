@@ -1,0 +1,282 @@
+import http from "node:http";
+import { randomUUID } from "node:crypto";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
+import { chromium } from "playwright";
+
+const PORT = Number(process.env.PORT || 8790);
+const TOKEN = process.env.BROWSER_RUNTIME_TOKEN || "";
+const MAX_BODY_BYTES = 64 * 1024;
+const MAX_SESSIONS = Math.max(1, Math.min(4, Number(process.env.BROWSER_MAX_SESSIONS || 2)));
+const SESSION_TTL_MS = Math.max(60_000, Math.min(15 * 60_000, Number(process.env.BROWSER_SESSION_TTL_MS || 600_000)));
+const NAVIGATION_TIMEOUT_MS = 15_000;
+const MAX_TEXT_CHARS = 24_000;
+const sessions = new Map();
+let browser;
+
+if (TOKEN.length < 32) {
+  console.error("BROWSER_RUNTIME_TOKEN must contain at least 32 characters.");
+  process.exit(1);
+}
+
+function send(res, status, body) {
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+  });
+  res.end(JSON.stringify(body));
+}
+
+function authorized(req) {
+  const header = req.headers.authorization || "";
+  const supplied = header.startsWith("Bearer ") ? header.slice(7) : "";
+  if (supplied.length !== TOKEN.length) return false;
+  return Buffer.from(supplied).length === Buffer.from(TOKEN).length
+    && (awaitlessEqual(supplied, TOKEN));
+}
+
+function awaitlessEqual(a, b) {
+  // Compare fixed-length UTF-8 buffers without leaking an early character mismatch.
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i += 1) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return mismatch === 0;
+}
+
+async function readJson(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) throw Object.assign(new Error("BODY_TOO_LARGE"), { status: 413 });
+    chunks.push(chunk);
+  }
+  if (size === 0) return {};
+  try {
+    const value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
+    return value;
+  } catch {
+    throw Object.assign(new Error("INVALID_JSON"), { status: 400 });
+  }
+}
+
+function privateIpv4(address) {
+  const p = address.split(".").map(Number);
+  if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = p;
+  return a === 0 || a === 10 || a === 127 || a >= 224
+    || (a === 169 && b === 254)
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168)
+    || (a === 100 && b >= 64 && b <= 127)
+    || (a === 198 && (b === 18 || b === 19));
+}
+
+function privateIpv6(address) {
+  const value = address.toLowerCase().split("%")[0];
+  if (value === "::" || value === "::1" || value.startsWith("fc") || value.startsWith("fd")
+      || value.startsWith("fe8") || value.startsWith("fe9") || value.startsWith("fea")
+      || value.startsWith("feb") || value.startsWith("ff")) return true;
+  const mapped = value.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  return mapped ? privateIpv4(mapped[1]) : false;
+}
+
+function isPrivateAddress(address) {
+  const version = isIP(address);
+  return version === 4 ? privateIpv4(address) : version === 6 ? privateIpv6(address) : true;
+}
+
+async function assertPublicHttpUrl(raw) {
+  let url;
+  try { url = new URL(raw); } catch { throw Object.assign(new Error("INVALID_URL"), { status: 400 }); }
+  if (!["http:", "https:"].includes(url.protocol)) {
+    throw Object.assign(new Error("UNSUPPORTED_URL_SCHEME"), { status: 400 });
+  }
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")
+      || host.endsWith(".internal") || host === "metadata.google.internal") {
+    throw Object.assign(new Error("PRIVATE_NETWORK_TARGET_BLOCKED"), { status: 403 });
+  }
+  const literalVersion = isIP(host);
+  if (literalVersion) {
+    if (isPrivateAddress(host)) throw Object.assign(new Error("PRIVATE_NETWORK_TARGET_BLOCKED"), { status: 403 });
+    return url;
+  }
+  let addresses;
+  try { addresses = await lookup(host, { all: true, verbatim: true }); }
+  catch { throw Object.assign(new Error("HOST_RESOLUTION_FAILED"), { status: 400 }); }
+  if (!addresses.length || addresses.some((entry) => isPrivateAddress(entry.address))) {
+    throw Object.assign(new Error("PRIVATE_NETWORK_TARGET_BLOCKED"), { status: 403 });
+  }
+  return url;
+}
+
+async function installRequestGuard(context) {
+  await context.route("**/*", async (route) => {
+    try {
+      await assertPublicHttpUrl(route.request().url());
+      await route.continue();
+    } catch {
+      await route.abort("blockedbyclient");
+    }
+  });
+  context.on("page", (page) => {
+    page.on("download", (download) => { void download.cancel().catch(() => {}); });
+  });
+}
+
+function getSession(id) {
+  const session = sessions.get(id);
+  if (!session) throw Object.assign(new Error("SESSION_NOT_FOUND"), { status: 404 });
+  if (session.expiresAt <= Date.now()) {
+    void closeSession(id);
+    throw Object.assign(new Error("SESSION_EXPIRED"), { status: 410 });
+  }
+  session.expiresAt = Date.now() + SESSION_TTL_MS;
+  return session;
+}
+
+async function createSession() {
+  if (sessions.size >= MAX_SESSIONS) throw Object.assign(new Error("SESSION_CAPACITY_REACHED"), { status: 429 });
+  const context = await browser.newContext({
+    acceptDownloads: false,
+    javaScriptEnabled: true,
+    serviceWorkers: "block",
+    viewport: { width: 1280, height: 800 },
+  });
+  await installRequestGuard(context);
+  const page = await context.newPage();
+  const id = randomUUID();
+  sessions.set(id, { id, context, page, createdAt: Date.now(), expiresAt: Date.now() + SESSION_TTL_MS });
+  return { sessionId: id, expiresInMs: SESSION_TTL_MS };
+}
+
+async function closeSession(id) {
+  const session = sessions.get(id);
+  if (!session) return false;
+  sessions.delete(id);
+  await session.context.close().catch(() => {});
+  return true;
+}
+
+async function inspectPage(page) {
+  return page.evaluate((maxText) => {
+    const visible = (element) => {
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none" && style.visibility !== "hidden"
+        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
+    };
+    const text = (element) => (element.innerText || element.textContent || "").trim().replace(/\s+/g, " ");
+    const links = Array.from(document.querySelectorAll("a[href]")).filter(visible).slice(0, 100).map((a) => ({
+      text: text(a).slice(0, 300),
+      href: a.href,
+      ariaLabel: a.getAttribute("aria-label") || "",
+    }));
+    const buttons = Array.from(document.querySelectorAll("button,[role=button],input[type=button],input[type=submit]"))
+      .filter(visible).slice(0, 80).map((button) => ({
+        text: text(button).slice(0, 200),
+        ariaLabel: button.getAttribute("aria-label") || "",
+        disabled: Boolean(button.disabled),
+        type: button.getAttribute("type") || "",
+      }));
+    const inputs = Array.from(document.querySelectorAll("input,textarea,select")).filter(visible).slice(0, 80).map((input) => ({
+      tag: input.tagName.toLowerCase(),
+      type: input.getAttribute("type") || "",
+      name: input.getAttribute("name") || "",
+      placeholder: input.getAttribute("placeholder") || "",
+      ariaLabel: input.getAttribute("aria-label") || "",
+      disabled: Boolean(input.disabled),
+      // Values are deliberately never collected.
+    }));
+    const headings = Array.from(document.querySelectorAll("h1,h2,h3")).filter(visible).slice(0, 60).map((h) => ({
+      level: Number(h.tagName.slice(1)),
+      text: text(h).slice(0, 300),
+    }));
+    const bodyText = document.body ? text(document.body).slice(0, maxText) : "";
+    return { title: document.title.slice(0, 300), url: location.href, headings, text: bodyText, links, buttons, inputs };
+  }, MAX_TEXT_CHARS);
+}
+
+async function handle(req, res) {
+  if (!authorized(req)) return send(res, 401, { error: "UNAUTHORIZED" });
+  const url = new URL(req.url || "/", "http://runtime.local");
+  if (req.method === "GET" && url.pathname === "/health") {
+    return send(res, 200, { ready: Boolean(browser?.isConnected()), sessions: sessions.size, maxSessions: MAX_SESSIONS });
+  }
+  try {
+    if (req.method === "POST" && url.pathname === "/v1/sessions") {
+      const result = await createSession();
+      return send(res, 201, result);
+    }
+    if (req.method === "POST" && url.pathname === "/v1/navigate") {
+      const body = await readJson(req);
+      if (typeof body.sessionId !== "string" || typeof body.url !== "string") {
+        return send(res, 400, { error: "SESSION_AND_URL_REQUIRED" });
+      }
+      const target = await assertPublicHttpUrl(body.url);
+      const session = getSession(body.sessionId);
+      const response = await session.page.goto(target.href, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
+      if (!response && !session.page.url().startsWith("http")) throw Object.assign(new Error("NAVIGATION_BLOCKED"), { status: 403 });
+      return send(res, 200, { status: response?.status() ?? 200, snapshot: await inspectPage(session.page) });
+    }
+    if (req.method === "POST" && url.pathname === "/v1/inspect") {
+      const body = await readJson(req);
+      if (typeof body.sessionId !== "string") return send(res, 400, { error: "SESSION_ID_REQUIRED" });
+      const session = getSession(body.sessionId);
+      return send(res, 200, { snapshot: await inspectPage(session.page) });
+    }
+    if (req.method === "POST" && url.pathname === "/v1/screenshot") {
+      const body = await readJson(req);
+      if (typeof body.sessionId !== "string") return send(res, 400, { error: "SESSION_ID_REQUIRED" });
+      const session = getSession(body.sessionId);
+      const image = await session.page.screenshot({ type: "png", fullPage: false, animations: "disabled", timeout: 5000 });
+      res.writeHead(200, {
+        "content-type": "image/png",
+        "content-length": image.length,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      });
+      return res.end(image);
+    }
+    if (req.method === "DELETE" && url.pathname.startsWith("/v1/sessions/")) {
+      const id = decodeURIComponent(url.pathname.slice("/v1/sessions/".length));
+      if (!id || id.includes("/")) return send(res, 400, { error: "INVALID_SESSION_ID" });
+      const closed = await closeSession(id);
+      return send(res, closed ? 200 : 404, { closed });
+    }
+    return send(res, 404, { error: "NOT_FOUND" });
+  } catch (error) {
+    const status = Number(error?.status) || (error?.name === "TimeoutError" ? 504 : 502);
+    return send(res, status, { error: error?.message || "BROWSER_RUNTIME_FAILED" });
+  }
+}
+
+const server = http.createServer((req, res) => { void handle(req, res); });
+const cleanup = setInterval(() => {
+  const now = Date.now();
+  for (const [id, session] of sessions) if (session.expiresAt <= now) void closeSession(id);
+}, 30_000);
+cleanup.unref();
+
+async function start() {
+  browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(JSON.stringify({ event: "bigfish.browser_runtime.started", port: PORT, maxSessions: MAX_SESSIONS }));
+  });
+}
+start().catch((error) => {
+  console.error("BROWSER_RUNTIME_START_FAILED", error?.message || "unknown");
+  process.exit(1);
+});
+
+async function shutdown() {
+  clearInterval(cleanup);
+  for (const id of [...sessions.keys()]) await closeSession(id);
+  await new Promise((resolve) => server.close(() => resolve()));
+  await browser?.close().catch(() => {});
+}
+process.on("SIGTERM", () => { void shutdown().finally(() => process.exit(0)); });
+process.on("SIGINT", () => { void shutdown().finally(() => process.exit(0)); });
