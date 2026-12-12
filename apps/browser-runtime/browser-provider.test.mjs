@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { closeBrowser, connectBrowser, getBrowserProviderConfig } from "./browser-provider.mjs";
 
-test("production local browser refuses startup without host egress isolation confirmation", () => {
+test("production local browser refuses startup without host egress isolation confirmation", async () => {
   assert.throws(() => getBrowserProviderConfig({ NODE_ENV: "production" }), /EGRESS_ISOLATION_GUARD/);
-  assert.throws(() => connectBrowser({ launch: async () => { throw new Error("must not launch"); } }, {
+  await assert.rejects(connectBrowser({ launch: async () => { throw new Error("must not launch"); } }, {
     NODE_ENV: "production",
   }), /EGRESS_ISOLATION_GUARD/);
 });
