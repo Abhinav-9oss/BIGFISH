@@ -942,12 +942,14 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
 
     try {
       if (action === "navigate") {
-        let body: {url?:unknown};
         const contentLength = Number(request.headers.get("content-length") || 0);
         if (contentLength > 4096) return json({ error: "REQUEST_BODY_TOO_LARGE" }, 413, corsOrigin);
         const rawBody = await request.text();
         if (rawBody.length > 4096) return json({ error: "REQUEST_BODY_TOO_LARGE" }, 413, corsOrigin);
-        try { body = JSON.parse(rawBody) as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+        let parsed: unknown;
+        try { parsed = JSON.parse(rawBody); } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "INVALID_JSON" }, 400, corsOrigin);
+        const body = parsed as {url?: unknown};
         const target = typeof body.url === "string" ? body.url.trim() : "";
         if (!target || target.length > 2048) return json({ error: "INVALID_BROWSER_URL" }, 400, corsOrigin);
         return json(await runtime.navigate(owned.runtime_session_id, target), 200, corsOrigin);
