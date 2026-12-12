@@ -25,12 +25,13 @@ test("private tasks only select an owner-controlled node", () => {
   assert.equal(selectComputeNode([volunteer, native, browser], task)?.id, "browser-1");
 });
 
-test("volunteer nodes require task opt-in, contributor consent and verified sandbox", () => {
+test("volunteer execution fails closed until an attested sandbox and sanitized task transport ship", () => {
   const task = { taskClass: "volunteer_safe", ownerId: owner, modelId: "qwen-local", allowVolunteer: true };
-  assert.equal(isNodeEligible(volunteer, task), true);
+  assert.equal(isNodeEligible(volunteer, task), false);
   assert.equal(isNodeEligible({ ...volunteer, volunteerConsent: false }, task), false);
   assert.equal(isNodeEligible({ ...volunteer, sandboxVerified: false }, task), false);
   assert.equal(isNodeEligible(volunteer, { ...task, allowVolunteer: false }), false);
+  assert.equal(isNodeEligible(volunteer, { ...task, taskClass: "private_local" }), false);
 });
 
 test("scheduler prefers browser then native then volunteer", () => {
