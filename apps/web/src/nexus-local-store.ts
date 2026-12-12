@@ -55,10 +55,13 @@ export async function putFile(file: NexusFile): Promise<void> {
       all.onsuccess = () => {
         const current = all.result as NexusFile[];
         const existing = current.find(item => item.path === file.path);
+        const collision = current.find(item => item.path !== file.path &&
+          (item.path.startsWith(file.path + "/") || file.path.startsWith(item.path + "/")));
         const total = current.reduce((sum, item) => sum + new TextEncoder().encode(item.content).byteLength, 0)
           - (existing ? new TextEncoder().encode(existing.content).byteLength : 0)
           + new TextEncoder().encode(file.content).byteLength;
-        if (!existing && current.length >= 500) failure = new Error("A workspace cannot contain more than 500 files.");
+        if (collision) failure = new Error("File and folder names cannot collide.");
+        else if (!existing && current.length >= 500) failure = new Error("A workspace cannot contain more than 500 files.");
         else if (total > 5_000_000) failure = new Error("Workspace content cannot exceed 5 MB.");
         if (failure) { tx.abort(); return; }
         store.put(file);
@@ -154,6 +157,7 @@ export function validateBackup(value: unknown): NexusFile[] {
     const segments = path.split("/");
     if (!path || path.length > 240 || segments.length > 8 || segments.some(part => !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(part)) || path.startsWith("/") || path.includes("..")) throw new Error("Backup contains an unsafe file path.");
     if (seen.has(path)) throw new Error("Backup contains duplicate file paths.");
+    if ([...seen].some(existing => existing.startsWith(path + "/") || path.startsWith(existing + "/"))) throw new Error("Backup contains file and folder path collisions.");
     if (content === null || content.length > 250000) throw new Error("A backup file is too large or has invalid content.");
     seen.add(path); total += new TextEncoder().encode(content).byteLength;
     return { path, content, updatedAt: typeof file.updatedAt === "number" ? file.updatedAt : Date.now() };
