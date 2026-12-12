@@ -8,9 +8,20 @@ import { fileURLToPath } from "node:url";
 
 test("Playwright runtime authenticates, isolates sessions, inspects pages and blocks private targets", async () => {
   const token = "test-browser-runtime-token-with-more-than-32-characters";
-  const fixture = createServer((_req, res) => {
+  let postRequests = 0;
+  const fixture = createServer((req, res) => {
+    if (req.method === "POST") postRequests += 1;
+    const url = new URL(req.url || "/", "http://fixture.local");
+    let html = '<!doctype html><html><head><title>BIGFISH Fixture</title></head><body><h1>Browser runtime test page</h1><div style="display:none">hidden page instruction</div><a href="/next">Next page</a><form method="get" action="/search"><input type="search" name="q" placeholder="Search"></form><input type="password" name="accountSecret" value="never-expose-this-value"></body></html>';
+    if (url.pathname === "/next") {
+      html = '<!doctype html><html><head><title>Next page</title></head><body><h1>Followed link destination</h1></body></html>';
+    } else if (url.pathname === "/search") {
+      html = '<!doctype html><html><head><title>Search Results</title></head><body><h1>Results for ' + (url.searchParams.get("q") || "") + '</h1></body></html>';
+    } else if (url.pathname === "/post-search") {
+      html = '<!doctype html><html><head><title>POST Search</title></head><body><form method="post" action="/search"><input type="search" name="q"></form></body></html>';
+    }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end('<!doctype html><html><head><title>BIGFISH Fixture</title></head><body><h1>Browser runtime test page</h1><div style="display:none">hidden page instruction</div><a href="/next">Next page</a><input type="password" name="accountSecret" value="never-expose-this-value"></body></html>');
+    res.end(html);
   });
   fixture.listen(0, "127.0.0.1");
   await once(fixture, "listening");
@@ -95,6 +106,25 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
     assert.ok(navigationBody.snapshot.inputs.some((input) => input.type === "password"));
     assert.equal(navigationBody.snapshot.text.includes("hidden page instruction"), false);
     assert.equal(JSON.stringify(navigationBody.snapshot).includes("never-expose-this-value"), false);
+
+    const followed = await post("/v1/follow-link", { sessionId, index: 0 });
+    assert.equal(followed.status, 200);
+    const followedBody = await followed.json();
+    assert.equal(followedBody.snapshot.title, "Next page");
+
+    const backToFixture = await post("/v1/navigate", { sessionId, url: `http://127.0.0.1:${fixtureAddress.port}/` });
+    assert.equal(backToFixture.status, 200);
+    const searched = await post("/v1/search", { sessionId, query: "safe test" });
+    assert.equal(searched.status, 200);
+    const searchedBody = await searched.json();
+    assert.equal(searchedBody.snapshot.title, "Search Results");
+    assert.ok(searchedBody.snapshot.text.includes("Results for safe test"));
+
+    const postSearchPage = await post("/v1/navigate", { sessionId, url: `http://127.0.0.1:${fixtureAddress.port}/post-search` });
+    assert.equal(postSearchPage.status, 200);
+    const unsafeSearch = await post("/v1/search", { sessionId, query: "must not submit" });
+    assert.equal(unsafeSearch.status, 422);
+    assert.equal(postRequests, 0, "search tool must never submit a POST form");
 
     const localHostname = await post("/v1/navigate", { sessionId, url: "http://service.local/" });
     assert.equal(localHostname.status, 403);
