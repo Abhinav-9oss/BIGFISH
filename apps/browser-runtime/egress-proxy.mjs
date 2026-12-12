@@ -110,7 +110,7 @@ function parseHttpTarget(request, allowLoopbackForTests) {
   if ((!ALLOWED_PORTS.has(port) || port !== 80) && !testLocalTarget) {
     throw Object.assign(new Error("EGRESS_PORT_NOT_ALLOWED"), { statusCode: 403 });
   }
-  if (!request.headers.host || request.headers.host.toLowerCase() !== url.host.toLowerCase()) {
+  if (request.headers.upgrade || /(?:^|,)\\s*upgrade(?:,|$)/i.test(request.headers.connection || "")) {\n    throw Object.assign(new Error("EGRESS_PROTOCOL_UPGRADE_NOT_ALLOWED"), { statusCode: 403 });\n  }\n  if (!request.headers.host || request.headers.host.toLowerCase() !== url.host.toLowerCase()) {
     throw Object.assign(new Error("EGRESS_HOST_HEADER_MISMATCH"), { statusCode: 400 });
   }
   return { url, host: url.hostname, port };
