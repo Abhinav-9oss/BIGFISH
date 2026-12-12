@@ -350,6 +350,31 @@ test("multi-file import rejects duplicate names before writing either file", asy
   await expect(page.getByRole("button", { name: "duplicate.js" })).toHaveCount(0);
 });
 
+test("multi-file import exceeding the aggregate workspace limit leaves the workspace unchanged", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+
+  const files = Array.from({ length: 21 }, (_, index) => ({
+    name: `aggregate-limit-${index}.txt`,
+    mimeType: "text/plain",
+    buffer: Buffer.alloc(250000, 97),
+  }));
+  await page.locator('input[type="file"]:not([accept])').setInputFiles(files);
+
+  await expect(page.locator(".nx-error")).toContainText("Workspace content cannot exceed 5 MB.");
+  await expect(page.getByRole("button", { name: "aggregate-limit-0.txt" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "aggregate-limit-20.txt" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "hello.js" })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  await expect(page.getByRole("button", { name: "aggregate-limit-0.txt" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "aggregate-limit-20.txt" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "hello.js" })).toBeVisible();
+});
+
 test("restoring an empty backup clears the editor and stays empty after reload", async ({ page }) => {
   await page.goto("/nexus.html");
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
