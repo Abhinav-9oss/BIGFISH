@@ -44,7 +44,7 @@ export class TerminalCheckpointAdapter implements CheckpointAdapter<TerminalSess
   readonly version = "1.0.0";
   capture(state: TerminalSessionSnapshot): unknown {
     if (!state.sessionId || typeof state.workingDirectory !== "string" ||
-      !["bash", "sh", "zsh", "unknown"].includes(state.shell)) throw new Error("TERMINAL_CHECKPOINT_INVALID");
+      !["bash", "sh", "zsh", "unknown", "restricted"].includes(state.shell)) throw new Error("TERMINAL_CHECKPOINT_INVALID");
     const commandHistory = Array.isArray(state.commandHistory) ? state.commandHistory.slice(-100).map((entry) => {
       if (!entry || !/^[a-zA-Z0-9-]{8,80}$/.test(entry.commandId) || typeof entry.command !== "string" || entry.command.length > 1000 ||
         typeof entry.output !== "string" || entry.output.length > 8000 || !Number.isInteger(entry.exitCode) || !Number.isFinite(entry.completedAt))
