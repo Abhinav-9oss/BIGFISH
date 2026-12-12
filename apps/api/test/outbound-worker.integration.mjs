@@ -23,10 +23,17 @@ function run(command, args) {
     let stderr = "";
     child.stdout.on("data", (chunk) => { stdout += chunk; });
     child.stderr.on("data", (chunk) => { stderr += chunk; });
-    child.once("error", reject);
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+    }, 90_000);
+    child.once("error", (error) => { clearTimeout(timeout); reject(error); });
     child.once("exit", (code) => {
-      if (code === 0) resolve({ stdout, stderr });
-      else reject(new Error(`${command} ${args.join(" ")} failed (${code})\n${stdout}\n${stderr}`));
+      clearTimeout(timeout);
+      if (timedOut) reject(new Error(command + " " + args.join(" ") + " timed out after 90 seconds\\n" + stdout + "\\n" + stderr));
+      else if (code === 0) resolve({ stdout, stderr });
+      else reject(new Error(command + " " + args.join(" ") + " failed (" + code + ")\\n" + stdout + "\\n" + stderr));
     });
   });
 }
