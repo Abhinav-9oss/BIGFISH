@@ -75,11 +75,18 @@ export class AgentExecutionEngine {
      workflowId:"bigfish.agent-execution",workflowVersion:"1.0.0",
      initialContext:{agentId:agent.id,agentRole:agent.role,modelTaskType:"agent"},
      auxiliaryCheckpoint:{adapter:aiAdapter,stepId:"agent-prompt-context",state:{
-      messages,model:{modelId:"configured-local-model"},structuredState:{taskId:task.id,agentId:agent.id,delegationDepth:task.delegation_depth},
+      messages,structuredState:{taskId:task.id,agentId:agent.id,delegationDepth:task.delegation_depth},
      }},
      steps:[{id:"model-inference",run:async()=>this.models.execute(workspaceId,{
       messages,taskType:"agent",preferredMode:"automatic",
-     },maxInputTokens,maxOutputTokens)}],
+     },maxInputTokens,maxOutputTokens),auxiliaryCheckpoint:{adapter:aiAdapter,capture:(state)=>{
+      const output=state.outputs["model-inference"] as Record<string,unknown>;
+      if(!output||typeof output.content!=="string"||typeof output.providerId!=="string"||typeof output.modelId!=="string")
+       throw new Error("AI_CONTEXT_MODEL_RESULT_INVALID");
+      return {messages:[...messages,{role:"assistant" as const,content:output.content}],
+       model:{providerId:output.providerId,modelId:output.modelId},
+       structuredState:{taskId:task.id,agentId:agent.id,delegationDepth:task.delegation_depth}};
+     }} }],
     });
     const recovered=snapshot.outputs["model-inference"];
     if(!recovered||typeof recovered!=="object"||Array.isArray(recovered))throw new Error("RECOVERED_MODEL_RESULT_INVALID");

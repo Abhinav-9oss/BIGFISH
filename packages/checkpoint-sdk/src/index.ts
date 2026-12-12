@@ -189,20 +189,26 @@ export class WorkflowRecoveryEngine {
         payload,compatibility:input.compatibility});
     }
     for (const step of input.steps) {
-      if (snapshot.completedStepIds.includes(step.id)) continue;
+      if (snapshot.completedStepIds.includes(step.id)) {
+        if (step.auxiliaryCheckpoint) await this.saveStepAuxiliary(lease,input,step,snapshot);
+        continue;
+      }
       const output = await step.run({context:snapshot.context,outputs:snapshot.outputs,taskId:input.taskId});
       if (!isSafeCheckpointPayload(output)) throw new Error("WORKFLOW_STEP_OUTPUT_NOT_CHECKPOINT_SAFE");
       snapshot = {...snapshot,outputs:{...snapshot.outputs,[step.id]:output},completedStepIds:[...snapshot.completedStepIds,step.id]};
       await this.save(lease,snapshot,step.id,input.compatibility);
-      if (step.auxiliaryCheckpoint) {
-        const payload = await step.auxiliaryCheckpoint.capture(snapshot);
-        await this.store.append(lease,{adapterType:step.auxiliaryCheckpoint.adapter.type,
-          adapterVersion:step.auxiliaryCheckpoint.adapter.version,stepId:step.id+":context",
-          idempotencyKey:"wf:"+await sha256Hex(input.workflowId+"|"+input.workflowVersion+"|"+step.id+"|"+step.auxiliaryCheckpoint.adapter.type),
-          payload,compatibility:input.compatibility});
-      }
+      if (step.auxiliaryCheckpoint) await this.saveStepAuxiliary(lease,input,step,snapshot);
     }
     return snapshot;
+  }
+  private async saveStepAuxiliary(lease:CheckpointLease,input:WorkflowRunInput,step:WorkflowStep,snapshot:WorkflowSnapshot):Promise<void>{
+    const auxiliary=step.auxiliaryCheckpoint!;
+    const captured=await auxiliary.capture(snapshot);
+    const payload=await auxiliary.adapter.capture(captured);
+    await this.store.append(lease,{adapterType:auxiliary.adapter.type,adapterVersion:auxiliary.adapter.version,
+      stepId:step.id+":context",
+      idempotencyKey:"wf:"+await sha256Hex(input.workflowId+"|"+input.workflowVersion+"|"+step.id+"|"+auxiliary.adapter.type),
+      payload,compatibility:input.compatibility});
   }
   private async save(lease: CheckpointLease,snapshot:WorkflowSnapshot,stepId:string,compatibility?:CheckpointCompatibility):Promise<void>{
     const payload=await this.adapter.capture(snapshot);
