@@ -1,6 +1,6 @@
 # BIGFISH Browser Execution Runtime
 
-A separate Playwright-powered browser service for BIGFISH. The first milestone provides isolated ephemeral browser sessions, public-web navigation, DOM inspection, and viewport screenshots. It does not yet execute clicks, type into forms, submit forms, download files, or persist cookies/storage.
+A separate Playwright-powered browser service for BIGFISH. The first milestone provides isolated ephemeral browser sessions, public-web navigation, visible-link following, GET-only search, DOM inspection, and viewport screenshots. It does not execute general clicks, type into forms, submit forms, download files, or persist cookies/storage.
 
 ## Run locally
 
@@ -17,6 +17,8 @@ The service listens on port 8790 by default. Every endpoint, including health, r
 - `POST /v1/sessions` — create an isolated, ephemeral browser session.
 - `POST /v1/navigate` — navigate a session to a public HTTP(S) URL and return a bounded DOM snapshot.
 - `POST /v1/inspect` — return the current page's title, URL, headings, visible text, links, buttons, and input metadata.
+- `POST /v1/follow-link` — navigate to a visible anchor's public HTTP(S) href by its snapshot index; it does not execute page click handlers.
+- `POST /v1/search` — use a visible search input only when its enclosing form uses GET; POST forms are rejected.
 - `POST /v1/screenshot` — return a viewport PNG.
 - `DELETE /v1/sessions/{sessionId}` — close a session and discard its context.
 - `GET /health` — authenticated readiness and capacity information.
@@ -46,6 +48,8 @@ The Cloudflare Worker exposes authenticated workspace-scoped endpoints:
 - `POST /v1/browser/sessions`
 - `POST /v1/browser/sessions/{id}/navigate` with `{"url":"https://example.com"}`
 - `POST /v1/browser/sessions/{id}/inspect`
+- `POST /v1/browser/sessions/{id}/follow-link` with `{"index":0}`
+- `POST /v1/browser/sessions/{id}/search` with `{"query":"search terms"}`; only GET forms are allowed
 - `POST /v1/browser/sessions/{id}/screenshot` (returns PNG bytes)
 - `POST /v1/browser/sessions/{id}/close`
 
