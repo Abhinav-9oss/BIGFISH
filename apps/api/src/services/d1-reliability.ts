@@ -13,7 +13,11 @@ const DEFAULT_IDEMPOTENCY_TTL_SECONDS = 24 * 60 * 60;
 const MAX_IDEMPOTENCY_TTL_SECONDS = 30 * 24 * 60 * 60;
 const MAX_OUTBOX_ATTEMPTS = 10;
 const MAX_OUTBOX_PAYLOAD_BYTES = 128 * 1024;
-const SENSITIVE_FIELD = /^(password|passphrase|token|access[_-]?token|refresh[_-]?token|secret|authorization|api[_-]?key|credential|private[_-]?key)$/i;
+const SENSITIVE_FIELD = /(^|_)(password|passphrase|token|secret|authorization|credential)(_|$)|(^|_)(access|refresh|client|session|api|private)_?(token|secret|key)(_|$)/i;
+
+function normalizeFieldName(key: string): string {
+  return key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[^a-zA-Z0-9]+/g, "_").toLowerCase();
+}
 
 interface IdempotencyRow {
   id: string;
@@ -83,7 +87,7 @@ function assertSafePayload(value: unknown, depth = 0): void {
   }
   if (!value || typeof value !== "object") return;
   for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-    if (SENSITIVE_FIELD.test(key)) throw new TypeError("Outbox payload contains a prohibited sensitive field");
+    if (SENSITIVE_FIELD.test(normalizeFieldName(key))) throw new TypeError("Outbox payload contains a prohibited sensitive field");
     assertSafePayload(nested, depth + 1);
   }
 }
@@ -145,20 +149,20 @@ export class D1IdempotencyStore implements IdempotencyStore {
     return { kind: "replay", response: JSON.parse(row.response_json) as unknown };
   }
 
-  async complete(tenant: TenantContext, key: string, response: unknown): Promise<boolean> {
+  async complete(tenant: TenantContext, key: string, reservationId: string, response: unknown) {
     assertTenant(tenant);
     assertKey(key);
     const responseJson = jsonStringify(response);
     const result = await this.db.prepare(`
       UPDATE idempotency_records
       SET status = 'completed', response_json = ?
-      WHERE workspace_id = ? AND idempotency_key = ? AND status = 'pending'
+      WHERE workspace_id = ? AND idempotency_key = ? AND id = ? AND status = 'pending'
         AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')
-    `).bind(responseJson, tenant.workspaceId, key).run();
+    `).bind(responseJson, tenant.workspaceId, key, reservationId).run();
     return Number(result.meta.changes ?? 0) === 1;
   }
 
-  async fail(tenant: TenantContext, key: string, errorCode: string): Promise<boolean> {
+  async fail(tenant: TenantContext, key: string, reservationId: string, errorCode: string) {
     assertTenant(tenant);
     assertKey(key);
     const result = await this.db.prepare(`
@@ -166,7 +170,7 @@ export class D1IdempotencyStore implements IdempotencyStore {
       SET status = 'failed', response_json = ?
       WHERE workspace_id = ? AND idempotency_key = ? AND status = 'pending'
         AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now')
-    `).bind(JSON.stringify({ errorCode: safeErrorCode(errorCode, "REQUEST_FAILED") }), tenant.workspaceId, key).run();
+    `).bind(JSON.stringify({ errorCode: safeErrorCode(errorCode, "REQUEST_FAILED") }), tenant.workspaceId, key, reservationId).run();
     return Number(result.meta.changes ?? 0) === 1;
   }
 
@@ -223,6 +227,18 @@ export class D1OutboxStore implements OutboxStore {
     const boundedLimit = boundedInteger(limit, 25, 1, 100, "Outbox claim limit");
     const boundedLease = boundedInteger(leaseSeconds, 60, 15, 3600, "Outbox claim lease");
     const claimToken = crypto.randomUUID();
+    await this.db.prepare(`
+      UPDATE outbox_events
+      SET dead_lettered_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+          claim_token = NULL,
+          claimed_until = NULL,
+          next_attempt_at = NULL,
+          last_error_code = 'LEASE_EXPIRED_MAX_ATTEMPTS'
+      WHERE published_at IS NULL AND dead_lettered_at IS NULL
+        AND attempt_count >= ?
+        AND claimed_until IS NOT NULL
+        AND claimed_until <= strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    `).bind(MAX_OUTBOX_ATTEMPTS).run();
     await this.db.prepare(`
       UPDATE outbox_events
       SET claim_token = ?,
