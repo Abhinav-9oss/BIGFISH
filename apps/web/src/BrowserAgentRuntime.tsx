@@ -313,11 +313,14 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
       }
       setStatus("Browser step " + browserStepsRef.current + " of " + MAX_BROWSER_STEPS + " · " + (action.action === "navigate" ? "navigated and inspected" : action.action === "follow_link" ? "followed link and inspected" : action.action === "search" ? "searched and inspected" : "inspected page"));
     } catch (e) {
+      // A stopped task may reject after cleanup has completed and a newer task
+      // has been claimed. Never let that stale failure mutate the new task.
+      if (!isCurrentTaskClaim({ expectedClaim: activeClaim, claimRef, runningRef })) return;
       const message = e instanceof Error ? e.message : "Browser tool request failed";
       if (/EXPIRED|SESSION_NOT_FOUND/.test(message)) browserSessionRef.current = null;
       messagesRef.current.push({ role: "user", content: "Browser tool error: " + message + ". Choose another safe step or finish with an honest limitation." });
       setError(message);
-      if (claimRef.current === activeClaim && runningRef.current) {
+      if (isCurrentTaskClaim({ expectedClaim: activeClaim, claimRef, runningRef })) {
         await saveBrowserCheckpoint({
           taskId: activeClaim.task.id,
           messages: messagesRef.current,
