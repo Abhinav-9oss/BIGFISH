@@ -188,9 +188,9 @@ test("closing the proxy destroys active CONNECT client and upstream sockets", as
   const client = net.connect(Number(new URL(proxy.url).port), "127.0.0.1");
   try {
     await once(client, "connect");
-    client.write("CONNECT tunnel.example.test:443 HTTP/1.1\\r\\nHost: tunnel.example.test:443\\r\\n\\r\\n");
+    client.write("CONNECT tunnel.example.test:443 HTTP/1.1\r\nHost: tunnel.example.test:443\r\n\r\n");
     const [chunk] = await once(client, "data");
-    assert.match(chunk.toString(), /^HTTP\\/1\\.1 200 Connection Established/);
+    assert.match(chunk.toString(), /^HTTP\/1\.1 200 Connection Established/);
     assert.ok(upstream);
     const clientClosed = once(client, "close");
     await proxy.close();
