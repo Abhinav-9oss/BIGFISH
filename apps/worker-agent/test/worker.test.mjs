@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createWorkerClient, runOnce } from "../src/worker.mjs";
+import { createWorkerClient, runOnce, runLoop } from "../src/worker.mjs";
 
 const baseEnv = {
   BIGFISH_API_URL: "https://api.example.test",
@@ -115,4 +115,27 @@ test("worker releases its lease and stops inference when shutdown is requested",
   assert.equal(result.status, "stopped");
   assert.equal(failCode, "WORKER_SHUTDOWN");
   assert.equal(completeCalled, false);
+});
+
+
+test("worker polling loop exits promptly when shutdown interrupts an idle poll", async () => {
+  const shutdown = new AbortController();
+  let claims = 0;
+  let markClaimed;
+  const firstClaim = new Promise((resolve) => { markClaimed = resolve; });
+  const client = {
+    async claim() {
+      claims += 1;
+      markClaimed();
+      return null;
+    },
+  };
+  const startedAt = Date.now();
+  const running = runLoop(client, { signal: shutdown.signal, pollIntervalMs: 30000 });
+  await firstClaim;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  shutdown.abort();
+  await running;
+  assert.equal(claims, 1, "shutdown during an idle poll must prevent another claim");
+  assert.ok(Date.now() - startedAt < 1000, "shutdown must interrupt the polling delay promptly");
 });
