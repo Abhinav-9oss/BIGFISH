@@ -1,0 +1,37 @@
+name: BIGFISH D1 Reliability
+on:
+  pull_request:
+    paths:
+      - "apps/api/agent-os-migrations/**"
+      - "apps/api/src/services/**"
+      - ".github/scripts/test_d1_reliability.py"
+      - ".github/workflows/d1-reliability.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "apps/api/agent-os-migrations/**"
+      - "apps/api/src/services/**"
+      - ".github/scripts/test_d1_reliability.py"
+      - ".github/workflows/d1-reliability.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: d1-reliability-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sqlite-migration-tests:
+    name: Validate additive D1 reliability layer
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Apply existing D1 migrations and test reliability primitives
+        run: python .github/scripts/test_d1_reliability.py
