@@ -11,13 +11,13 @@ The request path is:
 3. D1 records a public session ID mapped to a private runtime session ID and binds it to the user and workspace.
 4. The Worker calls the browser service over an operator-configured HTTPS endpoint using a separate service token.
 5. The browser service owns an isolated Playwright context and Chromium page.
-6. Navigation and inspection results return through the Worker; the runtime session ID is never exposed to the browser client.
+6. Navigation, inspection, visible-link following and GET-only search results return through the Worker; the runtime session ID is never exposed to the browser client.
+7. The local Qwen3 Agent OS worker can request these read-only tools through a bounded six-step JSON tool loop; browser sessions are created lazily and closed on task completion, failure or unmount.
 
 ## Runtime boundaries
 
 - One isolated browser context per session.
 - Maximum two active sessions per workspace user at the API boundary; runtime capacity is independently bounded.
-- Browser actions within one runtime session are serialized; overlapping calls are rejected with `SESSION_BUSY`.
 - Sessions expire after ten minutes of inactivity and have a hard absolute lifetime of fifteen minutes; activity cannot extend the hard limit.
 - Only HTTP(S) destinations on standard ports are accepted.
 - Loopback, private, link-local, reserved, multicast and local/internal host targets are blocked; every browser request and redirect is checked.
@@ -48,11 +48,12 @@ Implemented in this milestone:
 - GET-only search through visible search forms.
 - DOM/visible-text understanding.
 - Viewport screenshots.
+- Bounded local Qwen3 agent tool loop with navigation, inspection, visible-link following, GET-only search and session cleanup.
 - Workspace/user session ownership and expiry.
 - SSRF-focused request checks and automated regression tests.
 
 Not implemented yet:
-- Agent tool-loop integration and autonomous action planning.
+- More advanced autonomous planning and multi-agent long-running task orchestration.
 - Safe click/type/fill actions and confirmation policy for consequential actions.
 - Visual grounding that maps screenshot coordinates to browser elements.
 - Direct CDP adapter and capability fallback.
