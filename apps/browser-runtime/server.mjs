@@ -263,7 +263,7 @@ async function inspectPage(page, sessionId) {
         }, PAGE_INSPECTION_TIMEOUT_MS);
       }),
     ]);
-    if (JSON.stringify(snapshot).length > MAX_SNAPSHOT_BYTES) {
+    if (Buffer.byteLength(JSON.stringify(snapshot), "utf8") > MAX_SNAPSHOT_BYTES) {
       throw Object.assign(new Error("PAGE_SNAPSHOT_TOO_LARGE"), { status: 413 });
     }
     return snapshot;
