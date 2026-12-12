@@ -1,0 +1,73 @@
+export function getBrowserProviderConfig(env = process.env) {
+  const provider = env.BROWSER_RUNTIME_PROVIDER || "local";
+
+  if (provider === "local") {
+    return { provider, remote: false, maxSessionLifetimeMs: 900_000 };
+  }
+
+  if (provider === "cdp") {
+    const rawEndpoint = env.BROWSER_CDP_ENDPOINT || "";
+    let endpoint;
+    try { endpoint = new URL(rawEndpoint); }
+    catch { throw new Error("BROWSER_CDP_ENDPOINT must be a valid WebSocket URL"); }
+    if (endpoint.protocol !== "wss:" && !(env.NODE_ENV === "test" && endpoint.protocol === "ws:")) {
+      throw new Error("CDP endpoint must use secure WSS outside isolated tests");
+    }
+    if (endpoint.username || endpoint.password || endpoint.hash || endpoint.search) {
+      throw new Error("CDP endpoint must not contain credentials, query parameters, or a fragment");
+    }
+    const token = env.BROWSER_CDP_TOKEN || "";
+    if (env.NODE_ENV === "production" && token.length < 24) {
+      throw new Error("BROWSER_CDP_TOKEN must be configured for remote CDP");
+    }
+    return {
+      provider,
+      remote: true,
+      endpoint: endpoint.toString(),
+      headers: token ? { Authorization: "Bearer " + token } : {},
+      maxSessionLifetimeMs: 900_000,
+    };
+  }
+
+  if (provider === "cloudflare-browser-run") {
+    const accountId = env.CLOUDFLARE_ACCOUNT_ID || "";
+    const token = env.CLOUDFLARE_API_TOKEN || "";
+    if (!/^[a-f0-9]{32}$/i.test(accountId)) {
+      throw new Error("CLOUDFLARE_ACCOUNT_ID must be a 32-character account ID");
+    }
+    if (token.length < 24) throw new Error("CLOUDFLARE_API_TOKEN must be configured securely");
+    if (env.CLOUDFLARE_BROWSER_RUN_FREE_PLAN_CONFIRMED !== "true") {
+      throw new Error("ZERO_COST_GUARD: confirm the Cloudflare Workers Free plan before enabling Browser Run");
+    }
+    const keepAliveMs = Number(env.CLOUDFLARE_BROWSER_RUN_KEEP_ALIVE_MS || 600_000);
+    if (!Number.isInteger(keepAliveMs) || keepAliveMs < 10_000 || keepAliveMs > 600_000) {
+      throw new Error("Cloudflare Browser Run keep-alive must be between 10 seconds and 10 minutes for the zero-cost guard");
+    }
+    const endpoint = new URL(
+      "wss://api.cloudflare.com/client/v4/accounts/" + accountId + "/browser-run/devtools/browser",
+    );
+    endpoint.searchParams.set("keep_alive", String(keepAliveMs));
+    return {
+      provider,
+      remote: true,
+      endpoint: endpoint.toString(),
+      headers: { Authorization: "Bearer " + token },
+      maxSessionLifetimeMs: keepAliveMs,
+    };
+  }
+
+  throw new Error("Unsupported BROWSER_RUNTIME_PROVIDER: " + provider);
+}
+
+export async function connectBrowser(chromium, env = process.env) {
+  const config = getBrowserProviderConfig(env);
+  if (!config.remote) {
+    const testOnlyNoSandbox = env.NODE_ENV === "test" && env.BROWSER_RUNTIME_TEST_ALLOW_NO_SANDBOX === "1";
+    return chromium.launch({
+      headless: true,
+      chromiumSandbox: !testOnlyNoSandbox,
+      args: ["--disable-dev-shm-usage"],
+    });
+  }
+  return chromium.connectOverCDP(config.endpoint, { headers: config.headers });
+}
