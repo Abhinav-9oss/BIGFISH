@@ -28,6 +28,7 @@ paths:
   /health:
     get:
       tags: [Health]
+      summary: Check API and database health
       operationId: getHealth
       security: []
       responses:
@@ -47,6 +48,7 @@ paths:
   /health/auth:
     get:
       tags: [Health]
+      summary: Check AUTHCORE health
       operationId: getAuthHealth
       security: []
       responses:
@@ -66,6 +68,7 @@ paths:
   /v1/status:
     get:
       tags: [Platform]
+      summary: Get platform status
       operationId: getPlatformStatus
       security: []
       responses:
@@ -80,6 +83,7 @@ paths:
   /v1/session:
     post:
       tags: [Session]
+      summary: Initialize authenticated session
       operationId: initializeSession
       security:
         - BearerAuth: []
@@ -96,6 +100,7 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
     get:
       tags: [Session]
+      summary: Get current session
       operationId: getSession
       security:
         - BearerAuth: []
@@ -111,6 +116,7 @@ paths:
   /v1/agent-os/status:
     get:
       tags: [Agent OS]
+      summary: Get Agent OS status
       operationId: getAgentOsStatus
       security:
         - BearerAuth: []
@@ -129,6 +135,7 @@ paths:
   /v1/projects:
     get:
       tags: [Projects]
+      summary: List workspace projects
       operationId: listProjects
       security:
         - BearerAuth: []
@@ -149,6 +156,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
     post:
       tags: [Projects]
+      summary: Create a project
       operationId: createProject
       security:
         - BearerAuth: []
@@ -177,6 +185,7 @@ paths:
   /v1/agents:
     get:
       tags: [Agents]
+      summary: List workspace agents
       operationId: listAgents
       security:
         - BearerAuth: []
@@ -196,6 +205,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
     post:
       tags: [Agents]
+      summary: Create an agent
       operationId: createAgent
       security:
         - BearerAuth: []
@@ -224,6 +234,7 @@ paths:
   /v1/agents/{agentId}/policy:
     post:
       tags: [Agents]
+      summary: Update agent policy
       operationId: updateAgentPolicy
       security:
         - BearerAuth: []
@@ -249,6 +260,7 @@ paths:
   /v1/agents/{agentId}/activate:
     post:
       tags: [Agents]
+      summary: Activate an agent
       operationId: activateAgent
       security:
         - BearerAuth: []
@@ -266,6 +278,7 @@ paths:
   /v1/agents/{agentId}/pause:
     post:
       tags: [Agents]
+      summary: Pause an agent
       operationId: pauseAgent
       security:
         - BearerAuth: []
@@ -281,6 +294,7 @@ paths:
   /v1/schedules:
     get:
       tags: [Schedules]
+      summary: List agent schedules
       operationId: listSchedules
       security:
         - BearerAuth: []
@@ -289,6 +303,7 @@ paths:
           description: Schedules in the authenticated workspace
     post:
       tags: [Schedules]
+      summary: Create an agent schedule
       operationId: createSchedule
       security:
         - BearerAuth: []
@@ -310,6 +325,7 @@ paths:
   /v1/schedules/{scheduleId}/pause:
     post:
       tags: [Schedules]
+      summary: Pause a schedule
       operationId: pauseSchedule
       security:
         - BearerAuth: []
@@ -325,6 +341,7 @@ paths:
   /v1/schedules/{scheduleId}/resume:
     post:
       tags: [Schedules]
+      summary: Resume a schedule
       operationId: resumeSchedule
       security:
         - BearerAuth: []
@@ -340,6 +357,7 @@ paths:
   /v1/tasks:
     get:
       tags: [Tasks]
+      summary: List workspace tasks
       operationId: listTasks
       security:
         - BearerAuth: []
@@ -348,6 +366,7 @@ paths:
           description: Tasks in the authenticated workspace
     post:
       tags: [Tasks]
+      summary: Create and queue a task
       operationId: createTask
       security:
         - BearerAuth: []
@@ -371,6 +390,7 @@ paths:
   /v1/tasks/{taskId}/events:
     get:
       tags: [Tasks]
+      summary: Get task event history
       operationId: getTaskEvents
       security:
         - BearerAuth: []
@@ -386,6 +406,7 @@ paths:
   /v1/tasks/{taskId}/cancel:
     post:
       tags: [Tasks]
+      summary: Cancel a queued task
       operationId: cancelTask
       security:
         - BearerAuth: []
@@ -401,6 +422,7 @@ paths:
   /v1/tasks/{taskId}/retry:
     post:
       tags: [Tasks]
+      summary: Retry a failed task
       operationId: retryTask
       security:
         - BearerAuth: []
@@ -416,6 +438,7 @@ paths:
   /v1/usage:
     get:
       tags: [Usage]
+      summary: Get workspace usage
       operationId: getUsage
       security:
         - BearerAuth: []
@@ -427,6 +450,7 @@ paths:
   /v1/memories:
     get:
       tags: [Memory]
+      summary: List user memories
       operationId: listMemories
       security:
         - BearerAuth: []
@@ -437,6 +461,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
     post:
       tags: [Memory]
+      summary: Create a user memory
       operationId: createMemory
       security:
         - BearerAuth: []
@@ -456,6 +481,7 @@ paths:
   /v1/memories/{memoryId}:
     delete:
       tags: [Memory]
+      summary: Delete a user memory
       operationId: deleteMemory
       security:
         - BearerAuth: []
@@ -474,6 +500,7 @@ paths:
   /v1/global-chat:
     get:
       tags: [Global Chat]
+      summary: List global chat messages
       operationId: listGlobalChatMessages
       security:
         - BearerAuth: []
@@ -494,6 +521,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
     post:
       tags: [Global Chat]
+      summary: Create a global chat message
       operationId: createGlobalChatMessage
       security:
         - BearerAuth: []
@@ -515,6 +543,7 @@ paths:
   /v1/global-chat/{messageId}/report:
     post:
       tags: [Global Chat]
+      summary: Report a global chat message
       operationId: reportGlobalChatMessage
       security:
         - BearerAuth: []
@@ -546,6 +575,7 @@ paths:
   /v1/agent-os/runtime/claim:
     post:
       tags: [Agent OS]
+      summary: Claim a runtime task
       operationId: claimAgentRuntimeTask
       security:
         - BearerAuth: []
@@ -557,6 +587,7 @@ paths:
   /v1/agent-os/runtime/heartbeat:
     post:
       tags: [Agent OS]
+      summary: Update runtime heartbeat
       operationId: updateAgentRuntimeHeartbeat
       security:
         - BearerAuth: []
@@ -568,6 +599,7 @@ paths:
   /v1/agent-os/runtime/complete:
     post:
       tags: [Agent OS]
+      summary: Complete a runtime task
       operationId: completeAgentRuntimeTask
       security:
         - BearerAuth: []
@@ -579,6 +611,7 @@ paths:
   /v1/agent-os/runtime/fail:
     post:
       tags: [Agent OS]
+      summary: Record runtime task failure
       operationId: failAgentRuntimeTask
       security:
         - BearerAuth: []
@@ -590,6 +623,7 @@ paths:
   /v1/intelligence/requests:
     post:
       tags: [Intelligence]
+      summary: Create an intelligence request
       operationId: createIntelligenceRequest
       security:
         - BearerAuth: []
@@ -611,6 +645,7 @@ paths:
   /v1/intelligence/requests/{requestId}:
     get:
       tags: [Intelligence]
+      summary: Get intelligence request status
       operationId: getIntelligenceRequest
       security:
         - BearerAuth: []
