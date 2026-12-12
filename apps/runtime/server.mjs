@@ -45,6 +45,7 @@ function persistState() {
   });
   return stateWrite;
 }
+function validSessionId(value) { return typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/.test(value); }
 function normalizeTerminalSnapshot(body, sessionId) {
   if (!body || typeof body !== "object" || Array.isArray(body) ||
     (body.sessionId !== undefined && body.sessionId !== sessionId) ||
@@ -142,15 +143,18 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && req.url === "/v1/terminal/sessions") {
     return send(res, 200, { sessions: Object.values(state.terminalSessions) });
   }
-  const terminalMatch = typeof req.url === "string" && req.url.match(/^\/v1\/terminal\/sessions\/([a-zA-Z0-9][a-zA-Z0-9._:-]{0,79})\/checkpoint$/);
+  const terminalMatch = typeof req.url === "string" && req.url.match(/^\/v1\/terminal\/sessions\/([^/]+)\/checkpoint$/);
+  let terminalSessionId = "";
+  try { terminalSessionId = terminalMatch ? decodeURIComponent(terminalMatch[1]) : ""; } catch {}
+  if (terminalMatch && !validSessionId(terminalSessionId)) return send(res, 400, { error: "INVALID_SESSION_ID" });
   if (terminalMatch && req.method === "GET") {
-    const session = state.terminalSessions[terminalMatch[1]];
+    const session = state.terminalSessions[terminalSessionId];
     return session ? send(res, 200, { session }) : send(res, 404, { error: "SESSION_NOT_FOUND" });
   }
   if (terminalMatch && req.method === "POST") {
     try {
       const body = await readJson(req);
-      const session = normalizeTerminalSnapshot(body, terminalMatch[1]);
+      const session = normalizeTerminalSnapshot(body, terminalSessionId);
       if (!session) return send(res, 400, { error: "INVALID_TERMINAL_CHECKPOINT" });
       state.terminalSessions[session.sessionId] = session;
       await persistState();
