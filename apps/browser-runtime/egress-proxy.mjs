@@ -153,9 +153,9 @@ export async function createPinnedEgressProxy({
       const target = parseHttpTarget(request, allowLoopbackForTests);
       const pinned = await resolvePinnedAddress(target.host, { resolver, allowLoopbackForTests });
       const headers = { ...request.headers, host: target.url.host };
-      delete headers["proxy-authorization"];
-      delete headers["proxy-connection"];
-      delete headers["keep-alive"];
+      const connectionTokens = String(headers.connection || "").split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
+      for (const token of connectionTokens) delete headers[token];
+      for (const name of ["connection", "proxy-authorization", "proxy-connection", "keep-alive", "te", "trailer", "upgrade"]) delete headers[name];
       upstream = http.request({
         hostname: pinned.address,
         family: pinned.family,
