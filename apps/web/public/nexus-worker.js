@@ -1,3 +1,14 @@
+// Keep user code inside a local-only worker sandbox. The worker response also
+// applies a CSP with connect-src 'none' and script-src 'unsafe-eval'.
+for (const api of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "WebTransport", "importScripts", "indexedDB", "caches", "BroadcastChannel"]) {
+  try {
+    Object.defineProperty(self, api, { value: undefined, writable: false, configurable: false });
+  } catch {
+    // The response CSP remains the enforcement boundary if a browser exposes
+    // a non-configurable implementation of one of these APIs.
+  }
+}
+
 self.onmessage = async (event) => {
   const source = event.data && typeof event.data.source === "string" ? event.data.source : "";
   self.postMessage({ type: "ready" });
