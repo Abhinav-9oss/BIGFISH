@@ -30,7 +30,7 @@ export interface AgentRepository {
 }
 
 export interface TaskExecutionStore {
-  claimNext(workspaceId: string, workerId: string, leaseSeconds?: number): Promise<ExecutableTask | null>;
+  claimNext(workspaceId: string, workerId: string, leaseSeconds?: number, maxConcurrentTasks?: number): Promise<ExecutableTask | null>;
   complete(task: ExecutableTask, result: unknown): Promise<boolean>;
   fail(task: ExecutableTask, errorCode: string): Promise<"retry_scheduled" | "failed" | "lease_lost">;
   createDelegated(parent: ExecutableTask, agentId: string, title: string, instructions: string, delegationKey: string): Promise<string | null>;
@@ -68,7 +68,8 @@ export class AgentExecutionEngine {
     const maxInputChars = Math.max(1000, Math.min(8000, Math.floor(limits.maxInputChars ?? 8000)));
     const maxInputTokens = Math.max(1000, Math.min(6000, Math.floor(limits.maxInputTokens ?? 6000)));
     const maxOutputTokens = Math.max(128, Math.min(1200, Math.floor(limits.maxOutputTokens ?? 1200)));
-    const task = await this.tasks.claimNext(workspaceId, workerId);
+    const maxConcurrentTasks = Math.max(1, Math.min(4, Math.floor(limits.maxConcurrentTasks ?? 1)));
+    const task = await this.tasks.claimNext(workspaceId, workerId, 90, maxConcurrentTasks);
     if (!task) return { status: "idle" };
 
     if (!task.agent_id) return this.fail(task, "AGENT_REQUIRED");
