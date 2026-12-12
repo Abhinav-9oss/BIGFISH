@@ -887,7 +887,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         if (Number(reservation.meta?.changes ?? 0) !== 1) {
           return json({ error: "BROWSER_SESSION_LIMIT_REACHED" }, 429, corsOrigin);
         }
-        let remote: Awaited<ReturnType<HttpBrowserRuntime["createSession"]>>;
+        let remote: Awaited<ReturnType<HttpBrowserRuntime["createSession"]>> | undefined;
         try {
           remote = await runtime.createSession();
           const hardExpiresAt = new Date(createdAt + remote.maxLifetimeMs).toISOString();
@@ -903,6 +903,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
           }
           return json({ session: { id, expiresAt } }, 201, corsOrigin);
         } catch (error) {
+          if (remote) await runtime.closeSession(remote.sessionId).catch(() => {});
           await env.DB.prepare("DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?")
             .bind(id, session.membership.workspace_id, session.membership.id).run();
           if (error instanceof BrowserRuntimeError) return json({ error: error.message }, error.status, corsOrigin);
