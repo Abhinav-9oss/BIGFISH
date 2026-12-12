@@ -41,6 +41,13 @@ test("DNS pinning chooses one public answer and rejects mixed public/private A o
     ],
   }), /EGRESS_PRIVATE_DESTINATION_BLOCKED/);
 
+  await assert.rejects(resolvePinnedAddress("mixed-v6.example.test", {
+    resolver: async () => [
+      { address: "2606:4700:4700::1111", family: 6 },
+      { address: "fd00::7", family: 6 },
+    ],
+  }), /EGRESS_PRIVATE_DESTINATION_BLOCKED/);
+
   await assert.rejects(resolvePinnedAddress("empty.example.test", {
     resolver: async () => [],
   }), /EGRESS_DNS_EMPTY_ANSWER/);
@@ -131,5 +138,38 @@ test("plain HTTP requests use the proxy's pinned loopback test fixture and prese
   } finally {
     await proxy.close();
     await new Promise((resolve) => fixture.close(resolve));
+  }
+});
+
+
+test("the proxy rejects cleartext HTTP protocol upgrades", async () => {
+  let resolverCalls = 0;
+  const proxy = await createPinnedEgressProxy({
+    resolver: async () => {
+      resolverCalls += 1;
+      return [{ address: "93.184.216.34", family: 4 }];
+    },
+  });
+  try {
+    const response = await new Promise((resolve, reject) => {
+      const request = http.request({
+        host: "127.0.0.1",
+        port: Number(new URL(proxy.url).port),
+        method: "GET",
+        path: "http://example.test/",
+        headers: {
+          host: "example.test",
+          connection: "Upgrade",
+          upgrade: "websocket",
+        },
+      }, resolve);
+      request.once("error", reject);
+      request.end();
+    });
+    response.resume();
+    assert.equal(response.statusCode, 403);
+    assert.equal(resolverCalls, 0);
+  } finally {
+    await proxy.close();
   }
 });
