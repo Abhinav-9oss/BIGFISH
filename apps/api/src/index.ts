@@ -998,3 +998,17 @@ export default {
   async scheduled(controller: ScheduledController, env: Env) {
     try {
       const result = await runAgentWorker(env);
+      console.log(JSON.stringify({
+        event: "agent_worker.tick",
+        cron: controller.cron,
+        status: result.status,
+        processed: result.processed ?? 0,
+      }));
+    } catch (error) {
+      console.error(JSON.stringify({
+        event: "agent_worker.error",
+        name: error instanceof Error ? error.name : "UnknownError",
+      }));
+    }
+  },
+};
