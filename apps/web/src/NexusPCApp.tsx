@@ -13,6 +13,7 @@ const APP_INFO: Record<AppId, { title: string; icon: typeof Folder; description:
 const DEFAULT_SETTINGS: NexusSettings = { id: "desktop", wallpaper: "aurora", windows: [], installedApps: ["files", "code", "settings", "system"] };
 const validPath = (path: string) => path.length > 0 && path.length <= 240 && !path.startsWith("/") && !path.includes("..") && path.split("/").length <= 8 && path.split("/").every(part => /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(part));
 const bytes = (value: string) => new TextEncoder().encode(value).byteLength;
+const MAX_BACKUP_BYTES = 32_000_000;
 
 export default function NexusPCApp() {
   const [files, setFiles] = useState<NexusFile[]>([]);
@@ -26,6 +27,7 @@ export default function NexusPCApp() {
   const [output, setOutput] = useState<string[]>(["NEXUS local JavaScript sandbox ready."]);
   const [running, setRunning] = useState(false);
   const [status, setStatus] = useState("Starting local workspace…");
+  const [storageReady, setStorageReady] = useState(false);
   const [error, setError] = useState("");
   const [clock, setClock] = useState(() => new Date());
   const executorRef = useRef<HTMLIFrameElement | null>(null);
@@ -46,6 +48,7 @@ export default function NexusPCApp() {
       draftsRef.current = {};
       if (first) { setSelectedPath(first.path); setSource(first.content); }
       setStatus("Local workspace ready · IndexedDB");
+      setStorageReady(true);
     }).catch(reason => { if (alive) { setError(reason instanceof Error ? reason.message : "Could not open local storage."); setStatus("Storage unavailable"); } });
     const tick = window.setInterval(() => setClock(new Date()), 1000);
     return () => { alive = false; window.clearInterval(tick); };
@@ -57,12 +60,12 @@ export default function NexusPCApp() {
   }, []);
 
   useEffect(() => {
-    if (status !== "Local workspace ready · IndexedDB") return;
+    if (!storageReady) return;
     const timer = window.setTimeout(() => {
       void saveSettings({ ...settings, windows: windows.map(({ id, minimized, maximized }) => ({ id, minimized, maximized })) }).catch(reason => setError(reason instanceof Error ? reason.message : "Could not save desktop settings."));
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [settings.wallpaper, windows, status]);
+  }, [settings, windows, storageReady]);
 
   const openApp = (id: AppId) => {
     const z = ++zRef.current;
@@ -108,10 +111,13 @@ export default function NexusPCApp() {
     const entered = window.prompt("Rename file", file.path);
     if (entered === null) return;
     const path = entered.trim();
+    if (path === file.path) return;
     if (!validPath(path) || files.some(item => item.path !== file.path && (item.path === path || item.path.startsWith(path + "/") || path.startsWith(item.path + "/"))) ) { setError("Choose a valid path that does not collide with an existing file or folder."); return; }
     await updateFile(path, file.content); await deleteFile(file.path);
     setFiles(current => current.filter(item => item.path !== file.path));
-    if (selectedPath === file.path) { setSelectedPath(path); if (draftsRef.current[file.path] !== undefined) { draftsRef.current[path] = draftsRef.current[file.path]; delete draftsRef.current[file.path]; } }
+    const draft = draftsRef.current[file.path];
+    if (draft !== undefined) { draftsRef.current[path] = draft; delete draftsRef.current[file.path]; }
+    if (selectedPath === file.path) setSelectedPath(path);
   };
   const removeFile = async (path: string) => {
     if (!window.confirm("Delete " + path + " from this browser?")) return;
@@ -125,26 +131,30 @@ export default function NexusPCApp() {
   const uploadFiles = async (event: ChangeEvent<HTMLInputElement>) => {
     const selected = Array.from(event.target.files ?? []);
     try {
+      const selectedNames = new Set<string>();
       for (const file of selected) {
-        if (file.size > 250000 || !validPath(file.name) || files.some(item => item.path === file.name)) throw new Error(file.name + " is too large, invalid, or already exists.");
-        await updateFile(file.name, await file.text());
+        const collision = files.some(item => item.path === file.name || item.path.startsWith(file.name + "/") || file.name.startsWith(item.path + "/"));
+        if (file.size > 250000 || !validPath(file.name) || selectedNames.has(file.name) || collision) throw new Error(file.name + " is too large, invalid, duplicated, or already exists.");
+        selectedNames.add(file.name);
       }
+      for (const file of selected) await updateFile(file.name, await file.text());
       setStatus("Imported files into local workspace");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "File import failed."); }
     finally { event.target.value = ""; }
   };
   const exportBackup = () => {
-    const blob = new Blob([JSON.stringify({ format: "nexus-local-workspace-v1", exportedAt: new Date().toISOString(), files }, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ format: "nexus-local-workspace-v1", exportedAt: new Date().toISOString(), files })], { type: "application/json" });
+    if (blob.size > MAX_BACKUP_BYTES) { setError("Backup exceeds the 32 MB transfer limit."); return; }
     const url = URL.createObjectURL(blob); const anchor = document.createElement("a"); anchor.href = url; anchor.download = "nexus-workspace-backup.json"; anchor.click(); URL.revokeObjectURL(url);
   };
   const importBackup = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]; if (!file) return;
     try {
-      if (file.size > 5_000_000) throw new Error("Backup exceeds the 5 MB limit.");
+      if (file.size > MAX_BACKUP_BYTES) throw new Error("Backup exceeds the 32 MB transfer limit.");
       const parsed = validateBackup(JSON.parse(await file.text()));
       await replaceFiles(parsed); setFiles(parsed); draftsRef.current = {};
       const first = parsed.find(item => item.path.endsWith(".js")) ?? parsed[0];
-      if (first) { setSelectedPath(first.path); setSource(first.content); }
+      setSelectedPath(first?.path ?? ""); setSource(first?.content ?? "");
       setStatus("Backup restored locally");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not import this backup."); }
     finally { event.target.value = ""; }
