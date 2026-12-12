@@ -12,7 +12,17 @@ export function isValidShadowStateKey(value: unknown): value is string {
   return typeof value === "string" && KEY_PATTERN.test(value);
 }
 
+function containsSensitiveKey(value: unknown, depth = 0): boolean {
+  if (depth > 8) return true;
+  if (Array.isArray(value)) return value.some((item) => containsSensitiveKey(item, depth + 1));
+  if (!value || typeof value !== "object") return false;
+  return Object.entries(value as Record<string, unknown>).some(([key, child]) =>
+    /password|cookie|token|secret|authorization|credential|private.?key|session/i.test(key)
+      || containsSensitiveKey(child, depth + 1));
+}
+
 export function serializeShadowState(value: unknown): string | null {
+  if (containsSensitiveKey(value)) return null;
   try {
     const serialized = JSON.stringify(value);
     if (typeof serialized !== "string" || byteLength(serialized) > MAX_STATE_BYTES) return null;
