@@ -51,6 +51,10 @@ Implemented in this milestone:
 - Viewport screenshots.
 - Bounded visual layout maps for visible headings, links, controls, and images, including coordinates and computed-style hints.
 - Local task checkpoints in browser IndexedDB, bounded to 64 KiB and 24 hours, with last-URL restoration after a local runtime restart.
+
+### Local checkpoint privacy
+
+Checkpoints are stored in the current browser profile's IndexedDB. They include a bounded recent conversation, which can contain task instructions and text returned by websites, plus the last visited URL and browser-step count. They do not include cookies, form field values, or the remote browser's persistent storage. The checkpoint is not encrypted by the application and is not synchronized to BIGFISH servers or other devices. Do not use recovery on pages containing sensitive information; checkpoints are removed after task completion and rejected after 24 hours.
 - Bounded local Qwen3 agent tool loop with navigation, inspection, visible-link following, GET-only search and session cleanup.
 - Workspace/user session ownership and expiry.
 - SSRF-focused request checks and automated regression tests.
