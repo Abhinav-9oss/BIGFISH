@@ -10,11 +10,17 @@ test("public address classification rejects private, loopback, link-local, and s
   for (const address of [
     "0.0.0.0", "10.1.2.3", "100.64.0.1", "127.0.0.1", "169.254.169.254",
     "172.16.0.1", "192.168.1.1", "192.0.2.1", "198.51.100.1",
-    "203.0.113.1", "224.0.0.1", "240.0.0.1", "::", "::1",
+    "203.0.113.1", "192.0.0.1", "192.0.0.8", "192.0.0.170", "192.0.0.171",
+    "224.0.0.1", "240.0.0.1", "::", "::1",
     "::ffff:127.0.0.1", "fc00::1", "fd12::1", "fe80::1", "ff02::1",
     "2001:db8::1", "2001:10::1", "2002:7f00:1::1", "3fff::1",
   ]) assert.equal(isPublicAddress(address), false, address);
   assert.equal(isPublicAddress("8.8.8.8"), true);
+  assert.equal(isPublicAddress("192.0.0.9"), true);
+  assert.equal(isPublicAddress("192.0.0.10"), true);
+  assert.equal(isPublicAddress("192.31.196.1"), true);
+  assert.equal(isPublicAddress("192.52.193.1"), true);
+  assert.equal(isPublicAddress("192.175.48.1"), true);
   assert.equal(isPublicAddress("2606:4700:4700::1111"), true);
 });
 
