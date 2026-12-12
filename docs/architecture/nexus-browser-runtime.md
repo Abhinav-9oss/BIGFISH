@@ -109,3 +109,44 @@ The first shell provides:
 - Code Studio, which hosts the existing isolated browser JavaScript runner.
 
 Workspace file content is persisted by BIGFISH in D1. Cloud Files supports nested folders represented by workspace paths, text-file upload/download, rename, and delete. The API enforces a 100-file cap, 100 KB per text file, a 2 MB workspace payload cap, and a maximum eight path segments. Desktop wallpaper and a validated snapshot of open app windows are stored per authenticated user in BIGFISH D1 and restored across browser sessions and devices. Binary uploads, arbitrary host filesystem access, and Linux execution are not provided. No host OS controls, arbitrary Linux shell, or direct Chromebook filesystem access are provided.
+
+
+## Provider-independent compute broker
+
+NEXUS uses a provider-neutral compute broker. The desktop and workspace do not depend on a specific hosting vendor; provider integrations are adapters behind a capability contract.
+
+### Automatic selection and fallback order
+
+1. Shared/free providers that are healthy, compatible and within their published quota.
+2. The user's explicitly connected and authorized cloud accounts.
+3. Explicitly paired, user-authorized device nodes.
+4. Browser-local execution, but only when the requested capabilities are supported.
+5. Otherwise keep the task queued and explain what capability is missing.
+
+A quota-exhausted or unhealthy provider is skipped. The broker must never treat an unavailable provider as available, claim browser JavaScript is Linux, or retry a task on a provider that cannot satisfy its capability requirements.
+
+### Personal cloud-account fallback
+
+A personal provider account is eligible only when all of the following are true:
+- The user completed the provider's supported authorization/connection flow.
+- The connection is active and the required scopes are present.
+- The provider is healthy and has remaining quota.
+- The selected execution fits the provider's capability and resource limits.
+
+Credentials must be encrypted and isolated per user, never returned to the browser, logged, or stored as plaintext in D1. Prefer provider OAuth with narrow scopes and revocable tokens. If secure credential storage and token refresh are not implemented for a provider, that provider must remain unavailable rather than accepting an unsafe API-key shortcut.
+
+### Spending and quota policy
+
+- Paid execution is disabled by default.
+- NEXUS must not create paid resources, upgrade plans, enable billing, or exceed an account's configured budget automatically.
+- Paid usage requires explicit user approval with provider, estimated cost and spending ceiling shown before execution.
+- Enforce each provider's quota and NEXUS workspace limits independently.
+- No unlimited-compute claim: fail over across legitimate resources, never bypass provider limits.
+
+### Adapter contract and trust boundary
+
+Each adapter must report provider identity, account owner, health, capabilities, quota, cost class, resource limits and authorization status. The broker selects only compatible candidates. Provider adapters must use short-lived scoped credentials, isolated execution, per-workspace identity, cancellation, bounded output and audit events. Untrusted public volunteer nodes are not accepted automatically; they require explicit pairing and trust verification.
+
+### Delivery status
+
+The compute broker selection policy and unit tests are added as a foundation. This does not yet connect external cloud accounts or launch remote Linux containers. OAuth connection UX, encrypted per-user credential storage, provider-specific adapters, execution dispatch, migration, end-to-end tests and production deployment remain required before personal-account fallback is operational.
