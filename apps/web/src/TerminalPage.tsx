@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type FormEvent} from "react";
 import {ArrowUpRight,CheckCircle2,ChevronRight,Clock3,Terminal as TerminalIcon} from "lucide-react";
+import {openTerminalSocket} from "./terminal-session-client";
 
 type Props={apiBase:string;token:string};
 type Session={sessionId:string;outputTail?:string;lastCommandId?:string;interrupted?:boolean;createdAt?:number};
@@ -12,6 +13,8 @@ export function TerminalPage({apiBase,token}:Props){
  const[command,setCommand]=useState("");
  const[lines,setLines]=useState<Line[]>([]);
  const[busy,setBusy]=useState(false);
+ const[connected,setConnected]=useState(false);
+ const socketRef=useRef<WebSocket|null>(null);
  const[error,setError]=useState("");
  const[inputHistory,setInputHistory]=useState<string[]>([]);
  const[historyIndex,setHistoryIndex]=useState(-1);
@@ -35,20 +38,57 @@ export function TerminalPage({apiBase,token}:Props){
   return()=>{cancelled=true;};
  },[base,token]);
 
+
+ useEffect(()=>{
+  if(!sessionId)return;
+  let cancelled=false;
+  let socket:WebSocket|null=null;
+  openTerminalSocket(base,token,sessionId).then(ws=>{
+   if(cancelled){ws.close();return;}
+   socket=ws;socketRef.current=ws;setConnected(true);setError("");
+   ws.addEventListener("message",event=>{
+    let data:any;
+    try{data=JSON.parse(String(event.data));}catch{setError("Terminal sent an invalid response.");return;}
+    if(data.type==="ready"){
+     if(data.interrupted)setError("Previous runtime stopped. Saved output was restored; unfinished commands were not repeated.");
+     return;
+    }
+    if(data.type==="result"){
+     setLines(v=>[...v,{id:data.commandId||newId(),command:data.command||"",output:data.output||"",exitCode:data.exitCode??0}].slice(-100));
+     setBusy(false);return;
+    }
+    if(data.type==="error"){
+     setError(data.error||"Terminal command failed.");setBusy(false);
+    }
+   });
+   ws.addEventListener("close",()=>{
+    if(socketRef.current===ws)socketRef.current=null;
+    setConnected(false);setBusy(false);
+    if(!cancelled)setError("Live terminal connection closed. Reopen the terminal to reconnect.");
+   });
+  }).catch(e=>{
+   if(!cancelled){setConnected(false);setError(e instanceof Error?e.message:"Could not connect to the live terminal.");}
+  });
+  return()=>{
+   cancelled=true;
+   if(socketRef.current===socket)socketRef.current=null;
+   socket?.close();setConnected(false);
+  };
+ },[base,token,sessionId]);
+
  useEffect(()=>{endRef.current?.scrollIntoView({behavior:"smooth",block:"end"});},[lines,busy]);
+
 
  const submit=async(e:FormEvent)=>{
   e.preventDefault();
   const value=command.trim();
+  const socket=socketRef.current;
   if(!value||busy||!sessionId)return;
+  if(!socket||socket.readyState!==WebSocket.OPEN){setError("Live terminal is not connected. Wait for reconnection before sending commands.");return;}
+  const commandId=newId();
   setCommand("");setBusy(true);setError("");setInputHistory(v=>[value,...v].slice(0,50));setHistoryIndex(-1);
-  try{
-   const response=await fetch(base+"/v1/terminal/execute",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({sessionId,commandId:newId(),command:value})});
-   const data=await response.json();
-   if(!response.ok)throw new Error(data.error||"Command could not be executed.");
-   setLines(v=>[...v,{id:data.commandId,command:value,output:data.output||"",exitCode:data.exitCode??0}].slice(-100));
-  }catch(e){setLines(v=>[...v,{id:newId(),command:value,output:e instanceof Error?e.message:"Execution failed.",exitCode:1}].slice(-100));}
-  finally{setBusy(false);}
+  try{socket.send(JSON.stringify({type:"command",commandId,command:value}));}
+  catch{setBusy(false);setError("Could not send the command over the live terminal connection.");}
  };
  const clear=()=>setLines([]);
  const handleKeyDown=(e:React.KeyboardEvent<HTMLInputElement>)=>{
@@ -57,7 +97,7 @@ export function TerminalPage({apiBase,token}:Props){
  };
 
  return <section className="resource-page terminal-page">
-  <div className="resource-heading"><div><div className="eyebrow">COMPUTE ENVIRONMENT</div><h2>Terminal</h2><p>A workspace-isolated command environment with persistent files and safe recovery.</p></div><div className="terminal-status"><i/> PRIVATE WORKSPACE</div></div>
+  <div className="resource-heading"><div><div className="eyebrow">COMPUTE ENVIRONMENT</div><h2>Terminal</h2><p>A workspace-isolated command environment with persistent files and safe recovery.</p></div><div className="terminal-status"><i/> {connected?"LIVE CONNECTION":"CONNECTING…"}</div></div>
   <div className="notice"><CheckCircle2 size={15}/><span>Commands run in your private workspace. This first executor intentionally supports a restricted command set; it does not expose a general-purpose host shell.</span></div>
   <div className="terminal-window">
    <div className="terminal-titlebar"><div className="terminal-lights"><i/><i/><i/></div><div><TerminalIcon size={13}/> BIGFISH TERMINAL</div><button type="button" onClick={clear}>Clear output</button></div>
@@ -71,7 +111,7 @@ export function TerminalPage({apiBase,token}:Props){
     {busy&&<div className="terminal-running"><span/> Running safe workspace operation…</div>}
     <div ref={endRef}/>
    </div>
-   <form className="terminal-prompt" onSubmit={submit}><span>workspace $</span><input value={command} onChange={e=>setCommand(e.target.value)} onKeyDown={handleKeyDown} placeholder={sessionId?"Enter a command…":"Restoring workspace…"} disabled={!sessionId||busy} autoComplete="off" spellCheck={false}/><button type="submit" disabled={!sessionId||busy||!command.trim()}><ArrowUpRight size={15}/></button></form>
+   <form className="terminal-prompt" onSubmit={submit}><span>workspace $</span><input value={command} onChange={e=>setCommand(e.target.value)} onKeyDown={handleKeyDown} placeholder={!sessionId?"Restoring workspace…":connected?"Enter a command…":"Connecting to terminal…"} disabled={!sessionId||!connected||busy} autoComplete="off" spellCheck={false}/><button type="submit" disabled={!sessionId||!connected||busy||!command.trim()}><ArrowUpRight size={15}/></button></form>
   </div>
   {error&&<div className="notice terminal-notice"><Clock3 size={15}/><span>{error}</span><button type="button" onClick={()=>setError("")}>Dismiss</button></div>}
   <div className="terminal-command-guide"><b>Available commands</b><span>help</span><span>pwd</span><span>ls [path]</span><span>cat file</span><span>mkdir name</span><span>touch file</span><span>write file text</span><span>echo text</span><span>date</span><span>whoami</span></div>
