@@ -114,8 +114,8 @@ export async function saveSettings(settings: NexusSettings): Promise<void> {
 export async function seedWorkspace(): Promise<NexusFile[]> {
   const now = Date.now();
   const starter: NexusFile[] = [
-    { path: "hello.js", content: 'console.log("Hello from NEXUS!");\\nconst platform = "your browser";\\nconsole.log("Running locally in", platform);', updatedAt: now },
-    { path: "README.md", content: "# My NEXUS workspace\\n\\nYour files are stored locally in this browser using IndexedDB.\\n\\nJavaScript runs in an opaque-origin sandbox, not a Linux terminal.", updatedAt: now },
+    { path: "hello.js", content: 'console.log("Hello from NEXUS!");\nconst platform = "your browser";\nconsole.log("Running locally in", platform);', updatedAt: now },
+    { path: "README.md", content: "# My NEXUS workspace\n\nYour files are stored locally in this browser using IndexedDB.\n\nJavaScript runs in an opaque-origin sandbox, not a Linux terminal.", updatedAt: now },
   ];
   const db = await openDatabase();
   try {
