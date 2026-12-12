@@ -97,7 +97,7 @@ export interface WorkflowSnapshot {
 export class WorkflowCheckpointAdapter implements CheckpointAdapter<WorkflowSnapshot, WorkflowSnapshot> {
   readonly type = "workflow" as const; readonly version = "1.0.0";
   capture(state: WorkflowSnapshot): unknown { return state; }
-  restore(payload: unknown, _context: { manifest: CheckpointManifest }): WorkflowSnapshot {
+  restore(payload: unknown): WorkflowSnapshot {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("WORKFLOW_CHECKPOINT_INVALID");
     const v = payload as Record<string,unknown>;
     if (typeof v.workflowId !== "string" || typeof v.workflowVersion !== "string" ||
