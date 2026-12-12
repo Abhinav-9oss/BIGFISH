@@ -1,3 +1,7 @@
+import { createPinnedEgressProxy } from "./egress-proxy.mjs";
+
+const proxiesByBrowser = new WeakMap();
+
 export function getBrowserProviderConfig(env = process.env) {
   const provider = env.BROWSER_RUNTIME_PROVIDER || "local";
 
@@ -63,11 +67,39 @@ export async function connectBrowser(chromium, env = process.env) {
   const config = getBrowserProviderConfig(env);
   if (!config.remote) {
     const testOnlyNoSandbox = env.NODE_ENV === "test" && env.BROWSER_RUNTIME_TEST_ALLOW_NO_SANDBOX === "1";
-    return chromium.launch({
-      headless: true,
-      chromiumSandbox: !testOnlyNoSandbox,
-      args: ["--disable-dev-shm-usage"],
+    const proxy = await createPinnedEgressProxy({
+      allowLoopbackForTests: env.NODE_ENV === "test" && env.BROWSER_RUNTIME_TEST_ALLOW_LOCALHOST === "1",
     });
+    try {
+      const browser = await chromium.launch({
+        headless: true,
+        chromiumSandbox: !testOnlyNoSandbox,
+        proxy: { server: proxy.url, bypass: "" },
+        args: [
+          "--disable-dev-shm-usage",
+          "--disable-quic",
+          "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+          "--proxy-bypass-list=<-loopback>",
+        ],
+      });
+      proxiesByBrowser.set(browser, proxy);
+      browser.on?.("disconnected", () => { void proxy.close().catch(() => {}); });
+      return browser;
+    } catch (error) {
+      await proxy.close();
+      throw error;
+    }
   }
   return chromium.connectOverCDP(config.endpoint, { headers: config.headers });
+}
+
+export async function closeBrowser(browser) {
+  if (!browser) return;
+  const proxy = proxiesByBrowser.get(browser);
+  proxiesByBrowser.delete(browser);
+  try {
+    await browser.close();
+  } finally {
+    await proxy?.close();
+  }
 }
