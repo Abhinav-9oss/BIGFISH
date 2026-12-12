@@ -10,6 +10,7 @@ window.addEventListener("message", (event) => {
   if (event.source !== parent || started || !event.ports || event.ports.length !== 1) return;
   started = true;
   const outputPort = event.ports[0];
+  outputPort.postMessage({type:"log",value:"SANDBOX_FRAME_ORIGIN_" + location.origin});
   const source = event.data && typeof event.data.source === "string" ? event.data.source : "";
   const workerSource = String.raw`
 self.addEventListener("message", async event => {
