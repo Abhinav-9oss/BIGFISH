@@ -155,7 +155,7 @@ test("worker message flooding cannot forge control messages or exceed output lim
   await expect(page.locator(".nx-output")).toContainText("Execution completed.", { timeout: 7000 });
   const output = await page.locator(".nx-output").innerText();
   expect(output).not.toContain("FORGED_DONE");
-  expect(output.split("\\n").length).toBeLessThanOrEqual(80);
+  expect(output.split("\n").length).toBeLessThanOrEqual(80);
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
 });
 
