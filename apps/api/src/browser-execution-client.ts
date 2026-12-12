@@ -45,7 +45,7 @@ export class HttpBrowserRuntime {
           ...(body === undefined ? {} : { "Content-Type": "application/json" }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(25_000),
         redirect: "error",
       });
     } catch {
@@ -98,7 +98,7 @@ export class HttpBrowserRuntime {
     }
     if (!response.ok) throw new BrowserRuntimeError("BROWSER_SCREENSHOT_FAILED", response.status);
     const contentLength = Number(response.headers.get("content-length") || 0);
-    if (contentLength > 1_500_000) throw new BrowserRuntimeError("BROWSER_RUNTIME_IMAGE_TOO_LARGE", 413);
+    if (contentLength > 8 * 1024 * 1024) throw new BrowserRuntimeError("BROWSER_RUNTIME_IMAGE_TOO_LARGE", 413);
     if (!response.headers.get("content-type")?.startsWith("image/png")) {
       throw new BrowserRuntimeError("BROWSER_RUNTIME_INVALID_IMAGE", 502);
     }
