@@ -95,6 +95,7 @@ self.addEventListener("message", async event => {
     outputPort.close();
   }
 }, {once:false});
+window.parent.postMessage({type:"nexus-executor-ready"}, "*");
   </script>
 </head>
 <body></body>
