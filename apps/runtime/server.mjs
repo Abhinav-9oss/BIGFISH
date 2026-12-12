@@ -242,7 +242,13 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && req.url.startsWith("/v1/terminal/sessions?")) {
     const workspaceId = new URL(req.url, "http://runtime.internal").searchParams.get("workspaceId") || "";
     if (!validWorkspaceId(workspaceId)) return send(res, 400, { error: "INVALID_WORKSPACE" });
-    return send(res, 200, { sessions: Object.values(state.terminalSessions).filter(session => session && session.workspaceId === workspaceId) });
+    const sessions = Object.values(state.terminalSessions)
+      .filter(session => session && session.workspaceId === workspaceId)
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+      .slice(0, 25)
+      .map(session => ({ sessionId: session.sessionId, workspaceId, outputTail: session.outputTail || "",
+        lastCommandId: session.lastCommandId || null, interrupted: session.interrupted === true, createdAt: session.createdAt || 0 }));
+    return send(res, 200, { sessions });
   }
   if (req.method === "POST" && req.url === "/v1/terminal/execute") {
     let body;
@@ -266,6 +272,10 @@ const server = http.createServer(async (req, res) => {
       session.lastCommandId = commandId; session.lastExitCode = result.exitCode;
       session.outputTail = (String(session.outputTail || "") + "\n$ " + command + "\n" + result.output).slice(-MAX_TERMINAL_OUTPUT);
       session.interrupted = false; state.terminalSessions[key] = session;
+      const workspaceKeys = Object.keys(state.terminalSessions)
+        .filter(existingKey => existingKey.startsWith(workspaceId + ":"))
+        .sort((a, b) => (state.terminalSessions[a].createdAt || 0) - (state.terminalSessions[b].createdAt || 0));
+      for (const staleKey of workspaceKeys.slice(0, Math.max(0, workspaceKeys.length - 50))) delete state.terminalSessions[staleKey];
       await persistState();
       return send(res, 200, { ...record, duplicate: false, sessionId });
     } catch (error) { return send(res, 400, { error: error instanceof Error ? error.message : "COMMAND_FAILED" }); }
