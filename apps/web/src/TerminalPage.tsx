@@ -74,6 +74,6 @@ export function TerminalPage({apiBase,token}:Props){
    <form className="terminal-prompt" onSubmit={submit}><span>workspace $</span><input value={command} onChange={e=>setCommand(e.target.value)} onKeyDown={handleKeyDown} placeholder={sessionId?"Enter a command…":"Restoring workspace…"} disabled={!sessionId||busy} autoComplete="off" spellCheck={false}/><button type="submit" disabled={!sessionId||busy||!command.trim()}><ArrowUpRight size={15}/></button></form>
   </div>
   {error&&<div className="notice terminal-notice"><Clock3 size={15}/><span>{error}</span><button type="button" onClick={()=>setError("")}>Dismiss</button></div>}
-  <div className="terminal-command-guide"><b>Available commands</b><span>help</span><span>pwd</span><span>ls [path]</span><span>cat file</span><span>mkdir name</span><span>touch file</span><span>echo text</span><span>date</span><span>whoami</span></div>
+  <div className="terminal-command-guide"><b>Available commands</b><span>help</span><span>pwd</span><span>ls [path]</span><span>cat file</span><span>mkdir name</span><span>touch file</span><span>write file text</span><span>echo text</span><span>date</span><span>whoami</span></div>
  </section>;
 }
