@@ -21,4 +21,12 @@ export default defineConfig({
   plugins: [react(), omitBundledOnnxWasm()],
   server: { port: 5173, strictPort: true },
   preview: { port: 4173, strictPort: true },
+  build: {
+    rollupOptions: {
+      input: {
+        bigfish: new URL('./index.html', import.meta.url).pathname,
+        nexus: new URL('./nexus.html', import.meta.url).pathname,
+      },
+    },
+  },
 });
