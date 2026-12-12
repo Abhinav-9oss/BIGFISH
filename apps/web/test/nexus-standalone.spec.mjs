@@ -353,6 +353,9 @@ test("restoring an empty backup clears the editor and stays empty after reload",
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
   await page.getByRole("button", { name: "File Manager" }).first().click();
   await expect(page.locator(".nx-file-row")).toHaveCount(0);
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await expect(page.getByRole("combobox", { name: "Choose source file" })).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "Code editor" })).toHaveValue("");
 });
 
 test("valid workspace backups larger than 5 MB JSON overhead can be restored and re-exported", async ({ page }) => {
