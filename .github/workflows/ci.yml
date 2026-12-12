@@ -18,7 +18,8 @@ jobs:
       - name: Install Chromium for browser runtime tests
         run: npx playwright install --with-deps chromium
       - name: Install Chromium for BIGFISH browser runtime Playwright version
-        run: npx --yes playwright@1.56.1 install chromium
+        working-directory: apps/browser-runtime
+        run: npx playwright install chromium
       - run: npm run typecheck
       - run: npm run build
       - name: Bundle Cloudflare Worker without deploying
