@@ -63,7 +63,10 @@ test("rejects oversized IDs, URLs, messages, message counts, and payloads", () =
   assert.equal(validBrowserCheckpoint(tooManyMessages), false);
 
   const tooLarge = valid();
-  tooLarge.messages[1].content = "x".repeat(63_000);
+  tooLarge.messages = Array.from({ length: 6 }, (_, index) => ({
+    role: index === 0 ? "system" : "user",
+    content: "x".repeat(12_000),
+  }));
   assert.equal(validBrowserCheckpoint(tooLarge), false);
 });
 
