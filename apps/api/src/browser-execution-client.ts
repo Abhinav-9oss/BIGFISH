@@ -90,7 +90,7 @@ export class HttpBrowserRuntime {
         method: "POST",
         headers: { Authorization: "Bearer " + this.token, "Content-Type": "application/json", Accept: "image/png" },
         body: JSON.stringify({ sessionId }),
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(15_000),
         redirect: "error",
       });
     } catch {
@@ -103,7 +103,7 @@ export class HttpBrowserRuntime {
       throw new BrowserRuntimeError("BROWSER_RUNTIME_INVALID_IMAGE", 502);
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length < 8 || bytes.length > 1_500_000
+    if (bytes.length < 8 || bytes.length > 8 * 1024 * 1024
         || bytes[0] !== 137 || bytes[1] !== 80 || bytes[2] !== 78 || bytes[3] !== 71) {
       throw new BrowserRuntimeError("BROWSER_RUNTIME_INVALID_IMAGE", 502);
     }
