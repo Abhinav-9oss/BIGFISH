@@ -555,7 +555,7 @@ function attachTerminalWebSocket(socket, ticket, releaseSocket) {
 server.on("upgrade", async (req, socket) => {
   socket.on("error", () => {});
   const url = new URL(req.url || "/", "http://runtime.internal");
-  if (url.pathname !== "/v1/terminal/ws" || !authorized(req)) {
+  if (url.pathname !== "/v1/terminal/ws") {
     socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
     socket.destroy();
     return;
