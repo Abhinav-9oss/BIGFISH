@@ -10,6 +10,7 @@ interface AgentWorkerEnv {
   LOCAL_RUNTIME_KIND?: string;
   LOCAL_RUNTIME_MAX_CONCURRENCY?: string;
   LOCAL_RUNTIME_MAX_DAILY_TASKS?: string;
+  COMPUTE_MAX_DAILY_TASKS?: string;
   LOCAL_RUNTIME_MAX_INPUT_CHARS?: string;
   LOCAL_RUNTIME_MAX_OUTPUT_TOKENS?: string;
 }
@@ -252,7 +253,7 @@ export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
   const nodeConcurrency = Number.isFinite(configuredConcurrency)
     ? Math.max(1, Math.min(4, Math.floor(configuredConcurrency)))
     : 1;
-  const configuredDailyLimit = Number(env.LOCAL_RUNTIME_MAX_DAILY_TASKS ?? "50");
+  const configuredDailyLimit = Number(env.COMPUTE_MAX_DAILY_TASKS ?? env.LOCAL_RUNTIME_MAX_DAILY_TASKS ?? "50");
   const dailyTaskLimit = Number.isFinite(configuredDailyLimit)
     ? Math.max(1, Math.min(500, Math.floor(configuredDailyLimit)))
     : 50;
