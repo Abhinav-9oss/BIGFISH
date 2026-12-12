@@ -851,6 +851,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         ? Math.max(1, Math.min(500, Math.floor(configuredDailyLimit)))
         : 50;
       const usageDate = new Date().toISOString().slice(0, 10);
+      let quotaReserved = false;
       try {
         const reservation = await env.DB.prepare(
           "INSERT INTO compute_usage_daily (workspace_id,usage_date,tasks_started) VALUES (?,?,1) " +
@@ -860,17 +861,21 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         if (reservation.meta.changes !== 1) {
           return json({ error: "COMPUTE_DAILY_QUOTA_EXCEEDED", dailyLimit: dailyTaskLimit }, 429, corsOrigin);
         }
+        quotaReserved = true;
         const claim = await claimBrowserTask(env.DB, session.membership.workspace_id, session.membership.id, nodeId);
         if (!claim) {
           await env.DB.prepare(
             "UPDATE compute_usage_daily SET tasks_started=MAX(0,tasks_started-1),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE workspace_id=? AND usage_date=?",
           ).bind(session.membership.workspace_id, usageDate).run();
+          quotaReserved = false;
         }
         return json({ claim, dailyLimit: dailyTaskLimit }, 200, corsOrigin);
       } catch {
-        await env.DB.prepare(
-          "UPDATE compute_usage_daily SET tasks_started=MAX(0,tasks_started-1),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE workspace_id=? AND usage_date=?",
-        ).bind(session.membership.workspace_id, usageDate).run().catch(() => undefined);
+        if (quotaReserved) {
+          await env.DB.prepare(
+            "UPDATE compute_usage_daily SET tasks_started=MAX(0,tasks_started-1),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE workspace_id=? AND usage_date=?",
+          ).bind(session.membership.workspace_id, usageDate).run().catch(() => undefined);
+        }
         return json({ error: "TASK_CLAIM_FAILED" }, 503, corsOrigin);
       }
     }
