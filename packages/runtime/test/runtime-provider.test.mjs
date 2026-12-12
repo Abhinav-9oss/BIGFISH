@@ -109,6 +109,8 @@ test("worker spec cannot exceed provider resources or include inline secrets", (
   assert.deepEqual(validateWorkerSpec(base, p), []);
   assert.ok(validateWorkerSpec({ ...base, memoryMb: 2048 }, p).some((error) => error.includes("memory")));
   assert.ok(validateWorkerSpec({ ...base, environment: { API_KEY: "plaintext-secret" } }, p).some((error) => error.includes("secret")));
+  assert.ok(validateWorkerSpec({ ...base, environment: { BIGFISH_WORKER_TOKEN: "abc123" } }, p).some((error) => error.includes("secret")));
+  assert.ok(validateWorkerSpec({ ...base, region: "us-east" }, p).some((error) => error.includes("region")));
 });
 
 
@@ -156,4 +158,26 @@ test("broker provisions only through the adapter matching the selected provider"
   });
   assert.equal(snapshot.workerId, "worker-1");
   assert.equal(snapshot.providerId, p.id);
+});
+
+
+test("broker rejects live region and execution-duration drift", async () => {
+  const p = provider();
+  const adapter = {
+    providerId: p.id,
+    async inspectCapabilities() { return { ...p.capabilities, regions: ["us"], maxExecutionSeconds: 60 }; },
+    async provisionWorker() { throw new Error("must not provision"); },
+    async inspectWorker() { throw new Error("not used"); },
+    async stopWorker() {},
+    async deleteWorker() {},
+  };
+  const broker = new RuntimeBroker({
+    async list() { return [p]; },
+    adapterFor(id) { return id === p.id ? adapter : null; },
+  }, requirements);
+  await assert.rejects(() => broker.provision({
+    workerId: "worker-region-test", providerId: p.id, image: "ghcr.io/example/bigfish-worker:stable",
+    region: "eu", cpuCores: 0.5, memoryMb: 512, environment: { NODE_ENV: "production" },
+    secretReferences: ["BIGFISH_WORKER_TOKEN"], maximumMonthlyCostUsd: 0,
+  }), /Live provider capabilities/);
 });
