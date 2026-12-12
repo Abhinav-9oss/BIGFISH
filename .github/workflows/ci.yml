@@ -33,7 +33,7 @@ jobs:
           ready=0
           for attempt in $(seq 1 36); do
             status=$(curl --silent --show-error --location --max-time 15 --output /tmp/nexus-preview-executor.html --write-out "%{http_code}" "$preview/nexus-executor.html" || true)
-            if [ "$status" = "200" ] && grep -q "NEXUS_PHASE2_EXECUTOR_REVISION_8B091790" /tmp/nexus-preview-executor.html; then
+            if [ "$status" = "200" ] && grep -q "NEXUS_PHASE2_EXECUTOR_REVISION_3A9A6249" /tmp/nexus-preview-executor.html; then
               ready=1
               break
             fi
