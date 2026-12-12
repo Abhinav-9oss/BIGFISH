@@ -76,7 +76,7 @@ console.log("NETWORK_" + network);`;
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.locator(".nx-output")).toContainText("WORKSPACE_STORAGE_BLOCKED", { timeout: 10000 });
   await expect(page.locator(".nx-output")).not.toContainText("WORKSPACE_STORAGE_ACCESSIBLE");
-  await expect(page.locator(".nx-output")).toContainText("SANDBOX_ORIGIN_null");
+  await expect(page.locator(".nx-output")).toContainText("SANDBOX_FRAME_ORIGIN_null");
   await expect(page.locator(".nx-output")).toContainText("NETWORK_BLOCKED");
 });
 
@@ -269,7 +269,7 @@ test("file and folder name collisions cannot remove unrelated root files", async
   await page.getByRole("button", { name: "File Manager" }).first().click();
   page.once("dialog", dialog => dialog.accept("assets"));
   await page.getByRole("button", { name: "New folder" }).click();
-  await expect(page.locator(".nx-error")).toContainText("collide");
+  await expect(page.locator(".nx-error")).toContainText("valid, unused folder name");
   await expect(page.getByRole("button", { name: "assets" })).toBeVisible();
 });
 
