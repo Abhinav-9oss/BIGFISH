@@ -943,6 +943,8 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     try {
       if (action === "navigate") {
         let body: {url?:unknown};
+        const contentLength = Number(request.headers.get("content-length") || 0);
+        if (contentLength > 4096) return json({ error: "REQUEST_BODY_TOO_LARGE" }, 413, corsOrigin);
         const rawBody = await request.text();
         if (rawBody.length > 4096) return json({ error: "REQUEST_BODY_TOO_LARGE" }, 413, corsOrigin);
         try { body = JSON.parse(rawBody) as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
