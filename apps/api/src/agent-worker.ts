@@ -394,7 +394,7 @@ export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
     const outcome = await engine.executeNext(
       workspaceId,
       "native:" + nodeId,
-      { maxInputChars, maxInputTokens: 6000, maxOutputTokens },
+      { maxInputChars, maxInputTokens: 6000, maxOutputTokens, maxConcurrentTasks: nodeConcurrency },
     );
     if (outcome.status === "idle") {
       await env.DB.prepare(
