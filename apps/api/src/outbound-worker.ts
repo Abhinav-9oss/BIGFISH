@@ -92,7 +92,7 @@ export async function handleOutboundWorkerRequest(request:Request,env:OutboundWo
   }
   if(action==="checkpoint") {
     const expected=body.expectedVersion===null?null:body.expectedVersion;
-    if(expected!==null&&(!Number.isInteger(expected)||Number(expected)<1))return json({error:"INVALID_CHECKPOINT_VERSION"},400);
+    if(expected!==null&&(!Number.isSafeInteger(expected)||Number(expected)<1||Number(expected)>=Number.MAX_SAFE_INTEGER))return json({error:"INVALID_CHECKPOINT_VERSION"},400);
     const steps=body.completedStepIds;
     if(!Array.isArray(steps)||steps.length>100||steps.some(v=>typeof v!=="string"||!v.length||v.length>100))return json({error:"INVALID_CHECKPOINT_STEPS"},400);
     let stateJson:string; try{stateJson=JSON.stringify(body.state??null);}catch{return json({error:"INVALID_CHECKPOINT_STATE"},400);}
