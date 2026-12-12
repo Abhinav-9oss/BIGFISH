@@ -97,7 +97,8 @@ export class HttpBrowserRuntime {
       throw new BrowserRuntimeError("BROWSER_RUNTIME_UNAVAILABLE", 503);
     }
     if (!response.ok) throw new BrowserRuntimeError("BROWSER_SCREENSHOT_FAILED", response.status);
-    const contentLength = Number(response.headers.get("content-length") || 0);\n    if (contentLength > 1_500_000) throw new BrowserRuntimeError("BROWSER_RUNTIME_IMAGE_TOO_LARGE", 413);\n    if (!response.headers.get("content-type")?.startsWith("image/png")) {
+    const contentLength = Number(response.headers.get("content-length") || 0);
+    if (contentLength > 1_500_000) throw new BrowserRuntimeError("BROWSER_RUNTIME_IMAGE_TOO_LARGE", 413);\n    if (!response.headers.get("content-type")?.startsWith("image/png")) {
       throw new BrowserRuntimeError("BROWSER_RUNTIME_INVALID_IMAGE", 502);
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
