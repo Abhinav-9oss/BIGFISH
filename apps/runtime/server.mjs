@@ -520,7 +520,7 @@ function attachTerminalWebSocket(socket, ticket) {
 server.on("upgrade", (req, socket) => {
   const url = new URL(req.url || "/", "http://runtime.internal");
   if (url.pathname !== "/v1/terminal/ws" || !authorized(req)) {
-    socket.write("HTTP/1.1 401 Unauthorized\\r\\nConnection: close\\r\\n\\r\\n");
+    socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
     socket.destroy();
     return;
   }
@@ -532,19 +532,19 @@ server.on("upgrade", (req, socket) => {
     !String(req.headers.connection || "").toLowerCase().split(",").map(value => value.trim()).includes("upgrade") ||
     req.headers["sec-websocket-version"] !== "13" || !validKey ||
     !protocols.includes("bigfish.terminal.v1")) {
-    socket.write("HTTP/1.1 400 Bad Request\\r\\nConnection: close\\r\\n\\r\\n");
+    socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
     socket.destroy();
     return;
   }
   const ticket = consumeTerminalTicket(req.headers["x-bigfish-terminal-ticket"], origin);
   if (!ticket) {
-    socket.write("HTTP/1.1 401 Unauthorized\\r\\nConnection: close\\r\\n\\r\\n");
+    socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
     socket.destroy();
     return;
   }
   const accept = createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
-  socket.write("HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: " +
-    accept + "\\r\\nSec-WebSocket-Protocol: bigfish.terminal.v1\\r\\n\\r\\n");
+  socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+    accept + "\r\nSec-WebSocket-Protocol: bigfish.terminal.v1\r\n\r\n");
   attachTerminalWebSocket(socket, ticket);
 });
 
