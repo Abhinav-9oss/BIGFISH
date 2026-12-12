@@ -83,7 +83,7 @@ export async function openTerminalSocket(
   socketUrl.protocol = apiUrl.protocol === "https:" ? "wss:" : "ws:";
   socketUrl.searchParams.set("ticket", ticketBody.ticket);
   return await new Promise<WebSocket>((resolve, reject) => {
-    const socket = new WebSocket(socketUrl.toString(), "bigfish.terminal.v1");
+    const socket = new WebSocket(socketUrl.toString());
     let settled = false;
     const timeout = window.setTimeout(() => {
       if (settled) return;
