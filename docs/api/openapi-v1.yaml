@@ -995,7 +995,7 @@ components:
       properties:
         title: { type: string }
         url: { type: string, format: uri-reference }
-        text: { type: string, maxLength: 24000 }
+        text: { type: string, maxLength: 16000 }
         headings:
           type: array
           items:
