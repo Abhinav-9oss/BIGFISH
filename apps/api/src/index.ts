@@ -874,6 +874,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (!publicSessionId) {
       if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405, corsOrigin);
       try {
+        await env.DB.prepare("DELETE FROM browser_sessions WHERE expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now')").run();
         const active = await env.DB.prepare(
           "SELECT COUNT(*) AS total FROM browser_sessions WHERE workspace_id=? AND user_id=? AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')",
         ).bind(session.membership.workspace_id, session.membership.id).first<{total:number}>();
