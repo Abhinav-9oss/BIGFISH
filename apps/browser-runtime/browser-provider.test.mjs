@@ -86,7 +86,7 @@ test("CDP configuration rejects malformed endpoints, credentials, fragments, and
     BROWSER_CDP_TOKEN: "a-secure-test-token-with-sufficient-length",
   };
   assert.throws(() => getBrowserProviderConfig({ ...base, BROWSER_CDP_ENDPOINT: "not-a-url" }), /valid WebSocket URL/);
-  assert.throws(() => getBrowserProviderConfig({ ...base, BROWSER_CDP_ENDPOINT: "wss://user:pass@browser.example.test/devtools" }), /credentials or a fragment/);
+  assert.throws(() => getBrowserProviderConfig({ ...base, BROWSER_CDP_ENDPOINT: "wss://user:pass@browser.example.test/devtools" }), /credentials, query parameters, or a fragment/);
   assert.throws(() => getBrowserProviderConfig({ ...base, BROWSER_CDP_ENDPOINT: "wss://browser.example.test/devtools#fragment" }), /query parameters, or a fragment/);
   assert.throws(() => getBrowserProviderConfig({ ...base, BROWSER_CDP_ENDPOINT: "wss://browser.example.test/devtools?token=secret" }), /query parameters, or a fragment/);
   assert.throws(() => getBrowserProviderConfig({
