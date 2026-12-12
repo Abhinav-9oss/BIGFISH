@@ -57,12 +57,12 @@ export default function NexusPCApp() {
   }, []);
 
   useEffect(() => {
-    if (!files.length) return;
+    if (status !== "Local workspace ready · IndexedDB") return;
     const timer = window.setTimeout(() => {
       void saveSettings({ ...settings, windows: windows.map(({ id, minimized, maximized }) => ({ id, minimized, maximized })) }).catch(reason => setError(reason instanceof Error ? reason.message : "Could not save desktop settings."));
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [settings.wallpaper, windows, files.length]);
+  }, [settings.wallpaper, windows, status]);
 
   const openApp = (id: AppId) => {
     const z = ++zRef.current;
@@ -117,6 +117,7 @@ export default function NexusPCApp() {
     if (!window.confirm("Delete " + path + " from this browser?")) return;
     await deleteFile(path);
     const next = files.filter(file => file.path !== path); setFiles(next);
+    delete draftsRef.current[path];
     if (selectedPath === path) { const nextFile = next[0]; setSelectedPath(nextFile?.path ?? ""); setSource(nextFile ? (draftsRef.current[nextFile.path] ?? nextFile.content) : ""); }
     setStatus("File deleted locally");
   };
@@ -157,8 +158,9 @@ export default function NexusPCApp() {
     setError("");
     setStatus("Saving changes…");
     try {
-      await updateFile(selectedPath, source);
-      delete draftsRef.current[selectedPath];
+      const savedSource = source;
+      await updateFile(selectedPath, savedSource);
+      if (draftsRef.current[selectedPath] === savedSource) delete draftsRef.current[selectedPath];
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not save this file.");
       setStatus("Save failed");
