@@ -26,7 +26,8 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
   await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
 
   const runtimeFile = fileURLToPath(new URL("./server.mjs", import.meta.url));
-  let childStderr = "";\n  const child = spawn(process.execPath, [runtimeFile], {
+  let childStderr = "";
+  const child = spawn(process.execPath, [runtimeFile], {
     env: {
       ...process.env,
       PORT: String(port),
@@ -36,8 +37,10 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
       BROWSER_MAX_SESSIONS: "1",
       BROWSER_SESSION_TTL_MS: "60000",
     },
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "pipe"],
   });
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => { childStderr += chunk; });
   const baseUrl = `http://127.0.0.1:${port}`;
   const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
   const post = (path, body = {}) => fetch(baseUrl + path, { method: "POST", headers, body: JSON.stringify(body) });
