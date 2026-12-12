@@ -185,6 +185,7 @@ test("terminal and runtime checkpoints survive runtime process restart", async (
   const port = address.port;
   await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
   const token = "test-runtime-token-that-is-at-least-32-characters";
+  const ticketSecret = "test-terminal-ticket-secret-at-least-32-characters";
   const runtimeFile = fileURLToPath(new URL("./server.mjs", import.meta.url));
   const baseUrl = "http://127.0.0.1:" + port;
   const headers = { authorization: "Bearer " + token, "content-type": "application/json" };
@@ -250,6 +251,7 @@ test("restricted terminal commands are workspace-isolated and idempotent", async
   const port = address.port;
   await new Promise((resolve, reject) => probe.close(error => error ? reject(error) : resolve()));
   const token = "test-runtime-token-that-is-at-least-32-characters";
+  const ticketSecret = "test-terminal-ticket-secret-at-least-32-characters";
   const runtimeFile = fileURLToPath(new URL("./server.mjs", import.meta.url));
   const child = spawn(process.execPath, [runtimeFile], { env: {
     ...process.env, PORT: String(port), LOCAL_RUNTIME_TOKEN: token, TERMINAL_TICKET_SECRET: ticketSecret, OLLAMA_BASE_URL: "http://127.0.0.1:9",
