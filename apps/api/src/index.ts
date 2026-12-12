@@ -367,12 +367,13 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     const ticket = url.searchParams.get("ticket") ?? "";
     const payload = await verifyTerminalTicket(ticket, env.TERMINAL_TICKET_SECRET);
     if (!payload || payload.origin !== corsOrigin) return json({ error: "TERMINAL_TICKET_INVALID_OR_EXPIRED" }, 401, corsOrigin);
-    const upstreamHeaders = new Headers(request.headers);
-    upstreamHeaders.delete("Authorization");
-    upstreamHeaders.set("X-BIGFISH-Terminal-Ticket", ticket);
     const target = env.LOCAL_RUNTIME_URL.replace(/\/+$/, "") + "/v1/terminal/ws";
     try {
-      return await fetch(new Request(target, { method: "GET", headers: upstreamHeaders }));
+      return await fetch(target, { headers: {
+        Upgrade: "websocket",
+        Origin: corsOrigin,
+        "X-BIGFISH-Terminal-Ticket": ticket,
+      } });
     } catch {
       return json({ error: "TERMINAL_RUNTIME_UNAVAILABLE" }, 503, corsOrigin);
     }
