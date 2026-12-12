@@ -382,9 +382,12 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
         const data = await apiPost("/v1/agent-os/runtime/claim");
         const claim = data.claim as BrowserClaim | null;
         if (!claim) return;
-        if (cancelled || !runningRef.current) {
-          void apiPost("/v1/agent-os/runtime/fail", {
-            taskId: claim.task.id, leaseToken: claim.leaseToken, errorCode: "RUNTIME_STOPPED_DURING_CLAIM",
+        if (cancelled || !runningRef.current || terminalOperationRef.current) {
+          const errorCode = terminalOperationRef.current && runningRef.current
+            ? "RUNTIME_BUSY_DURING_TERMINAL_CLEANUP"
+            : "RUNTIME_STOPPED_DURING_CLAIM";
+          await apiPost("/v1/agent-os/runtime/fail", {
+            taskId: claim.task.id, leaseToken: claim.leaseToken, errorCode,
           }).catch(() => {});
           return;
         }
