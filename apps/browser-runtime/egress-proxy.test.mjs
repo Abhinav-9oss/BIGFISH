@@ -222,7 +222,7 @@ test("CONNECT cancellation during DNS resolution never opens a late upstream soc
     });
     const client = net.connect(Number(new URL(proxy.url).port), "127.0.0.1");
     await once(client, "connect");
-    client.write("CONNECT cancel.example.test:443 HTTP/1.1\\r\\nHost: cancel.example.test:443\\r\\n\\r\\n");
+    client.write("CONNECT cancel.example.test:443 HTTP/1.1\r\nHost: cancel.example.test:443\r\n\r\n");
     await dnsStarted;
 
     if (closeProxy) {
@@ -240,4 +240,41 @@ test("CONNECT cancellation during DNS resolution never opens a late upstream soc
     assert.equal(connectCalls, 0, closeProxy ? "proxy shutdown" : "client cancellation");
     if (!closeProxy) await proxy.close();
   }
+});
+
+
+test("HTTP cancellation during DNS resolution never opens a late upstream request", async () => {
+  let releaseDns;
+  let markDnsStarted;
+  let upstreamRequestCalls = 0;
+  const dnsStarted = new Promise((resolve) => { markDnsStarted = resolve; });
+  const pendingDns = new Promise((resolve) => { releaseDns = resolve; });
+  const proxy = await createPinnedEgressProxy({
+    resolver: async () => {
+      markDnsStarted();
+      return pendingDns;
+    },
+    httpRequest: () => {
+      upstreamRequestCalls += 1;
+      throw new Error("late HTTP upstream request must not be opened");
+    },
+  });
+  const request = http.request({
+    host: "127.0.0.1",
+    port: Number(new URL(proxy.url).port),
+    method: "GET",
+    path: "http://cancel-http.example.test/resource",
+    headers: { host: "cancel-http.example.test" },
+  });
+  request.on("error", () => {});
+  request.end();
+  await dnsStarted;
+
+  const requestClosed = once(request, "close");
+  request.destroy();
+  await requestClosed;
+  releaseDns([{ address: "93.184.216.34", family: 4 }]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(upstreamRequestCalls, 0);
+  await proxy.close();
 });
