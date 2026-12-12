@@ -13,11 +13,15 @@ jobs:
         with:
           node-version: 22
       - run: npm install
+      - name: Install Chromium for browser runtime tests
+        run: npx playwright install --with-deps chromium
       - run: npm run typecheck
       - run: npm run build
       - name: Bundle Cloudflare Worker without deploying
         run: npx wrangler deploy --dry-run --outdir /tmp/bigfish-worker --config apps/api/wrangler.toml
       - run: npm run test
+      - name: Validate browser runtime syntax
+        run: node --check apps/browser-runtime/server.mjs
       - name: Validate local runtime bridge syntax
         run: node --check apps/runtime/server.mjs
       - name: Test local runtime request validation and concurrency
