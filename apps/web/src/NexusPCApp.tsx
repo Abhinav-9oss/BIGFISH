@@ -59,7 +59,7 @@ export default function NexusPCApp() {
   useEffect(() => {
     if (!files.length) return;
     const timer = window.setTimeout(() => {
-      void saveSettings({ ...settings, windows: windows.map(item => item.id) }).catch(reason => setError(reason instanceof Error ? reason.message : "Could not save desktop settings."));
+      void saveSettings({ ...settings, windows: windows.map(({ id, minimized, maximized }) => ({ id, minimized, maximized })) }).catch(reason => setError(reason instanceof Error ? reason.message : "Could not save desktop settings."));
     }, 250);
     return () => window.clearTimeout(timer);
   }, [settings.wallpaper, windows, files.length]);
@@ -141,7 +141,7 @@ export default function NexusPCApp() {
     try {
       if (file.size > 5_000_000) throw new Error("Backup exceeds the 5 MB limit.");
       const parsed = validateBackup(JSON.parse(await file.text()));
-      await replaceFiles(parsed); setFiles(parsed);
+      await replaceFiles(parsed); setFiles(parsed); draftsRef.current = {};
       const first = parsed.find(item => item.path.endsWith(".js")) ?? parsed[0];
       if (first) { setSelectedPath(first.path); setSource(first.content); }
       setStatus("Backup restored locally");
