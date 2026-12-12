@@ -147,6 +147,7 @@ export async function createPinnedEgressProxy({
   connect = net.connect,
   allowLoopbackForTests = false,
 } = {}) {
+  const clientSockets = new Set();
   const server = http.createServer({ maxHeaderSize: MAX_HEADER_BYTES }, async (request, response) => {
     let upstream;
     try {
@@ -176,6 +177,11 @@ export async function createPinnedEgressProxy({
       upstream?.destroy();
       sendProxyError(response, error);
     }
+  });
+
+  server.on("connection", (socket) => {
+    clientSockets.add(socket);
+    socket.once("close", () => clientSockets.delete(socket));
   });
 
   server.on("upgrade", (_request, clientSocket) => {
@@ -237,6 +243,7 @@ export async function createPinnedEgressProxy({
     close() {
       if (!closePromise) closePromise = new Promise((resolve, reject) => {
         server.close((error) => error ? reject(error) : resolve());
+        for (const socket of clientSockets) socket.destroy();
         server.closeAllConnections?.();
       });
       return closePromise;
