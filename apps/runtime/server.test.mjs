@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 test("runtime rejects malformed requests and safely caps concurrency", async () => {
   const upstream = createServer(async (req, res) => {
