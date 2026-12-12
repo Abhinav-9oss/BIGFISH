@@ -853,7 +853,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
 
 
 
-  const browserSessionMatch = url.pathname.match(/^\/v1\/browser\/sessions(?:\/([^/]+)\/(navigate|inspect|screenshot|close))?$/);
+  const browserSessionMatch = url.pathname.match(/^\/v1\/browser\/sessions(?:\/([^/]+)\/(navigate|inspect|screenshot|close|follow-link|search))?$/);
   if (browserSessionMatch) {
     let session;
     try { session = await requireSession(request, env); } catch {
@@ -956,6 +956,25 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       }
       if (action === "inspect") {
         return json(await runtime.inspect(owned.runtime_session_id), 200, corsOrigin);
+      }
+      if (action === "follow-link" || action === "search") {
+        const contentLength = Number(request.headers.get("content-length") || 0);
+        if (contentLength > 4096) return json({ error: "REQUEST_BODY_TOO_LARGE" }, 413, corsOrigin);
+        const rawBody = await request.text();
+        if (rawBody.length > 4096) return json({ error: "REQUEST_BODY_TOO_LARGE" }, 413, corsOrigin);
+        let parsed: unknown;
+        try { parsed = JSON.parse(rawBody); } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "INVALID_JSON" }, 400, corsOrigin);
+        const body = parsed as {index?: unknown; query?: unknown};
+        if (action === "follow-link") {
+          if (!Number.isInteger(body.index) || Number(body.index) < 0 || Number(body.index) >= 25) {
+            return json({ error: "INVALID_BROWSER_LINK_INDEX" }, 400, corsOrigin);
+          }
+          return json(await runtime.followLink(owned.runtime_session_id, Number(body.index)), 200, corsOrigin);
+        }
+        const query = typeof body.query === "string" ? body.query.trim() : "";
+        if (!query || query.length > 300) return json({ error: "INVALID_SEARCH_QUERY" }, 400, corsOrigin);
+        return json(await runtime.search(owned.runtime_session_id, query), 200, corsOrigin);
       }
       if (action === "screenshot") {
         const image = await runtime.screenshot(owned.runtime_session_id);
