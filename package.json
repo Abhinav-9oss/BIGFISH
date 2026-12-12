@@ -11,7 +11,7 @@
     "dev:api": "npm run dev --workspace @bigfish/api",
     "build": "npm run build --workspace @bigfish/contracts && npm run build --workspace @bigfish/intelligence && npm run build --workspace @bigfish/api && npm run build --workspace @bigfish/web",
     "typecheck": "npm run build --workspace @bigfish/contracts && npm run build --workspace @bigfish/intelligence && npm run typecheck --workspace @bigfish/api && npm run typecheck --workspace @bigfish/web",
-    "test": "npm run test --workspace @bigfish/contracts && npm run build --workspace @bigfish/contracts && npm run test --workspace @bigfish/intelligence"
+    "test": "npm run test --workspace @bigfish/contracts && npm run build --workspace @bigfish/contracts && npm run test --workspace @bigfish/intelligence && npm run test --workspace @bigfish/api"
   },
   "engines": {
     "node": ">=20.0.0",
