@@ -48,7 +48,7 @@ function parseJson(value:string):unknown { try{return JSON.parse(value) as unkno
 
 export async function handleOutboundWorkerRequest(request:Request,env:OutboundWorkerEnv):Promise<Response|null> {
   const url=new URL(request.url);
-  const match=url.pathname.match(/^\\/v1\\/worker\\/(claim|heartbeat|checkpoint|complete|fail)$/);
+  const match = url.pathname.match(new RegExp("^/v1/worker/(claim|heartbeat|checkpoint|complete|fail)$"));
   if(!match)return null;
   if(request.method!=="POST")return json({error:"METHOD_NOT_ALLOWED"},405);
   const expectedToken=env.WORKER_AGENT_TOKEN?.trim()??"", workspaceId=env.WORKER_AGENT_WORKSPACE_ID?.trim()??"";
