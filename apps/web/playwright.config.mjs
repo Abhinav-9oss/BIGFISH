@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./test",
-  testMatch: "nexus-browser.spec.mjs",
+  testMatch: ["nexus-browser.spec.mjs", "nexus-standalone.spec.mjs"],
   timeout: 20000,
   expect: { timeout: 15000 },
   reporter: "list",
