@@ -877,24 +877,37 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405, corsOrigin);
       try {
         await env.DB.prepare("DELETE FROM browser_sessions WHERE expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now') OR hard_expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now')").run();
-        const active = await env.DB.prepare(
-          "SELECT COUNT(*) AS total FROM browser_sessions WHERE workspace_id=? AND user_id=? AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-        ).bind(session.membership.workspace_id, session.membership.id).first<{total:number}>();
-        if (Number(active?.total ?? 0) >= 2) return json({ error: "BROWSER_SESSION_LIMIT_REACHED" }, 429, corsOrigin);
-        const remote = await runtime.createSession();
         const id = crypto.randomUUID();
         const createdAt = Date.now();
-        const hardExpiresAt = new Date(createdAt + remote.maxLifetimeMs).toISOString();
-        const expiresAt = new Date(Math.min(createdAt + remote.expiresInMs, createdAt + remote.maxLifetimeMs)).toISOString();
-        try {
-          await env.DB.prepare(
-            "INSERT INTO browser_sessions (id,workspace_id,user_id,runtime_session_id,expires_at,hard_expires_at) VALUES (?,?,?,?,?,?)",
-          ).bind(id, session.membership.workspace_id, session.membership.id, remote.sessionId, expiresAt, hardExpiresAt).run();
-        } catch {
-          await runtime.closeSession(remote.sessionId).catch(() => {});
-          return json({ error: "BROWSER_SESSION_PERSISTENCE_FAILED" }, 503, corsOrigin);
+        const provisionalExpiresAt = new Date(createdAt + 10 * 60 * 1000).toISOString();
+        const provisionalHardExpiresAt = new Date(createdAt + 15 * 60 * 1000).toISOString();
+        const reservation = await env.DB.prepare(
+          "INSERT INTO browser_sessions (id,workspace_id,user_id,runtime_session_id,expires_at,hard_expires_at) SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM browser_sessions WHERE workspace_id=? AND user_id=? AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now') AND hard_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) < 2",
+        ).bind(id, session.membership.workspace_id, session.membership.id, "pending:" + id, provisionalExpiresAt, provisionalHardExpiresAt, session.membership.workspace_id, session.membership.id).run();
+        if (Number(reservation.meta?.changes ?? 0) !== 1) {
+          return json({ error: "BROWSER_SESSION_LIMIT_REACHED" }, 429, corsOrigin);
         }
-        return json({ session: { id, expiresAt } }, 201, corsOrigin);
+        let remote: Awaited<ReturnType<HttpBrowserRuntime["createSession"]>>;
+        try {
+          remote = await runtime.createSession();
+          const hardExpiresAt = new Date(createdAt + remote.maxLifetimeMs).toISOString();
+          const expiresAt = new Date(Math.min(createdAt + remote.expiresInMs, createdAt + remote.maxLifetimeMs)).toISOString();
+          const persisted = await env.DB.prepare(
+            "UPDATE browser_sessions SET runtime_session_id=?,expires_at=?,hard_expires_at=? WHERE id=? AND workspace_id=? AND user_id=?",
+          ).bind(remote.sessionId, expiresAt, hardExpiresAt, id, session.membership.workspace_id, session.membership.id).run();
+          if (Number(persisted.meta?.changes ?? 0) !== 1) {
+            await runtime.closeSession(remote.sessionId).catch(() => {});
+            await env.DB.prepare("DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?")
+              .bind(id, session.membership.workspace_id, session.membership.id).run();
+            return json({ error: "BROWSER_SESSION_PERSISTENCE_FAILED" }, 503, corsOrigin);
+          }
+          return json({ session: { id, expiresAt } }, 201, corsOrigin);
+        } catch (error) {
+          await env.DB.prepare("DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?")
+            .bind(id, session.membership.workspace_id, session.membership.id).run();
+          if (error instanceof BrowserRuntimeError) return json({ error: error.message }, error.status, corsOrigin);
+          return json({ error: "BROWSER_RUNTIME_UNAVAILABLE" }, 503, corsOrigin);
+        }
       } catch (error) {
         if (error instanceof BrowserRuntimeError) return json({ error: error.message }, error.status, corsOrigin);
         return json({ error: "BROWSER_RUNTIME_UNAVAILABLE" }, 503, corsOrigin);
