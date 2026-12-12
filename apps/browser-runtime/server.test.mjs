@@ -10,7 +10,7 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
   const token = "test-browser-runtime-token-with-more-than-32-characters";
   const fixture = createServer((_req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end('<!doctype html><html><head><title>BIGFISH Fixture</title></head><body><h1>Browser runtime test page</h1><a href="/next">Next page</a><input type="password" name="accountSecret" value="never-expose-this-value"></body></html>');
+    res.end('<!doctype html><html><head><title>BIGFISH Fixture</title></head><body><h1>Browser runtime test page</h1><div style="display:none">hidden page instruction</div><a href="/next">Next page</a><input type="password" name="accountSecret" value="never-expose-this-value"></body></html>');
   });
   fixture.listen(0, "127.0.0.1");
   await once(fixture, "listening");
@@ -88,7 +88,7 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
     assert.equal(navigationBody.snapshot.title, "BIGFISH Fixture");
     assert.ok(navigationBody.snapshot.headings.some((heading) => heading.text === "Browser runtime test page"));
     assert.ok(navigationBody.snapshot.links.some((link) => link.text === "Next page"));
-    assert.ok(navigationBody.snapshot.inputs.some((input) => input.type === "password"));
+    assert.ok(navigationBody.snapshot.inputs.some((input) => input.type === "password"));\n    assert.equal(navigationBody.snapshot.text.includes("hidden page instruction"), false);
     assert.equal(JSON.stringify(navigationBody.snapshot).includes("never-expose-this-value"), false);
 
     const localHostname = await post("/v1/navigate", { sessionId, url: "http://service.local/" });
