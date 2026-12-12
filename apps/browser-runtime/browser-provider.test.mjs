@@ -36,6 +36,7 @@ test("production remote providers require verified host egress isolation", () =>
   assert.throws(() => getBrowserProviderConfig({
     NODE_ENV: "production",
     BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     BROWSER_CDP_ENDPOINT: "wss://browser.example.test/devtools/browser",
     BROWSER_CDP_TOKEN: "a-secure-test-token-with-sufficient-length",
   }), /REMOTE_EGRESS_ISOLATION_GUARD/);
@@ -45,6 +46,7 @@ test("generic remote CDP requires WSS and authenticated production configuration
   assert.throws(() => getBrowserProviderConfig({
     NODE_ENV: "production",
     BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     BROWSER_CDP_ENDPOINT: "ws://127.0.0.1:9222/devtools/browser",
     BROWSER_CDP_TOKEN: "a-secure-test-token-with-sufficient-length",
   }), /secure WSS/);
@@ -121,6 +123,7 @@ test("CDP configuration rejects malformed endpoints, credentials, fragments, and
   assert.throws(() => getBrowserProviderConfig({
     NODE_ENV: "production",
     BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     BROWSER_CDP_ENDPOINT: "wss://browser.example.test/devtools",
     BROWSER_CDP_TOKEN: "too-short",
   }), /must be configured/);
@@ -129,6 +132,7 @@ test("CDP configuration rejects malformed endpoints, credentials, fragments, and
 test("Cloudflare Browser Run validates account, token, and keep-alive boundaries", () => {
   const base = {
     BROWSER_RUNTIME_PROVIDER: "cloudflare-browser-run",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
     CLOUDFLARE_API_TOKEN: "a-secure-cloudflare-token-long-enough",
     CLOUDFLARE_BROWSER_RUN_FREE_PLAN_CONFIRMED: "true",
