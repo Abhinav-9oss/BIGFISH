@@ -34,22 +34,27 @@ jobs:
           preview="https://${branch_slug}.bigfish-web.pages.dev"
           echo "NEXUS_PREVIEW_URL=$preview" >> "$GITHUB_ENV"
           ready=0
-          for attempt in $(seq 1 36); do
+          for attempt in $(seq 1 60); do
             status=$(curl --silent --show-error --location --max-time 15 --dump-header /tmp/nexus-preview-headers.txt --output /tmp/nexus-preview-executor.html --write-out "%{http_code}" "$preview/nexus-executor.html" || true)
+            page_status=$(curl --silent --show-error --location --max-time 15 --dump-header /tmp/nexus-preview-page-headers.txt --output /dev/null --write-out "%{http_code}" "$preview/nexus.html" || true)
             if [ "$status" = "200" ] \
+              && [ "$page_status" = "200" ] \
               && grep -q "NEXUS_PHASE2_EXECUTOR_REVISION_B16CC3EF" /tmp/nexus-preview-executor.html \
               && grep -Fqi "sandbox allow-scripts" /tmp/nexus-preview-headers.txt \
-              && grep -Fqi "connect-src 'none'" /tmp/nexus-preview-headers.txt; then
+              && grep -Fqi "connect-src 'none'" /tmp/nexus-preview-headers.txt \
+              && grep -Fqi "worker-src 'none'" /tmp/nexus-preview-page-headers.txt; then
               ready=1
               break
             fi
-            echo "NEXUS preview not ready with isolated executor CSP (attempt $attempt/36)"
+            echo "NEXUS preview not ready with the current page and isolated executor CSP (attempt $attempt/60)"
             sleep 10
           done
           if [ "$ready" != "1" ]; then
-            echo "Timed out waiting for the branch preview to serve the isolated NEXUS executor policy."
-            echo "Observed response headers:"
+            echo "Timed out waiting for the branch preview to serve the current NEXUS page and isolated executor policies."
+            echo "Observed executor response headers:"
             cat /tmp/nexus-preview-headers.txt || true
+            echo "Observed NEXUS page response headers:"
+            cat /tmp/nexus-preview-page-headers.txt || true
             exit 1
           fi
       - name: Verify deployed NEXUS CSP and security headers
