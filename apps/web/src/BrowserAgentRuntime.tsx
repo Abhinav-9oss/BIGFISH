@@ -172,11 +172,13 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   useEffect(() => {
     const settings = loadRuntimeSettings();
     const checkpoint = loadRuntimeCheckpoint();
+    const selectedDevice = settings.device === "webgpu" && !webGpuAvailable ? "wasm" : settings.device;
     setAutoResume(settings.autoResume);
-    setResumeDevice(settings.device);
+    setResumeDevice(selectedDevice);
     if (settings.autoResume) {
       if (checkpoint) setStatus("Recovering previous task after restart…");
-      start(settings.device);
+      if (selectedDevice !== settings.device) saveRuntimeSettings({ autoResume: true, device: selectedDevice });
+      start(selectedDevice);
     }
     const onPageHide = () => markRuntimeInterrupted();
     window.addEventListener("pagehide", onPageHide);
