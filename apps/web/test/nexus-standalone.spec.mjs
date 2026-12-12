@@ -361,7 +361,7 @@ test("valid workspace backups larger than 5 MB JSON overhead can be restored and
   await page.getByRole("button", { name: "Settings" }).first().click();
   const files = Array.from({ length: 4 }, (_, index) => ({
     path: `control-${index}.txt`,
-    content: "\\u0000".repeat(250000),
+    content: "\u0000".repeat(250000),
     updatedAt: Date.now(),
   }));
   const backup = Buffer.from(JSON.stringify({
