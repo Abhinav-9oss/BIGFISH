@@ -1,0 +1,58 @@
+# NEXUS PC — local-first product boundary
+
+## Product decision
+
+NEXUS PC is a browser-based desktop environment that must work without BIGFISH cloud services, remote Linux, provider accounts, cloud storage, or a compute network. BIGFISH remains a separate product and is not a runtime dependency.
+
+The current BIGFISH PR #12 is a source reference and preview, not a production release. Its desktop UI and browser execution prototype are useful starting points, but the implementation is currently coupled to BIGFISH authentication and API endpoints. Do not merge that cloud-backed implementation into BIGFISH production as a shortcut.
+
+## Local-first architecture
+
+- The desktop shell starts without account login or API availability.
+- Desktop preferences, installed-app state, window layout, and workspace metadata persist locally.
+- User-created files are stored locally with IndexedDB (not localStorage for file contents).
+- Export/import provides user-controlled backup and transfer between browsers/devices.
+- Code execution remains an explicitly labelled, short-lived browser sandbox with strict time and output limits. It is not Linux, a native terminal, or a persistent background process.
+- Browser navigation remains isolated and permission-limited.
+- No cloud API calls, OAuth provider connections, remote execution, billing, or background sync are included in this release.
+- Any future sync/cloud capability must be an optional adapter behind a stable storage/runtime interface and must not be required for startup or normal use.
+
+## Migration guardrails
+
+1. Preserve the existing BIGFISH PR #12 and its preview unchanged as a reference until the local-first build is independently verified.
+2. Develop the local-first adaptation on `feat/nexus-pc-local-first`.
+3. Remove runtime dependencies on BIGFISH tokens, `apiBase`, `/v1/nexus/*`, and `/v1/runtime/status` from the NEXUS PC user path.
+4. Replace cloud file/settings persistence with a versioned IndexedDB repository, including schema upgrades and safe error handling.
+5. Provide explicit JSON export/import and validate imported paths, file counts, and content sizes before writing.
+6. Keep browser code execution isolated, bounded, cancellable, and covered by tests. Never claim it is a Linux VM.
+7. Do not modify BIGFISH production data, deploy paid infrastructure, or merge PR #12 as part of this migration.
+
+## Delivery gates
+
+### Gate A — Independent startup
+- NEXUS opens directly without BIGFISH login, API credentials, or network access.
+- Reloading restores the local desktop state.
+
+### Gate B — Local workspace
+- Create, edit, rename, delete, and organize files/folders.
+- Data survives reloads and browser restarts.
+- Export/import round-trips the workspace and rejects malformed or oversized data.
+
+### Gate C — Desktop experience
+- Window lifecycle, taskbar, Start menu, app installation state, notifications, and settings work locally.
+- Layout adapts to narrow screens and Chromebook-sized viewports.
+
+### Gate D — Safe local execution
+- Run supported JavaScript in an isolated worker/sandbox.
+- Stop and timeout always release the execution UI.
+- Network access and parent-page access are denied.
+- Output and execution duration are bounded.
+
+### Gate E — Release
+- Typecheck, production build, unit tests, and Playwright end-to-end tests pass.
+- A clean browser profile can use the app without BIGFISH services.
+- Deploy a preview and verify the actual deployed build before calling it complete.
+
+## Scope boundary
+
+The current release is a local browser desktop, not a complete native operating system. Direct host filesystem access, arbitrary native apps, unrestricted shell commands, Linux containers, remote compute, and cross-device cloud sync are out of scope. Future cloud support may be reconsidered only after the local-first product is complete and separately approved.
