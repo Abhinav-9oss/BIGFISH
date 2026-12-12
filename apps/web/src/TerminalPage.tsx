@@ -26,7 +26,7 @@ export function TerminalPage({apiBase,token}:Props){
   let cancelled=false;
   fetch(base+"/v1/terminal/sessions",{headers:{Authorization:"Bearer "+token}})
    .then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not restore terminal sessions.");return d;})
-   .then(d=>{
+   .then(async d=>{
     if(cancelled)return;
     const saved=(Array.isArray(d.sessions)?d.sessions:[]).sort((a:Session,b:Session)=>(b.createdAt||0)-(a.createdAt||0))[0] as Session|undefined;
     if(saved){
