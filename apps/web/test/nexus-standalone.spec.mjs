@@ -464,6 +464,7 @@ test("deployed preview serves isolated CSP headers and executes sandboxed worker
   expect(pageHeaders["permissions-policy"]).toContain("camera=()");
 
   expect(pageCsp).toContain("frame-src 'self'");
+  expect(pageCsp).toContain("worker-src 'none'");
   const executorResponse = await page.request.get(previewUrl + "/nexus-executor.html");
   expect(executorResponse.ok()).toBeTruthy();
   const executorHeaders = executorResponse.headers();
