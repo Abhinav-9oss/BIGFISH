@@ -32,7 +32,7 @@ export function createWorkerClient(env, fetchImpl = fetch) {
   const workerId = required(env, "BIGFISH_WORKER_ID");
   const modelId = required(env, "LOCAL_MODEL_ID");
   if (token.length < 32) throw new Error("BIGFISH_WORKER_TOKEN must be at least 32 characters");
-  if (!/^[a-zA-Z0-9._-]{3,64}$/.test(workerId)) throw new Error("BIGFISH_WORKER_ID is invalid");
+  if (!/^[a-zA-Z0-9._-]{3,54}$/.test(workerId)) throw new Error("BIGFISH_WORKER_ID is invalid");
 
   async function api(path, body = {}, signal) {
     const response = await fetchImpl(apiUrl + path, {
@@ -40,11 +40,12 @@ export function createWorkerClient(env, fetchImpl = fetch) {
       headers: {
         Authorization: "Bearer " + token,
         "X-BIGFISH-Worker-ID": workerId,
+        "X-BIGFISH-Workspace-ID": workspaceId,
         "Content-Type": "application/json",
         Accept: "application/json",
       },
       body: JSON.stringify(body),
-      ...(signal ? { signal } : {}),
+      signal: signal ?? AbortSignal.timeout(10000),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -84,7 +85,7 @@ export function createWorkerClient(env, fetchImpl = fetch) {
           Accept: "application/json",
         },
         body: JSON.stringify({ model: modelId, messages, max_tokens: 1200, stream: false }),
-        signal,
+        signal: signal ?? AbortSignal.timeout(120000),
       });
       if (!response.ok) throw new Error("MODEL_RUNTIME_HTTP_" + response.status);
       return parseContent(await response.json());

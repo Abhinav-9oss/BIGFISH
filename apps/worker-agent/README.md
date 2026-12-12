@@ -18,7 +18,7 @@ Copy `.env.example` and set:
 
 - `BIGFISH_API_URL`: BIGFISH API origin (HTTPS required outside loopback).
 - `BIGFISH_WORKSPACE_ID`: exact workspace ID allowed by the API worker configuration.
-- `BIGFISH_WORKER_ID`: stable ID for this worker, 3-64 safe characters.
+- `BIGFISH_WORKER_ID`: stable ID for this worker, 3-54 safe characters.
 - `BIGFISH_WORKER_TOKEN`: random secret of at least 32 characters. Configure the same value as the Cloudflare Worker secret `WORKER_AGENT_TOKEN`.
 - `LOCAL_RUNTIME_URL`: Ollama-compatible runtime origin (HTTPS required outside loopback).
 - `LOCAL_RUNTIME_TOKEN`: runtime bearer token.

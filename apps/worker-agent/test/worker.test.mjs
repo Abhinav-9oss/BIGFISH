@@ -39,6 +39,7 @@ test("worker claims, checkpoints and completes a task", async () => {
   assert.equal(calls.filter((call) => call.url.endsWith("/v1/worker/complete")).length, 1);
   assert.match(calls[0].init.headers.Authorization, /^Bearer /);
   assert.equal(calls[0].init.headers["X-BIGFISH-Worker-ID"], "node-01");
+  assert.equal(calls[0].init.headers["X-BIGFISH-Workspace-ID"], "workspace_123");
 });
 
 test("worker resumes completed inference from checkpoint without calling the model again", async () => {
