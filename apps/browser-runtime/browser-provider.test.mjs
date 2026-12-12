@@ -32,6 +32,15 @@ test("local browser provider requires explicit egress confirmation and preserves
   await closeBrowser(connected);
 });
 
+test("production remote providers require verified host egress isolation", () => {
+  assert.throws(() => getBrowserProviderConfig({
+    NODE_ENV: "production",
+    BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_CDP_ENDPOINT: "wss://browser.example.test/devtools/browser",
+    BROWSER_CDP_TOKEN: "a-secure-test-token-with-sufficient-length",
+  }), /REMOTE_EGRESS_ISOLATION_GUARD/);
+});
+
 test("generic remote CDP requires WSS and authenticated production configuration", () => {
   assert.throws(() => getBrowserProviderConfig({
     NODE_ENV: "production",
@@ -43,6 +52,7 @@ test("generic remote CDP requires WSS and authenticated production configuration
   const config = getBrowserProviderConfig({
     NODE_ENV: "production",
     BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     BROWSER_CDP_ENDPOINT: "wss://browser.example.test/devtools/browser",
     BROWSER_CDP_TOKEN: "a-secure-test-token-with-sufficient-length",
   });
@@ -53,6 +63,7 @@ test("generic remote CDP requires WSS and authenticated production configuration
 test("Cloudflare Browser Run refuses activation without explicit free-plan confirmation", () => {
   assert.throws(() => getBrowserProviderConfig({
     BROWSER_RUNTIME_PROVIDER: "cloudflare-browser-run",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
     CLOUDFLARE_API_TOKEN: "a-secure-cloudflare-token-long-enough",
   }), /ZERO_COST_GUARD/);
@@ -61,6 +72,7 @@ test("Cloudflare Browser Run refuses activation without explicit free-plan confi
 test("Cloudflare Browser Run endpoint is bounded to ten minutes and requires the free-plan guard", async () => {
   const config = getBrowserProviderConfig({
     BROWSER_RUNTIME_PROVIDER: "cloudflare-browser-run",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
     CLOUDFLARE_API_TOKEN: "a-secure-cloudflare-token-long-enough",
     CLOUDFLARE_BROWSER_RUN_FREE_PLAN_CONFIRMED: "true",
@@ -99,6 +111,7 @@ test("CDP configuration rejects malformed endpoints, credentials, fragments, and
   const base = {
     NODE_ENV: "production",
     BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     BROWSER_CDP_TOKEN: "a-secure-test-token-with-sufficient-length",
   };
   assert.throws(() => getBrowserProviderConfig({ ...base, BROWSER_CDP_ENDPOINT: "not-a-url" }), /valid WebSocket URL/);
