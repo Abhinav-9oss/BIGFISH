@@ -967,10 +967,10 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "INVALID_JSON" }, 400, corsOrigin);
         const body = parsed as {index?: unknown; query?: unknown};
         if (action === "follow-link") {
-          if (!Number.isInteger(body.index) || Number(body.index) < 0 || Number(body.index) >= 25) {
+          if (typeof body.index !== "number" || !Number.isInteger(body.index) || body.index < 0 || body.index >= 25) {
             return json({ error: "INVALID_BROWSER_LINK_INDEX" }, 400, corsOrigin);
           }
-          return json(await runtime.followLink(owned.runtime_session_id, Number(body.index)), 200, corsOrigin);
+          return json(await runtime.followLink(owned.runtime_session_id, body.index as number), 200, corsOrigin);
         }
         const query = typeof body.query === "string" ? body.query.trim() : "";
         if (!query || query.length > 300) return json({ error: "INVALID_SEARCH_QUERY" }, 400, corsOrigin);
@@ -998,17 +998,3 @@ export default {
   async scheduled(controller: ScheduledController, env: Env) {
     try {
       const result = await runAgentWorker(env);
-      console.log(JSON.stringify({
-        event: "agent_worker.tick",
-        cron: controller.cron,
-        status: result.status,
-        processed: result.processed ?? 0,
-      }));
-    } catch (error) {
-      console.error(JSON.stringify({
-        event: "agent_worker.error",
-        name: error instanceof Error ? error.name : "UnknownError",
-      }));
-    }
-  },
-};
