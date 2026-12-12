@@ -22,10 +22,10 @@ const MAX_TERMINAL_FILE_BYTES = 64 * 1024;
 const MAX_WORKSPACE_ENTRIES = 500;
 let active = 0;
 const activeTerminalSessions = new Set();
+const terminalWorkspaceRates = new Map();
 let state = { runtimeId: process.env.RUNTIME_ID || randomUUID(), runtimeVersion: "1.1.0", modelIds: MODEL_IDS,
-  queuedTaskIds: [], status: "offline", capturedAt: Date.now(), terminalSessions: {} };
+  queuedTaskIds: [], status: "offline", capturedAt: Date.now(), terminalSessions: {}, terminalTicketNonces: {} };
 let stateWrite = Promise.resolve();
-const usedTerminalTicketNonces = new Map();
 async function loadState() {
   try {
     const saved = JSON.parse(await readFile(STATE_FILE, "utf8"));
@@ -35,7 +35,9 @@ async function loadState() {
         queuedTaskIds: Array.isArray(saved.queuedTaskIds) ? saved.queuedTaskIds.filter(x => typeof x === "string").slice(0, 100) : [],
         status: "offline", capturedAt: Date.now(),
         terminalSessions: saved.terminalSessions && typeof saved.terminalSessions === "object" && !Array.isArray(saved.terminalSessions)
-          ? saved.terminalSessions : {} };
+          ? saved.terminalSessions : {},
+        terminalTicketNonces: saved.terminalTicketNonces && typeof saved.terminalTicketNonces === "object" && !Array.isArray(saved.terminalTicketNonces)
+          ? saved.terminalTicketNonces : {} };
       for (const [id, session] of Object.entries(state.terminalSessions)) {
         if (session && typeof session === "object") state.terminalSessions[id] = { ...session, interrupted: true };
       }
@@ -72,7 +74,7 @@ function normalizeRuntimeSnapshot(body) {
     !body.queuedTaskIds.every(x => typeof x === "string" && x.length <= 120)) return null;
   return { runtimeId: state.runtimeId, runtimeVersion: "1.1.0", modelIds: MODEL_IDS,
     queuedTaskIds: [...new Set(body.queuedTaskIds)], status: "offline", capturedAt: Date.now(),
-    terminalSessions: state.terminalSessions };
+    terminalSessions: state.terminalSessions, terminalTicketNonces: state.terminalTicketNonces };
 }
 
 if (TOKEN.length < 32) {
@@ -367,10 +369,11 @@ function consumeTerminalTicket(ticket, origin) {
       typeof payload.nonce !== "string" || !/^[a-f0-9]{32,64}$/.test(payload.nonce) ||
       !Number.isInteger(payload.iat) || !Number.isInteger(payload.exp) ||
       payload.exp <= now || payload.iat > now + 5 || payload.exp - payload.iat > 45 || payload.exp - now > 45) return null;
-    for (const [nonce, expiry] of usedTerminalTicketNonces) if (expiry <= now) usedTerminalTicketNonces.delete(nonce);
-    if (usedTerminalTicketNonces.has(payload.nonce)) return null;
-    if (usedTerminalTicketNonces.size >= 5000) return null;
-    usedTerminalTicketNonces.set(payload.nonce, payload.exp);
+    const used = state.terminalTicketNonces || {};
+    for (const [nonce, expiry] of Object.entries(used)) if (typeof expiry !== "number" || expiry <= now) delete used[nonce];
+    if (Object.prototype.hasOwnProperty.call(used, payload.nonce) || Object.keys(used).length >= 5000) return null;
+    used[payload.nonce] = payload.exp;
+    state.terminalTicketNonces = used;
     return payload;
   } catch { return null; }
 }
@@ -397,6 +400,17 @@ function closeWebSocket(socket, code = 1000, reason = "") {
   text.copy(payload, 2);
   sendWebSocketFrame(socket, 0x8, payload);
   socket.end();
+}
+
+function allowWorkspaceTerminalCommand(workspaceId, now = Date.now()) {
+  let rate = terminalWorkspaceRates.get(workspaceId);
+  if (!rate || now - rate.startedAt >= 60_000) {
+    rate = { startedAt: now, count: 0 };
+    terminalWorkspaceRates.set(workspaceId, rate);
+  }
+  if (rate.count >= 60) return false;
+  rate.count += 1;
+  return true;
 }
 
 function attachTerminalWebSocket(socket, ticket) {
@@ -436,7 +450,7 @@ function attachTerminalWebSocket(socket, ticket) {
       const now = Date.now();
       if (now - commandWindowStarted >= 60_000) { commandWindowStarted = now; commandCount = 0; }
       commandCount += 1;
-      if (commandCount > 20) {
+      if (commandCount > 20 || !allowWorkspaceTerminalCommand(workspaceId, now)) {
         sendWebSocketFrame(socket, 0x1, JSON.stringify({ type: "error", error: "TERMINAL_RATE_LIMIT", commandId }));
         return;
       }
@@ -517,7 +531,8 @@ function attachTerminalWebSocket(socket, ticket) {
   socket.setNoDelay(true);
 }
 
-server.on("upgrade", (req, socket) => {
+server.on("upgrade", async (req, socket) => {
+  socket.on("error", () => {});
   const url = new URL(req.url || "/", "http://runtime.internal");
   if (url.pathname !== "/v1/terminal/ws" || !authorized(req)) {
     socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
@@ -539,6 +554,11 @@ server.on("upgrade", (req, socket) => {
   const ticket = consumeTerminalTicket(req.headers["x-bigfish-terminal-ticket"], origin);
   if (!ticket) {
     socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+  try { await persistState(); } catch {
+    socket.write("HTTP/1.1 503 Service Unavailable\\r\\nConnection: close\\r\\n\\r\\n");
     socket.destroy();
     return;
   }
