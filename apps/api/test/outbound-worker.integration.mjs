@@ -95,7 +95,7 @@ try {
   // Apply the same production Agent OS migrations configured for the Worker.
   await wrangler([
     "d1", "migrations", "apply", "bigfish-db", "--local",
-    "--persist-to", persist, "--config", config, "--yes",
+    "--persist-to", persist, "--config", config, "--force",
   ]);
 
   await executeSql(`
