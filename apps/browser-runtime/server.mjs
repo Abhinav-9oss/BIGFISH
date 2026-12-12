@@ -280,8 +280,23 @@ async function inspectPage(page, sessionId) {
 }
 
 
-async function getVisibleLinkHref(page, index) {
-  return page.evaluate((targetIndex) => {
+async function evaluateWithDeadline(page, sessionId, callback, argument) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("BROWSER_PAGE_EVALUATION_TIMEOUT")), 5_000);
+  });
+  try {
+    return await Promise.race([page.evaluate(callback, argument), timeout]);
+  } catch (error) {
+    if (error?.message === "BROWSER_PAGE_EVALUATION_TIMEOUT") void closeSession(sessionId);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function getVisibleLinkHref(page, sessionId, index) {
+  return evaluateWithDeadline(page, sessionId, (targetIndex) => {
     const visible = (element) => {
       const style = window.getComputedStyle(element);
       const rect = element.getBoundingClientRect();
@@ -295,8 +310,8 @@ async function getVisibleLinkHref(page, index) {
   }, index);
 }
 
-async function getGetSearchTarget(page) {
-  return page.evaluate(() => {
+async function getGetSearchTarget(page, sessionId) {
+  return evaluateWithDeadline(page, sessionId, () => {
     const visible = (element) => {
       const style = window.getComputedStyle(element);
       const rect = element.getBoundingClientRect();
@@ -346,7 +361,7 @@ async function handle(req, res) {
         return send(res, 400, { error: "SESSION_AND_LINK_INDEX_REQUIRED" });
       }
       const session = getSession(body.sessionId);
-      const href = await getVisibleLinkHref(session.page, body.index);
+      const href = await getVisibleLinkHref(session.page, session.id, body.index);
       if (!href) return send(res, 404, { error: "BROWSER_LINK_NOT_FOUND" });
       const target = await assertPublicHttpUrl(href);
       const response = await session.page.goto(target.href, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
@@ -362,7 +377,7 @@ async function handle(req, res) {
         return send(res, 400, { error: "SESSION_AND_SEARCH_QUERY_REQUIRED" });
       }
       const session = getSession(body.sessionId);
-      const searchTarget = await getGetSearchTarget(session.page);
+      const searchTarget = await getGetSearchTarget(session.page, session.id);
       if (!searchTarget) return send(res, 422, { error: "SAFE_GET_SEARCH_FORM_NOT_FOUND" });
       const target = await assertPublicHttpUrl(searchTarget.action);
       target.searchParams.set(searchTarget.name, query);
