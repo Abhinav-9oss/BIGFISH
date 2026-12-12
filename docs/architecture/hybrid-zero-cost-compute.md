@@ -197,12 +197,23 @@ This PR adds the first implementation slice on top of existing BIGFISH Agent OS 
 - Shared TypeScript contracts define node types, task classes, protocol messages and privacy-aware node selection. Unit tests cover private-task isolation, explicit volunteer consent, sandbox verification and node priority.
 - A second additive D1 migration creates the compute-node registry; CI validates the production migration chain.
 
-Not yet complete:
+Implemented in the current draft branch after the initial foundation:
 
-- Native Ollama runtime registration and heartbeat integration with the shared node registry.
-- Production dispatch through the shared scheduler across browser and native nodes. Existing native scheduled execution remains a separate local-only path.
-- End-to-end browser execution tests against a real authenticated D1 environment and real Chromebook hardware.
-- Volunteer worker sandbox, independent verification, abuse controls and task-offer transport. Community compute remains disabled by default; the registry alone does not make volunteer execution operational.
-- Operational quota enforcement, UI controls for resource budgets and multi-node load testing.
+- Added direct Ollama HTTP support for model discovery and chat inference, and registered the configured native Ollama runtime in the shared compute-node registry.
+- Native Ollama scheduling now consults the same privacy-aware node-selection contract used by browser nodes.
+- Browser and native task claims now enforce per-node concurrency in the atomic task-claim SQL, rather than relying only on a racy pre-check.
+- Browser and native task starts share one workspace/day usage ledger and a configurable hard daily task cap. The default is 50 starts per workspace/day; `COMPUTE_MAX_DAILY_TASKS` can lower or raise it within the server-enforced 1–500 range.
+- Model input and output limits are bounded for native scheduled execution.
+- Frontend API fallback no longer points at localhost in a deployed build, and the API branch adds an allowlist rule for HTTPS Cloudflare Pages preview subdomains.
+- CI now tests daily quota hard limits and reservation rollback.
 
-Do not mark all five roadmap phases complete until these items pass the acceptance criteria above.
+Still not complete:
+
+- The native worker currently uses the configured Ollama runtime as its single native node; full multi-native-node discovery, independent Ollama instances and load-balanced dispatch are not implemented.
+- Volunteer execution is deliberately hard-disabled in the shared scheduler. Registration/consent records are not proof of isolation; no volunteer task-offer transport or independently attested sandbox is shipped. Do not enable community execution.
+- End-to-end multi-node lease/recovery tests against a live authenticated D1 environment remain outstanding.
+- The API CORS fix is in the feature branch but has not been deployed to the production Worker; the Pages preview alone does not prove browser-to-API connectivity.
+- PWA installation, WebGPU/WASM inference, checkpoint recovery and real hardware resource behavior still need testing on the user's actual Chromebook.
+- Resource quotas currently cover task starts and native model limits; browser inference memory/time budgets, UI quota controls, free-tier exhaustion and broader multi-node load testing remain outstanding.
+
+Do not mark all roadmap phases complete until these items pass the acceptance criteria above.
