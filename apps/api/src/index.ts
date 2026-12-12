@@ -361,7 +361,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return json({ error: "WEBSOCKET_UPGRADE_REQUIRED" }, 426, corsOrigin);
     }
-    if (!corsOrigin || !env.TERMINAL_TICKET_SECRET || !env.LOCAL_RUNTIME_URL || !env.LOCAL_RUNTIME_TOKEN) {
+    if (!corsOrigin || !env.TERMINAL_TICKET_SECRET || !env.LOCAL_RUNTIME_URL) {
       return json({ error: "TERMINAL_TRANSPORT_NOT_CONFIGURED" }, 503, corsOrigin);
     }
     const ticket = url.searchParams.get("ticket") ?? "";
