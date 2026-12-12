@@ -12,3 +12,27 @@ test("duplicate workflow delivery does not execute a completed step twice",async
 test("stale worker cannot append after a newer fencing token is issued",async()=>{const store=new MemoryStore();store.currentFence=2;await assert.rejects(store.append(lease,{adapterType:"workflow",adapterVersion:"1.0.0",stepId:"late",idempotencyKey:"stale-worker-late-save",payload:{x:1}}),/TASK_LEASE_LOST/);});
 test("AI context adapter preserves useful context while redacting bearer and common API tokens",async()=>{const adapter=new AIContextCheckpointAdapter();const captured=adapter.capture({messages:[{role:"user",content:"hello Bearer abcdefghijklmnop and sk-abcdefghijklmnop"}],model:{modelId:"local-test"}});assert.match(captured.messages[0].content,/Bearer \[REDACTED\]/);assert.match(captured.messages[0].content,/\[REDACTED\]/);assert.equal(adapter.restore(captured).messages[0].role,"user");});
 test("workflow adapter rejects malformed restored state",()=>{const adapter=new WorkflowCheckpointAdapter();assert.throws(()=>adapter.restore({bad:true}),/WORKFLOW_CHECKPOINT_INVALID/);});
+
+test("recovery backfills an AI-context checkpoint without rerunning a completed step",async()=>{
+ class FailOneAuxStore extends MemoryStore {
+  failAux=true;
+  async append(lease,input){
+   if(input.adapterType==="ai-context"&&this.failAux){this.failAux=false;throw new Error("simulated auxiliary write failure");}
+   return super.append(lease,input);
+  }
+ }
+ const store=new FailOneAuxStore(),engine=new WorkflowRecoveryEngine(store),adapter=new AIContextCheckpointAdapter();
+ let executions=0;
+ const steps=[{id:"reply",run:async()=>{executions++;return{content:"finished",providerId:"local",modelId:"tiny-model"};},
+  auxiliaryCheckpoint:{adapter,capture:(snapshot)=>{const output=snapshot.outputs.reply;return{
+   messages:[{role:"assistant",content:output.content}],model:{providerId:output.providerId,modelId:output.modelId}
+  };}}}];
+ await assert.rejects(engine.run({...lease,workflowId:"ai-recovery",workflowVersion:"1.0.0",steps}),/simulated auxiliary write failure/);
+ store.currentFence=2;
+ const resumed=await engine.run({...lease,workerId:"worker-b",fencingToken:2,workflowId:"ai-recovery",workflowVersion:"1.0.0",steps});
+ assert.equal(executions,1);
+ assert.equal(resumed.completedStepIds.includes("reply"),true);
+ const aiRecord=store.records.find(x=>x.manifest.adapterType==="ai-context");
+ assert.equal(aiRecord.payload.messages[0].content,"finished");
+ assert.equal(aiRecord.payload.model.modelId,"tiny-model");
+});
