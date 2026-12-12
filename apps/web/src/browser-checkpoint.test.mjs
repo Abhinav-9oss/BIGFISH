@@ -82,6 +82,15 @@ test("rejects unsafe checkpoint URL schemes and embedded credentials", () => {
   assert.equal(validBrowserCheckpoint(safe), true);
 });
 
+test("rejects null and primitive first checkpoint messages without throwing", () => {
+  for (const first of [null, undefined, "system", 42]) {
+    const checkpoint = valid();
+    checkpoint.messages[0] = first;
+    assert.doesNotThrow(() => validBrowserCheckpoint(checkpoint));
+    assert.equal(validBrowserCheckpoint(checkpoint), false);
+  }
+});
+
 test("requires one leading system message and no injected later system messages", () => {
   const missingSystem = valid();
   missingSystem.messages[0].role = "user";
