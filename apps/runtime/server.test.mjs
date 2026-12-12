@@ -76,7 +76,6 @@ function rawWebSocket(port, token, ticket, origin = "http://localhost:5173") {
         "Sec-WebSocket-Key: " + key,
         "Sec-WebSocket-Version: 13",
         "Sec-WebSocket-Protocol: bigfish.terminal.v1",
-        "Authorization: Bearer " + token,
         "X-BIGFISH-Terminal-Ticket: " + ticket,
         "Origin: " + origin,
         "", "",
