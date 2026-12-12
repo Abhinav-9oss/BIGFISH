@@ -108,6 +108,10 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
       "http://198.51.100.10/",
       "http://203.0.113.10/",
       "http://[::ffff:127.0.0.1]/",
+      "http://[2001:db8::1]/",
+      "http://[2001:10::1]/",
+      "http://[2002:7f00:1::1]/",
+      "http://[3fff::1]/",
     ]) {
       const blocked = await post("/v1/navigate", { sessionId, url: blockedUrl });
       assert.equal(blocked.status, 403, `private or reserved target must be blocked: ${blockedUrl}`);
