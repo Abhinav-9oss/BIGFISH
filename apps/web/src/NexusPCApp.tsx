@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { AppWindow, Code2, FilePlus2, FileText, Folder, FolderPlus, HardDrive, LayoutGrid, Maximize2, Minus, Monitor, Play, Save, Settings2, Square, Trash2, Upload, Download, X } from "lucide-react";
-import { deleteFile, loadSettings, putFile, putFiles, replaceFiles, saveSettings, seedWorkspace, validateBackup, type NexusFile, type NexusSettings } from "./nexus-local-store";
+import { deleteFile, loadSettings, moveFile, putFile, putFiles, replaceFiles, saveSettings, seedWorkspace, validateBackup, type NexusFile, type NexusSettings } from "./nexus-local-store";
 
 type AppId = "files" | "code" | "settings" | "system";
 type WindowState = { id: AppId; minimized: boolean; maximized: boolean; z: number };
@@ -114,8 +114,8 @@ export default function NexusPCApp() {
     const path = entered.trim();
     if (path === file.path) return;
     if (!validPath(path) || files.some(item => item.path !== file.path && (item.path === path || item.path.startsWith(path + "/") || path.startsWith(item.path + "/"))) ) { setError("Choose a valid path that does not collide with an existing file or folder."); return; }
-    await updateFile(path, file.content); await deleteFile(file.path);
-    setFiles(current => current.filter(item => item.path !== file.path));
+    await moveFile(file.path, path);
+    setFiles(current => current.map(item => item.path === file.path ? { ...file, path, updatedAt: Date.now() } : item));
     const draft = draftsRef.current[file.path];
     if (draft !== undefined) { draftsRef.current[path] = draft; delete draftsRef.current[file.path]; }
     if (selectedPath === file.path) setSelectedPath(path);
