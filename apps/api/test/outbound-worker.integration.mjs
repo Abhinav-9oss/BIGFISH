@@ -133,7 +133,13 @@ try {
     "--config", config, "--port", String(port),
     "--var", `WORKER_AGENT_TOKEN:${token}`,
     "--var", `WORKER_AGENT_WORKSPACE_ID:${workspaceId}`,
-  ], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  ], {
+    cwd: root,
+    stdio: ["ignore", "pipe", "pipe"],
+    // Wrangler starts workerd/esbuild children. Give the process tree its own
+    // group so CI can terminate every descendant and close inherited pipes.
+    detached: process.platform !== "win32",
+  });
   server.stdout.on("data", (chunk) => { serverOutput += chunk; });
   server.stderr.on("data", (chunk) => { serverOutput += chunk; });
   await waitForServer();
@@ -239,12 +245,28 @@ try {
   if (server) console.error("Wrangler output:\n" + serverOutput);
   process.exitCode = 1;
 } finally {
-  if (server && server.exitCode === null) {
-    server.kill("SIGTERM");
-    await new Promise((resolve) => {
-      const timeout = setTimeout(resolve, 3_000);
-      server.once("exit", () => { clearTimeout(timeout); resolve(); });
-    });
+  if (server) {
+    const signalServerTree = (signal) => {
+      try {
+        if (process.platform !== "win32" && server.pid) process.kill(-server.pid, signal);
+        else if (server.exitCode === null) server.kill(signal);
+      } catch (error) {
+        if (error?.code !== "ESRCH") console.error("[integration] server cleanup signal failed:", error);
+      }
+    };
+    if (server.exitCode === null) {
+      signalServerTree("SIGTERM");
+      await new Promise((resolve) => {
+        const timeout = setTimeout(resolve, 3_000);
+        server.once("close", () => { clearTimeout(timeout); resolve(); });
+      });
+    }
+    // A child may exit while grandchildren still hold its stdout/stderr pipes.
+    // Force-stop the process group, then close our pipe handles so Node can exit.
+    if (server.exitCode === null) signalServerTree("SIGKILL");
+    server.stdout?.destroy();
+    server.stderr?.destroy();
+    if (server.exitCode === null) server.kill("SIGKILL");
   }
   await rm(temp, { recursive: true, force: true });
 }
