@@ -69,6 +69,7 @@ self.addEventListener("message", async event => {
     const url = URL.createObjectURL(blob);
     worker = new Worker(url);
     URL.revokeObjectURL(url);
+    worker.onmessage = () => {}; // Drain and ignore untrusted worker-to-frame messages.
     const channel = new MessageChannel();
     channel.port1.onmessage = event => {
       const data = event.data;
