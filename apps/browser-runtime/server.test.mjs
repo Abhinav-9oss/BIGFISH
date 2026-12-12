@@ -105,6 +105,9 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
     assert.equal(inspectedBody.snapshot.title, "Slow page");
     assert.ok(Array.isArray(inspectedBody.snapshot.links));
     assert.ok(Array.isArray(inspectedBody.snapshot.inputs));
+    assert.ok(inspectedBody.snapshot.visual);
+    assert.ok(inspectedBody.snapshot.visual.elements.some((item) => item.text === "Slow navigation completed"));
+    assert.equal(inspectedBody.snapshot.visual.viewport.width, 1280);
 
     const screenshot = await post("/v1/screenshot", { sessionId });
     assert.equal(screenshot.status, 200);
@@ -121,6 +124,7 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
     const navigationBody = await navigation.json();
     assert.equal(navigationBody.snapshot.title, "BIGFISH Fixture");
     assert.ok(navigationBody.snapshot.headings.some((heading) => heading.text === "Browser runtime test page"));
+    assert.ok(navigationBody.snapshot.visual.elements.some((item) => item.text === "Browser runtime test page" && item.role === "heading"));
     assert.ok(navigationBody.snapshot.links.some((link) => link.text === "Next page"));
     assert.ok(navigationBody.snapshot.inputs.some((input) => input.type === "password"));
     assert.equal(navigationBody.snapshot.text.includes("hidden page instruction"), false);
