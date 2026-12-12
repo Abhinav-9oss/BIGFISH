@@ -56,3 +56,15 @@ The current BIGFISH PR #12 is a source reference and preview, not a production r
 ## Scope boundary
 
 The current release is a local browser desktop, not a complete native operating system. Direct host filesystem access, arbitrary native apps, unrestricted shell commands, Linux containers, remote compute, and cross-device cloud sync are out of scope. Future cloud support may be reconsidered only after the local-first product is complete and separately approved.
+
+## Current implementation checkpoint
+
+The standalone entry is `apps/web/nexus.html`, served at `/nexus.html` by the web build. It mounts `NexusPCApp` directly and does not mount the BIGFISH `App` or AUTHCORE login.
+
+- `src/nexus-local-store.ts`: versioned IndexedDB stores for workspace files and desktop settings.
+- `src/NexusPCApp.tsx`: standalone desktop, Start menu, taskbar, windows, local file/folder actions, editor, settings, system panel, and JSON backup/restore.
+- `public/nexus-worker.js`: short-lived JavaScript worker; network, shared-storage, and cross-context APIs are disabled, with the worker CSP denying connections and imported scripts.
+- `test/nexus-standalone.spec.mjs`: browser tests for independent startup, reload persistence, code execution, wallpaper persistence, worker restrictions, and execution timeout.
+- `vite.config.ts`: emits both BIGFISH and standalone NEXUS entry points in the same web build.
+
+This checkpoint is an implementation record, not a release sign-off. The app is currently developed in the BIGFISH repository on `feat/nexus-pc-local-first` and reviewed in draft PR #19. It is not yet a separate GitHub repository or a separate Cloudflare Pages project. Do not change BIGFISH production routing or publish a production NEXUS domain without a separate release decision.
