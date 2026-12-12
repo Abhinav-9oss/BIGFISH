@@ -583,3 +583,40 @@ test("deployed preview serves isolated CSP headers and executes sandboxed worker
   }));
   expect(dimensions.scrollWidth).toBeLessThanOrEqual(dimensions.width);
 });
+
+
+test("renaming a file at the full workspace capacity is atomic and persists", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Settings" }).first().click();
+
+  const files = Array.from({ length: 20 }, (_, index) => ({
+    path: `capacity-${index}.txt`,
+    content: "x".repeat(250000),
+    updatedAt: Date.now(),
+  }));
+  const backup = Buffer.from(JSON.stringify({
+    format: "nexus-local-workspace-v1",
+    exportedAt: new Date().toISOString(),
+    files,
+  }));
+  await page.locator('input[type="file"][accept="application/json,.json"]').setInputFiles({
+    name: "full-capacity-workspace.json",
+    mimeType: "application/json",
+    buffer: backup,
+  });
+  await expect(page.getByText("Backup restored locally")).toBeVisible();
+
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  const original = page.locator(".nx-file-row").filter({ hasText: "capacity-0.txt" });
+  page.once("dialog", dialog => dialog.accept("renamed-capacity-0.txt"));
+  await original.getByTitle("Rename").click();
+  await expect(page.getByRole("button", { name: "renamed-capacity-0.txt" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "capacity-0.txt" })).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  await expect(page.getByRole("button", { name: "renamed-capacity-0.txt" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "capacity-0.txt" })).toHaveCount(0);
+});
