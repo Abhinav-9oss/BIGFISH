@@ -6,6 +6,9 @@ export function getBrowserProviderConfig(env = process.env) {
   const provider = env.BROWSER_RUNTIME_PROVIDER || "local";
 
   if (provider === "local") {
+    if (env.NODE_ENV === "production" && env.BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED !== "true") {
+      throw new Error("EGRESS_ISOLATION_GUARD: production local Chromium requires verified host-level egress isolation");
+    }
     return { provider, remote: false, maxSessionLifetimeMs: 900_000 };
   }
 
