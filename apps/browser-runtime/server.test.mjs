@@ -22,7 +22,7 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
       }, 500);
       return;
     }
-    let html = '<!doctype html><html><head><title>BIGFISH Fixture</title></head><body><h1>Browser runtime test page</h1><div style="display:none">hidden page instruction</div><a href="/next">Next page</a><form method="get" action="/search"><input type="search" name="q" placeholder="Search"></form><input type="password" name="accountSecret" value="never-expose-this-value"></body></html>';
+    let html = '<!doctype html><html><head><title>BIGFISH Fixture</title></head><body><h1>Browser runtime test page</h1><a href="/offscreen" style="position:absolute;top:900px">Offscreen link</a><div style="display:none">hidden page instruction</div><a href="/next">Next page</a><form method="get" action="/search"><input type="search" name="q" placeholder="Search"></form><input type="password" name="accountSecret" value="never-expose-this-value"></body></html>';
     if (url.pathname === "/next") {
       html = '<!doctype html><html><head><title>Next page</title></head><body><h1>Followed link destination</h1></body></html>';
     } else if (url.pathname === "/search") {
@@ -105,6 +105,9 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
     assert.equal(inspectedBody.snapshot.title, "Slow page");
     assert.ok(Array.isArray(inspectedBody.snapshot.links));
     assert.ok(Array.isArray(inspectedBody.snapshot.inputs));
+    assert.ok(inspectedBody.snapshot.visual);
+    assert.ok(inspectedBody.snapshot.visual.elements.some((item) => item.text === "Slow navigation completed"));
+    assert.equal(inspectedBody.snapshot.visual.viewport.width, 1280);
 
     const screenshot = await post("/v1/screenshot", { sessionId });
     assert.equal(screenshot.status, 200);
@@ -121,6 +124,9 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
     const navigationBody = await navigation.json();
     assert.equal(navigationBody.snapshot.title, "BIGFISH Fixture");
     assert.ok(navigationBody.snapshot.headings.some((heading) => heading.text === "Browser runtime test page"));
+    assert.ok(navigationBody.snapshot.visual.elements.some((item) => item.text === "Browser runtime test page" && item.role === "heading"));
+    assert.equal(navigationBody.snapshot.visual.elements.some((item) => item.text === "Offscreen link"), false);
+    assert.equal(navigationBody.snapshot.links.some((item) => item.text === "Offscreen link"), false);
     assert.ok(navigationBody.snapshot.links.some((link) => link.text === "Next page"));
     assert.ok(navigationBody.snapshot.inputs.some((input) => input.type === "password"));
     assert.equal(navigationBody.snapshot.text.includes("hidden page instruction"), false);

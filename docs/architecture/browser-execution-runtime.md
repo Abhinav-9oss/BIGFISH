@@ -23,6 +23,7 @@ The request path is:
 - Loopback, private, link-local, reserved, multicast and local/internal host targets are blocked; every browser request and redirect is checked.
 - Downloads, service workers, and WebSockets are disabled; popups are closed.
 - DOM inspection returns bounded visible text and element metadata. It deliberately omits input values.
+- Visual layout maps include viewport size, scroll offset, visible element bounds, semantic roles, text labels, and selected computed styles. This is structured geometry, not pixel-level vision reasoning.
 - No arbitrary JavaScript evaluation, generic proxy, shell, filesystem, public CDP endpoint, or general click/type/submit action endpoint is exposed. The only page actions are safe visible-link navigation and GET-only search.
 
 DNS validation is a defence-in-depth check, not a substitute for network isolation. The browser host must also enforce outbound egress rules that block private, loopback, link-local and cloud metadata ranges.
@@ -48,6 +49,7 @@ Implemented in this milestone:
 - GET-only search through visible search forms.
 - DOM/visible-text understanding.
 - Viewport screenshots.
+- Bounded visual layout maps for visible headings, links, controls, and images, including coordinates and computed-style hints.
 - Bounded local Qwen3 agent tool loop with navigation, inspection, visible-link following, GET-only search and session cleanup.
 - Workspace/user session ownership and expiry.
 - SSRF-focused request checks and automated regression tests.
@@ -55,7 +57,7 @@ Implemented in this milestone:
 Not implemented yet:
 - More advanced autonomous planning and multi-agent long-running task orchestration.
 - Safe click/type/fill actions and confirmation policy for consequential actions.
-- Visual grounding that maps screenshot coordinates to browser elements.
+- Pixel-level screenshot interpretation and visual grounding that maps screenshot coordinates to browser elements.
 - Direct CDP adapter and capability fallback.
 - Durable checkpoints, crash recovery and long-running task orchestration.
 - Production runtime hosting, secrets, tunnel routing and end-to-end live verification.
