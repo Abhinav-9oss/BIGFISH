@@ -203,8 +203,8 @@ test("terminal and runtime checkpoints survive runtime process restart", async (
   try {
     await waitReady(child);
     const terminal = { sessionId: "terminal-1", workspaceId: "personal_test", workingDirectory: "/workspace", shell: "restricted",
-      lastCommandId: "step-1", lastExitCode: 0, outputTail: "completed step one",
-      commandHistory: [{commandId:"step-1",command:"echo completed",output:"completed step one",exitCode:0,completedAt:Date.now()}], interrupted: false };
+      lastCommandId: "step-0001", lastExitCode: 0, outputTail: "completed step one",
+      commandHistory: [{commandId:"step-0001",command:"echo completed",output:"completed step one",exitCode:0,completedAt:Date.now()}], interrupted: false };
     const savedTerminal = await fetch(baseUrl + "/v1/terminal/sessions/terminal-1/checkpoint", {
       method: "POST", headers, body: JSON.stringify(terminal),
     });
