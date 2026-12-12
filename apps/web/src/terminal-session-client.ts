@@ -64,3 +64,50 @@ export async function restoreRuntimeCheckpoint(
   const result = await request<unknown>(apiBase, token, "/v1/checkpoints/runtime");
   return runtimeAdapter.restore(result, { manifest: manifest("runtime", runtimeAdapter.version) });
 }
+
+export async function openTerminalSocket(
+  apiBase: string, token: string, sessionId: string,
+): Promise<WebSocket> {
+  const base = apiBase.replace(/\/+$/, "");
+  const ticketResponse = await fetch(base + "/v1/terminal/ticket", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId }),
+  });
+  const ticketBody = await ticketResponse.json().catch(() => ({})) as { ticket?: string; error?: string };
+  if (!ticketResponse.ok || typeof ticketBody.ticket !== "string") {
+    throw new Error(ticketBody.error || "TERMINAL_TICKET_REQUEST_FAILED");
+  }
+  const apiUrl = new URL(base);
+  const socketUrl = new URL("/v1/terminal/ws", apiUrl);
+  socketUrl.protocol = apiUrl.protocol === "https:" ? "wss:" : "ws:";
+  socketUrl.searchParams.set("ticket", ticketBody.ticket);
+  return await new Promise<WebSocket>((resolve, reject) => {
+    const socket = new WebSocket(socketUrl.toString());
+    let settled = false;
+    const timeout = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      socket.close();
+      reject(new Error("TERMINAL_WEBSOCKET_TIMEOUT"));
+    }, 10000);
+    socket.addEventListener("open", () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      resolve(socket);
+    }, { once: true });
+    socket.addEventListener("error", () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      reject(new Error("TERMINAL_WEBSOCKET_CONNECTION_FAILED"));
+    }, { once: true });
+    socket.addEventListener("close", () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      reject(new Error("TERMINAL_WEBSOCKET_CLOSED_BEFORE_READY"));
+    }, { once: true });
+  });
+}

@@ -1,10 +1,11 @@
 import http from "node:http";
-import { timingSafeEqual, randomUUID } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile, readdir, realpath, lstat, open } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 const PORT = Number(process.env.PORT || 8788);
 const TOKEN = process.env.LOCAL_RUNTIME_TOKEN || "";
+const TERMINAL_TICKET_SECRET = process.env.TERMINAL_TICKET_SECRET || "";
 const OLLAMA_URL = (process.env.OLLAMA_BASE_URL || "http://ollama:11434").replace(/\/+$/, "");
 const MODEL_IDS = (process.env.LOCAL_MODEL_IDS || process.env.OLLAMA_MODEL || "qwen2.5:3b")
   .split(",").map((value) => value.trim()).filter(Boolean);
@@ -21,8 +22,11 @@ const MAX_TERMINAL_FILE_BYTES = 64 * 1024;
 const MAX_WORKSPACE_ENTRIES = 500;
 let active = 0;
 const activeTerminalSessions = new Set();
+const terminalWorkspaceRates = new Map();
+const activeTerminalWorkspaceSockets = new Map();
+let activeTerminalWebSockets = 0;
 let state = { runtimeId: process.env.RUNTIME_ID || randomUUID(), runtimeVersion: "1.1.0", modelIds: MODEL_IDS,
-  queuedTaskIds: [], status: "offline", capturedAt: Date.now(), terminalSessions: {} };
+  queuedTaskIds: [], status: "offline", capturedAt: Date.now(), terminalSessions: {}, terminalTicketNonces: {} };
 let stateWrite = Promise.resolve();
 async function loadState() {
   try {
@@ -33,7 +37,9 @@ async function loadState() {
         queuedTaskIds: Array.isArray(saved.queuedTaskIds) ? saved.queuedTaskIds.filter(x => typeof x === "string").slice(0, 100) : [],
         status: "offline", capturedAt: Date.now(),
         terminalSessions: saved.terminalSessions && typeof saved.terminalSessions === "object" && !Array.isArray(saved.terminalSessions)
-          ? saved.terminalSessions : {} };
+          ? saved.terminalSessions : {},
+        terminalTicketNonces: saved.terminalTicketNonces && typeof saved.terminalTicketNonces === "object" && !Array.isArray(saved.terminalTicketNonces)
+          ? saved.terminalTicketNonces : {} };
       for (const [id, session] of Object.entries(state.terminalSessions)) {
         if (session && typeof session === "object") state.terminalSessions[id] = { ...session, interrupted: true };
       }
@@ -70,7 +76,7 @@ function normalizeRuntimeSnapshot(body) {
     !body.queuedTaskIds.every(x => typeof x === "string" && x.length <= 120)) return null;
   return { runtimeId: state.runtimeId, runtimeVersion: "1.1.0", modelIds: MODEL_IDS,
     queuedTaskIds: [...new Set(body.queuedTaskIds)], status: "offline", capturedAt: Date.now(),
-    terminalSessions: state.terminalSessions };
+    terminalSessions: state.terminalSessions, terminalTicketNonces: state.terminalTicketNonces };
 }
 
 if (TOKEN.length < 32) {
@@ -346,6 +352,246 @@ const server = http.createServer(async (req, res) => {
     }
   }
   return send(res, 404, { error: "NOT_FOUND" });
+});
+
+
+function consumeTerminalTicket(ticket, origin) {
+  if (TERMINAL_TICKET_SECRET.length < 32 || typeof ticket !== "string" || ticket.length > 4096) return null;
+  const parts = ticket.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  try {
+    const expected = createHmac("sha256", TERMINAL_TICKET_SECRET).update(parts[0]).digest();
+    const supplied = Buffer.from(parts[1], "base64url");
+    if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) return null;
+    const payload = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+    const now = Math.floor(Date.now() / 1000);
+    if (payload?.v !== 1 || typeof payload.sub !== "string" || !payload.sub ||
+      !validWorkspaceId(payload.workspaceId) || !validTerminalId(payload.sessionId) ||
+      typeof payload.origin !== "string" || !payload.origin || payload.origin !== origin ||
+      typeof payload.nonce !== "string" || !/^[a-f0-9]{32,64}$/.test(payload.nonce) ||
+      !Number.isInteger(payload.iat) || !Number.isInteger(payload.exp) ||
+      payload.exp <= now || payload.iat > now + 5 || payload.exp - payload.iat > 45 || payload.exp - now > 45) return null;
+    const used = state.terminalTicketNonces || {};
+    for (const [nonce, expiry] of Object.entries(used)) if (typeof expiry !== "number" || expiry <= now) delete used[nonce];
+    if (Object.prototype.hasOwnProperty.call(used, payload.nonce) || Object.keys(used).length >= 5000) return null;
+    used[payload.nonce] = payload.exp;
+    state.terminalTicketNonces = used;
+    return payload;
+  } catch { return null; }
+}
+
+function sendWebSocketFrame(socket, opcode, value = "") {
+  const payload = Buffer.isBuffer(value) ? value : Buffer.from(String(value), "utf8");
+  if (payload.length > 8192) return;
+  let header;
+  if (payload.length < 126) {
+    header = Buffer.from([0x80 | opcode, payload.length]);
+  } else {
+    header = Buffer.alloc(4);
+    header[0] = 0x80 | opcode;
+    header[1] = 126;
+    header.writeUInt16BE(payload.length, 2);
+  }
+  if (!socket.destroyed) socket.write(Buffer.concat([header, payload]));
+}
+
+function closeWebSocket(socket, code = 1000, reason = "") {
+  const text = Buffer.from(String(reason).slice(0, 100), "utf8");
+  const payload = Buffer.alloc(2 + text.length);
+  payload.writeUInt16BE(code, 0);
+  text.copy(payload, 2);
+  sendWebSocketFrame(socket, 0x8, payload);
+  socket.end();
+}
+
+function reserveTerminalSocket(workspaceId) {
+  const workspaceCount = activeTerminalWorkspaceSockets.get(workspaceId) || 0;
+  if (activeTerminalWebSockets >= 100 || workspaceCount >= 3) return null;
+  activeTerminalWebSockets += 1;
+  activeTerminalWorkspaceSockets.set(workspaceId, workspaceCount + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeTerminalWebSockets = Math.max(0, activeTerminalWebSockets - 1);
+    const remaining = Math.max(0, (activeTerminalWorkspaceSockets.get(workspaceId) || 1) - 1);
+    if (remaining === 0) activeTerminalWorkspaceSockets.delete(workspaceId);
+    else activeTerminalWorkspaceSockets.set(workspaceId, remaining);
+  };
+}
+
+function allowWorkspaceTerminalCommand(workspaceId, now = Date.now()) {
+  let rate = terminalWorkspaceRates.get(workspaceId);
+  if (!rate || now - rate.startedAt >= 60_000) {
+    rate = { startedAt: now, count: 0 };
+    terminalWorkspaceRates.set(workspaceId, rate);
+  }
+  if (rate.count >= 60) return false;
+  rate.count += 1;
+  return true;
+}
+
+function attachTerminalWebSocket(socket, ticket, releaseSocket) {
+  const workspaceId = ticket.workspaceId;
+  const sessionId = ticket.sessionId;
+  const key = terminalKey(workspaceId, sessionId);
+  let session = state.terminalSessions[key] || {
+    sessionId, workspaceId, workingDirectory: "/workspace", shell: "restricted",
+    commandHistory: [], commandResults: {}, interrupted: false, createdAt: Date.now(),
+  };
+  sendWebSocketFrame(socket, 0x1, JSON.stringify({
+    type: "ready", sessionId, outputTail: session.outputTail || "", interrupted: session.interrupted === true,
+  }));
+  let buffer = Buffer.alloc(0);
+  let queued = Promise.resolve();
+  let commandWindowStarted = Date.now();
+  let commandCount = 0;
+  let closed = false;
+
+  const handleText = (text) => {
+    queued = queued.then(async () => {
+      let message;
+      try { message = JSON.parse(text); } catch {
+        sendWebSocketFrame(socket, 0x1, JSON.stringify({ type: "error", error: "INVALID_MESSAGE" }));
+        return;
+      }
+      if (!message || typeof message !== "object" || message.type !== "command") {
+        sendWebSocketFrame(socket, 0x1, JSON.stringify({ type: "error", error: "MESSAGE_TYPE_NOT_ALLOWED" }));
+        return;
+      }
+      const commandId = typeof message.commandId === "string" ? message.commandId : "";
+      const command = typeof message.command === "string" ? message.command : "";
+      if (!/^[a-zA-Z0-9-]{8,80}$/.test(commandId) || !command.trim() || command.length > 1000) {
+        sendWebSocketFrame(socket, 0x1, JSON.stringify({ type: "error", error: "INVALID_TERMINAL_REQUEST", commandId }));
+        return;
+      }
+      const now = Date.now();
+      if (now - commandWindowStarted >= 60_000) { commandWindowStarted = now; commandCount = 0; }
+      commandCount += 1;
+      if (commandCount > 20 || !allowWorkspaceTerminalCommand(workspaceId, now)) {
+        sendWebSocketFrame(socket, 0x1, JSON.stringify({ type: "error", error: "TERMINAL_RATE_LIMIT", commandId }));
+        return;
+      }
+      const prior = session.commandResults?.[commandId];
+      if (prior) {
+        sendWebSocketFrame(socket, 0x1, JSON.stringify({ type: "result", ...prior, duplicate: true }));
+        return;
+      }
+      if (activeTerminalSessions.has(key)) {
+        sendWebSocketFrame(socket, 0x1, JSON.stringify({ type: "error", error: "TERMINAL_SESSION_BUSY", commandId }));
+        return;
+      }
+      activeTerminalSessions.add(key);
+      try {
+        const result = await executeSafeCommand(workspaceId, command);
+        const record = { commandId, command: command.slice(0, 1000), output: result.output,
+          exitCode: result.exitCode, completedAt: Date.now() };
+        session.commandHistory = [...(Array.isArray(session.commandHistory) ? session.commandHistory : []), record].slice(-100);
+        session.commandResults = { ...(session.commandResults || {}), [commandId]: record };
+        const ids = Object.keys(session.commandResults);
+        for (const oldId of ids.slice(0, Math.max(0, ids.length - 100))) delete session.commandResults[oldId];
+        session.lastCommandId = commandId;
+        session.lastExitCode = result.exitCode;
+        session.outputTail = (String(session.outputTail || "") + "\n$ " + command + "\n" + result.output).slice(-MAX_TERMINAL_OUTPUT);
+        session.interrupted = false;
+        state.terminalSessions[key] = session;
+        const workspaceKeys = Object.keys(state.terminalSessions)
+          .filter(existingKey => existingKey.startsWith(workspaceId + ":"))
+          .sort((a, b) => (state.terminalSessions[a].createdAt || 0) - (state.terminalSessions[b].createdAt || 0));
+        for (const staleKey of workspaceKeys.slice(0, Math.max(0, workspaceKeys.length - 50))) delete state.terminalSessions[staleKey];
+        await persistState();
+        sendWebSocketFrame(socket, 0x1, JSON.stringify({ type: "result", ...record, duplicate: false, sessionId }));
+      } catch (error) {
+        sendWebSocketFrame(socket, 0x1, JSON.stringify({ type: "error",
+          error: error instanceof Error ? error.message : "COMMAND_FAILED", commandId }));
+      } finally {
+        activeTerminalSessions.delete(key);
+      }
+    }).catch(() => sendWebSocketFrame(socket, 0x1, JSON.stringify({ type: "error", error: "TERMINAL_COMMAND_FAILED" })));
+  };
+
+  socket.on("data", chunk => {
+    if (closed) return;
+    buffer = Buffer.concat([buffer, chunk]);
+    if (buffer.length > 16 * 1024) return closeWebSocket(socket, 1009, "Frame buffer too large");
+    while (buffer.length >= 2) {
+      const first = buffer[0], second = buffer[1];
+      const fin = (first & 0x80) !== 0, opcode = first & 0x0f, masked = (second & 0x80) !== 0;
+      if ((first & 0x70) !== 0 || !fin || !masked) return closeWebSocket(socket, 1002, "Invalid frame");
+      let length = second & 0x7f, offset = 2;
+      if (length === 126) {
+        if (buffer.length < 4) return;
+        length = buffer.readUInt16BE(2); offset = 4;
+      } else if (length === 127) {
+        if (buffer.length < 10) return;
+        const bigLength = buffer.readBigUInt64BE(2);
+        if (bigLength > 4096n) return closeWebSocket(socket, 1009, "Message too large");
+        length = Number(bigLength); offset = 10;
+      }
+      if (length > 4096 || (opcode >= 0x8 && (!fin || length > 125))) return closeWebSocket(socket, 1009, "Message too large");
+      if (buffer.length < offset + 4 + length) return;
+      const mask = buffer.subarray(offset, offset + 4);
+      const payload = Buffer.from(buffer.subarray(offset + 4, offset + 4 + length));
+      buffer = buffer.subarray(offset + 4 + length);
+      for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i & 3];
+      if (opcode === 0x8) { closed = true; sendWebSocketFrame(socket, 0x8, payload.subarray(0, 125)); socket.end(); return; }
+      if (opcode === 0x9) { sendWebSocketFrame(socket, 0xA, payload); continue; }
+      if (opcode === 0xA) continue;
+      if (opcode !== 0x1) return closeWebSocket(socket, 1003, "Text messages only");
+      let text;
+      try { text = new TextDecoder("utf-8", { fatal: true }).decode(payload); }
+      catch { return closeWebSocket(socket, 1007, "Invalid UTF-8"); }
+      handleText(text);
+    }
+  });
+  const release = () => { if (!closed) closed = true; releaseSocket(); };
+  socket.on("close", release);
+  socket.on("end", release);
+  socket.on("error", release);
+  socket.setTimeout(5 * 60_000, () => closeWebSocket(socket, 1001, "Idle timeout"));
+  socket.setNoDelay(true);
+}
+
+server.on("upgrade", async (req, socket) => {
+  socket.on("error", () => {});
+  const url = new URL(req.url || "/", "http://runtime.internal");
+  if (url.pathname !== "/v1/terminal/ws") {
+    socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+  const origin = req.headers.origin || "";
+  const key = req.headers["sec-websocket-key"];
+  const validKey = typeof key === "string" && Buffer.from(key, "base64").length === 16;
+  if (req.method !== "GET" || String(req.headers.upgrade || "").toLowerCase() !== "websocket" ||
+    !String(req.headers.connection || "").toLowerCase().split(",").map(value => value.trim()).includes("upgrade") ||
+    req.headers["sec-websocket-version"] !== "13" || !validKey) {
+    socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+  const ticket = consumeTerminalTicket(req.headers["x-bigfish-terminal-ticket"], origin);
+  if (!ticket) {
+    socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+  const releaseSocket = reserveTerminalSocket(ticket.workspaceId);
+  if (!releaseSocket) {
+    socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+  try { await persistState(); } catch {
+    releaseSocket();
+    socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
+  const accept = createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+  socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+    accept + "\r\n\r\n");
+  attachTerminalWebSocket(socket, ticket, releaseSocket);
 });
 
 await loadState();

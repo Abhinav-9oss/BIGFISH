@@ -10,6 +10,7 @@ interface Env {
   AUTHCORE_JWKS_URL?: string;
   LOCAL_RUNTIME_URL?: string;
   LOCAL_RUNTIME_TOKEN?: string;
+  TERMINAL_TICKET_SECRET?: string;
   LOCAL_MODEL_ID?: string;
   COMMUNITY_COMPUTE_ENABLED?: string;
   COMPUTE_MAX_DAILY_TASKS?: string;
@@ -137,6 +138,46 @@ async function verifyBearer(request: Request, env: Env, onFailure?: (reason: str
   } catch {
     return fail("verifier_exception");
   }
+}
+
+
+type TerminalTicketPayload = {
+  v: 1; sub: string; workspaceId: string; sessionId: string;
+  origin: string; nonce: string; iat: number; exp: number;
+};
+
+function encodeBase64Url(value: Uint8Array): string {
+  let binary = "";
+  for (const byte of value) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replaceAll("+", "-").replaceAll("/", "_");
+}
+
+async function signTerminalTicket(payload: TerminalTicketPayload, secret: string): Promise<string> {
+  const encoded = encodeBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(encoded)));
+  return encoded + "." + encodeBase64Url(signature);
+}
+
+async function verifyTerminalTicket(ticket: string, secret: string): Promise<TerminalTicketPayload | null> {
+  if (ticket.length > 4096 || secret.length < 32) return null;
+  const parts = ticket.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  try {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret),
+      { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    if (!await crypto.subtle.verify("HMAC", key, decodeBase64Url(parts[1]), new TextEncoder().encode(parts[0]))) return null;
+    const payload = JSON.parse(new TextDecoder().decode(decodeBase64Url(parts[0]))) as TerminalTicketPayload;
+    const now = Math.floor(Date.now() / 1000);
+    if (payload.v !== 1 || typeof payload.sub !== "string" || !payload.sub ||
+      typeof payload.workspaceId !== "string" || !/^personal_[a-zA-Z0-9_-]{1,100}$/.test(payload.workspaceId) ||
+      typeof payload.sessionId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/.test(payload.sessionId) ||
+      typeof payload.origin !== "string" || typeof payload.nonce !== "string" || !/^[a-f0-9]{32,64}$/.test(payload.nonce) ||
+      !Number.isInteger(payload.iat) || !Number.isInteger(payload.exp) || payload.exp <= now ||
+      payload.iat > now + 5 || payload.exp - payload.iat > 45 || payload.exp - now > 45) return null;
+    return payload;
+  } catch { return null; }
 }
 
 function workspaceIdFor(userId: string): string {
@@ -286,6 +327,57 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }, 200, corsOrigin);
   }
 
+
+
+  if (request.method === "POST" && url.pathname === "/v1/terminal/ticket") {
+    let session;
+    try { session = await requireSession(request, env); } catch {
+      return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    if (!env.TERMINAL_TICKET_SECRET || env.TERMINAL_TICKET_SECRET.length < 32) {
+      return json({ error: "TERMINAL_TICKET_SERVICE_NOT_CONFIGURED" }, 503, corsOrigin);
+    }
+    if (!corsOrigin) return json({ error: "ORIGIN_REQUIRED" }, 403, corsOrigin);
+    let body: Record<string, unknown>;
+    try { body = await request.json() as Record<string, unknown>; }
+    catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
+    const sessionId = typeof body.sessionId === "string" ? body.sessionId : "";
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/.test(sessionId)) {
+      return json({ error: "INVALID_TERMINAL_SESSION" }, 400, corsOrigin);
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const nonceBytes = crypto.getRandomValues(new Uint8Array(24));
+    const nonce = Array.from(nonceBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const payload: TerminalTicketPayload = {
+      v: 1, sub: session.membership.id, workspaceId: session.membership.workspace_id,
+      sessionId, origin: corsOrigin, nonce, iat: now, exp: now + 30,
+    };
+    const ticket = await signTerminalTicket(payload, env.TERMINAL_TICKET_SECRET);
+    return json({ ticket, expiresAt: payload.exp }, 200, corsOrigin);
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/terminal/ws") {
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      return json({ error: "WEBSOCKET_UPGRADE_REQUIRED" }, 426, corsOrigin);
+    }
+    if (!corsOrigin || !env.TERMINAL_TICKET_SECRET || !env.LOCAL_RUNTIME_URL) {
+      return json({ error: "TERMINAL_TRANSPORT_NOT_CONFIGURED" }, 503, corsOrigin);
+    }
+    const ticket = url.searchParams.get("ticket") ?? "";
+    const payload = await verifyTerminalTicket(ticket, env.TERMINAL_TICKET_SECRET);
+    if (!payload || payload.origin !== corsOrigin) return json({ error: "TERMINAL_TICKET_INVALID_OR_EXPIRED" }, 401, corsOrigin);
+    const target = env.LOCAL_RUNTIME_URL.replace(/\/+$/, "") + "/v1/terminal/ws";
+    try {
+      return await fetch(target, { headers: {
+        Upgrade: "websocket",
+        Origin: corsOrigin,
+        "X-BIGFISH-Terminal-Ticket": ticket,
+      } });
+    } catch {
+      return json({ error: "TERMINAL_RUNTIME_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
 
   if ((url.pathname === "/v1/terminal/execute" && request.method === "POST") ||
       (url.pathname === "/v1/terminal/sessions" && request.method === "GET")) {
