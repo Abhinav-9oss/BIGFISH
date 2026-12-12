@@ -55,6 +55,8 @@ jobs:
           assert db.execute("PRAGMA foreign_key_check").fetchall() == []
           print(f"Validated complete D1 migration chain ({len(migrations)} files)")
           PY
+      - name: Test browser session ownership and expiry
+        run: python .github/scripts/test_browser_sessions.py
       - name: Validate isolated production Agent OS migration
         run: |
           python3 - <<'PY'
