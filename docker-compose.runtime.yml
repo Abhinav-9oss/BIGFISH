@@ -24,6 +24,16 @@ services:
   runtime:
     build: ./apps/runtime
     restart: unless-stopped
+    init: true
+    mem_limit: 2g
+    cpus: "1.0"
+    pids_limit: 64
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
     depends_on:
       model-init:
         condition: service_completed_successfully
