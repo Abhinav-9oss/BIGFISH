@@ -43,7 +43,7 @@ jobs:
           assert {"workspaces", "users", "projects", "agents", "tasks", "memories",
                   "global_chat_messages", "global_chat_reports", "usage_budgets",
                   "usage_reservations", "task_events", "agent_schedules",
-                  "agent_runtime_heartbeats"} <= tables
+                  "agent_runtime_heartbeats", "browser_sessions"} <= tables
           task_columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
           assert {"attempt_count", "max_attempts", "scheduled_at", "locked_until",
                   "worker_id", "last_error", "parent_task_id", "delegated_by_agent_id",
@@ -68,11 +68,13 @@ jobs:
               db.executescript((legacy / name).read_text())
           production_migration = Path("apps/api/agent-os-migrations/0001_agent_os_execution.sql")
           db.executescript(production_migration.read_text())
+          browser_session_migration = Path("apps/api/agent-os-migrations/0003_browser_sessions.sql")
+          db.executescript(browser_session_migration.read_text())
           columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
           assert {"parent_task_id", "delegated_by_agent_id", "delegation_depth",
                   "delegation_key", "schedule_id"} <= columns
           tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-          assert {"agent_schedules", "agent_runtime_heartbeats"} <= tables
+          assert {"agent_schedules", "agent_runtime_heartbeats", "browser_sessions"} <= tables
           assert db.execute("PRAGMA foreign_key_check").fetchall() == []
           print("Validated isolated production migration against the existing BIGFISH baseline")
           PY
