@@ -37,3 +37,20 @@ DNS checks reduce SSRF risk but cannot provide a formal network boundary against
 ## Current milestone boundary
 
 This is the browser execution foundation, not complete TinyFish parity. Agent orchestration integration, explicit interaction policies, durable session checkpoints, visual reasoning, and end-to-end agent workflows remain subsequent milestones. Any future click/type/submit capability must add policy checks and tests before being enabled.
+
+
+## BIGFISH API integration
+
+The Cloudflare Worker exposes authenticated workspace-scoped endpoints:
+
+- `POST /v1/browser/sessions`
+- `POST /v1/browser/sessions/{id}/navigate` with `{"url":"https://example.com"}`
+- `POST /v1/browser/sessions/{id}/inspect`
+- `POST /v1/browser/sessions/{id}/screenshot` (returns PNG bytes)
+- `POST /v1/browser/sessions/{id}/close`
+
+The Worker stores a private mapping between the public session ID and the runtime session ID in D1. The mapping is bound to the AUTHCORE user and workspace; one user cannot access another user's session. Only workspace owners/admins can currently use these endpoints.
+
+To connect a separately hosted runtime, configure the Worker-side `BROWSER_RUNTIME_URL` (HTTPS endpoint) and `BROWSER_RUNTIME_TOKEN` (same secret configured as `BROWSER_RUNTIME_TOKEN` on the browser service). Use Cloudflare secrets or the dashboard; never commit the token. Apply the additive browser-session D1 migration through the normal staging process before enabling the endpoints.
+
+No production URL, secret, tunnel or migration is configured or applied by this pull request.
