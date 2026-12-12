@@ -12,5 +12,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build browser runtime image
         run: docker build --file apps/browser-runtime/Dockerfile --tag bigfish-browser-runtime:ci apps/browser-runtime
-      - name: Verify packaged provider modules load
-        run: docker run --rm --entrypoint node bigfish-browser-runtime:ci -e "import('./browser-provider.mjs').then(() => console.log('Browser provider and egress proxy modules load'))"
+      - name: Verify packaged browser runtime modules load
+        run: docker run --rm --entrypoint node bigfish-browser-runtime:ci -e "require('node:child_process').execFileSync(process.execPath, ['--check', 'server.mjs']); Promise.all([import('./browser-provider.mjs'), import('./request-policy.mjs')]).then(() => console.log('Browser runtime, provider, egress proxy, and request policy modules load'))"
