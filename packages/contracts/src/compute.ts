@@ -50,11 +50,10 @@ export function isNodeEligible(node: ComputeNode, task: ComputeTaskRequirements)
   if (!node.capabilities.taskClasses.includes(task.taskClass)) return false;
 
   if (node.type === "volunteer") {
-    return task.taskClass !== "private_local"
-      && task.allowVolunteer === true
-      && node.volunteerConsent
-      && node.sandboxVerified
-      && Boolean(node.capabilities.sandboxVersion);
+    // Fail closed until BIGFISH ships a server-attested sandbox runtime and
+    // a task-offer protocol that only carries sanitized public workloads.
+    // Client-advertised sandboxVersion is never proof of isolation.
+    return false;
   }
 
   if (task.taskClass === "private_local") return node.ownerId === task.ownerId;
