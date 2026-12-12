@@ -7,15 +7,10 @@ import { chromium } from "playwright";
 const PORT = Number(process.env.PORT || 8790);
 const TOKEN = process.env.BROWSER_RUNTIME_TOKEN || "";
 const MAX_BODY_BYTES = 64 * 1024;
-const configuredSessions = Number(process.env.BROWSER_MAX_SESSIONS || 2);
-const MAX_SESSIONS = Number.isFinite(configuredSessions) ? Math.max(1, Math.min(4, Math.floor(configuredSessions))) : 2;
+const configuredSessions = Number(process.env.BROWSER_MAX_SESSIONS || 2);\nconst MAX_SESSIONS = Number.isFinite(configuredSessions) ? Math.max(1, Math.min(4, Math.floor(configuredSessions))) : 2;
 const SESSION_TTL_MS = Math.max(60_000, Math.min(15 * 60_000, Number(process.env.BROWSER_SESSION_TTL_MS || 600_000)));
 const NAVIGATION_TIMEOUT_MS = 15_000;
-const MAX_TEXT_CHARS = 16_000;
-const MAX_SNAPSHOT_BYTES = 64_000;
-const PAGE_INSPECTION_TIMEOUT_MS = 5_000;
-const configuredLifetime = Number(process.env.BROWSER_SESSION_MAX_LIFETIME_MS || 900_000);
-const SESSION_MAX_LIFETIME_MS = Number.isFinite(configuredLifetime) ? Math.max(1_000, Math.min(900_000, configuredLifetime)) : 900_000;
+const MAX_TEXT_CHARS = 24_000;
 const sessions = new Map();
 let browser;
 
@@ -37,139 +32,259 @@ function send(res, status, body) {
 function authorized(req) {
   const header = req.headers.authorization || "";
   const supplied = header.startsWith("Bearer ") ? header.slice(7) : "";
-  const suppliedBuffer = Buffer.from(supplied);
-  const expectedBuffer = Buffer.from(TOKEN);
-  return suppliedBuffer.length === expectedBuffer.length && timingSafeEqual(suppliedBuffer, expectedBuffer);
+  if (supplied.length !== TOKEN.length) return false;
+  return Buffer.from(supplied).length === Buffer.from(TOKEN).length
+    && (awaitlessEqual(supplied, TOKEN));
 }
+
+function awaitlessEqual(a, b) {
+  // Compare fixed-length UTF-8 buffers without leaking an early character mismatch.
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i += 1) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return mismatch === 0;
+}
+
+async function readJson(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) throw Object.assign(new Error("BODY_TOO_LARGE"), { status: 413 });
+    chunks.push(chunk);
+  }
+  if (size === 0) return {};
+  try {
+    const value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
+    return value;
+  } catch {
+    throw Object.assign(new Error("INVALID_JSON"), { status: 400 });
+  }
+}
+
 function privateIpv4(address) {
   const p = address.split(".").map(Number);
   if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-  const [a, b, c] = p;
+  const [a, b] = p;
   return a === 0 || a === 10 || a === 127 || a >= 224
     || (a === 169 && b === 254)
     || (a === 172 && b >= 16 && b <= 31)
-    || (a === 192 && (b === 0 || b === 2 || b === 168))
-    || (a === 192 && b === 88 && c === 99)
-    || (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100)))
-    || (a === 203 && b === 0 && c === 113)
-    || (a === 100 && b >= 64 && b <= 127);
+    || (a === 192 && b === 168)
+    || (a === 100 && b >= 64 && b <= 127)
+    || (a === 198 && (b === 18 || b === 19));
 }
 
 function privateIpv6(address) {
   const value = address.toLowerCase().split("%")[0];
-  const dottedMapped = value.match(/^::ffff:(\\d+\\.\\d+\\.\\d+\\.\\d+)$/);
-  if (dottedMapped) return privateIpv4(dottedMapped[1]);
-  const hexMapped = value.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (hexMapped) {
-    const high = Number.parseInt(hexMapped[1], 16);
-    const low = Number.parseInt(hexMapped[2], 16);
-    return privateIpv4([high >> 8, high & 255, low >> 8, low & 255].join("."));
-  }
   if (value === "::" || value === "::1" || value.startsWith("fc") || value.startsWith("fd")
       || value.startsWith("fe8") || value.startsWith("fe9") || value.startsWith("fea")
       || value.startsWith("feb") || value.startsWith("ff")) return true;
-  return !(value.startsWith("2") || value.startsWith("3")) || value.startsWith("2001:db8:");
+  const mapped = value.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  return mapped ? privateIpv4(mapped[1]) : false;
 }
+
+function isPrivateAddress(address) {
+  const version = isIP(address);
+  return version === 4 ? privateIpv4(address) : version === 6 ? privateIpv6(address) : true;
+}
+
+async function assertPublicHttpUrl(raw) {
+  let url;
+  try { url = new URL(raw); } catch { throw Object.assign(new Error("INVALID_URL"), { status: 400 }); }
+  if (!["http:", "https:"].includes(url.protocol)) {
+    throw Object.assign(new Error("UNSUPPORTED_URL_SCHEME"), { status: 400 });
+  }
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const testLocalTarget = process.env.NODE_ENV === "test"
+    && process.env.BROWSER_RUNTIME_TEST_ALLOW_LOCALHOST === "1"
+    && host === "127.0.0.1";
+  const allowedPort = url.protocol === "https:" ? "443" : "80";
+  if (url.username || url.password || (url.port && url.port !== allowedPort && !testLocalTarget)) {
+    throw Object.assign(new Error("URL_CREDENTIALS_OR_PORT_NOT_ALLOWED"), { status: 400 });
+  }
+  if (testLocalTarget) return url;
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")
+      || host.endsWith(".internal") || host === "metadata.google.internal") {
+    throw Object.assign(new Error("PRIVATE_NETWORK_TARGET_BLOCKED"), { status: 403 });
+  }
+  const literalVersion = isIP(host);
+  if (literalVersion) {
+    if (isPrivateAddress(host)) throw Object.assign(new Error("PRIVATE_NETWORK_TARGET_BLOCKED"), { status: 403 });
+    return url;
+  }
+  let addresses;
+  try { addresses = await lookup(host, { all: true, verbatim: true }); }
+  catch { throw Object.assign(new Error("HOST_RESOLUTION_FAILED"), { status: 400 }); }
+  if (!addresses.length || addresses.some((entry) => isPrivateAddress(entry.address))) {
+    throw Object.assign(new Error("PRIVATE_NETWORK_TARGET_BLOCKED"), { status: 403 });
+  }
+  return url;
+}
+
+async function installRequestGuard(context) {
+  await context.route("**/*", async (route) => {
+    try {
+      await assertPublicHttpUrl(route.request().url());
+      await route.continue();
+    } catch {
+      await route.abort("blockedbyclient");
+    }
+  });
+  context.on("page", (page) => {
+    page.on("download", (download) => { void download.cancel().catch(() => {}); });
+  });
+}
+
 function getSession(id) {
   const session = sessions.get(id);
   if (!session) throw Object.assign(new Error("SESSION_NOT_FOUND"), { status: 404 });
-  const now = Date.now();
-  if (session.expiresAt <= now || session.hardExpiresAt <= now) {
+  if (session.expiresAt <= Date.now()) {
     void closeSession(id);
     throw Object.assign(new Error("SESSION_EXPIRED"), { status: 410 });
   }
-  session.expiresAt = Math.min(now + SESSION_TTL_MS, session.hardExpiresAt);
+  session.expiresAt = Date.now() + SESSION_TTL_MS;
   return session;
 }
 
 async function createSession() {
-  if (sessions.size + reservedSessions >= MAX_SESSIONS) {
-    throw Object.assign(new Error("SESSION_CAPACITY_REACHED"), { status: 429 });
-  }
-  reservedSessions += 1;
-  let context;
-  try {
-    context = await browser.newContext({
-      acceptDownloads: false,
-      javaScriptEnabled: true,
-      serviceWorkers: "block",
-      viewport: { width: 1280, height: 800 },
-    });
-    await installRequestGuard(context);
-    const page = await context.newPage();
-    page.setDefaultTimeout(5_000);
-    page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
-    context.on("page", (popup) => { if (popup !== page) void popup.close().catch(() => {}); });
-    const now = Date.now();
-    const id = randomUUID();
-    const hardExpiresAt = now + SESSION_MAX_LIFETIME_MS;
-    sessions.set(id, { id, context, page, createdAt: now, expiresAt: Math.min(now + SESSION_TTL_MS, hardExpiresAt), hardExpiresAt });
-    return { sessionId: id, expiresInMs: Math.min(SESSION_TTL_MS, SESSION_MAX_LIFETIME_MS) };
-  } catch (error) {
-    await context?.close().catch(() => {});
-    throw error;
-  } finally {
-    reservedSessions -= 1;
-  }
+  if (sessions.size >= MAX_SESSIONS) throw Object.assign(new Error("SESSION_CAPACITY_REACHED"), { status: 429 });
+  const context = await browser.newContext({
+    acceptDownloads: false,
+    javaScriptEnabled: true,
+    serviceWorkers: "block",
+    viewport: { width: 1280, height: 800 },
+  });
+  await installRequestGuard(context);
+  const page = await context.newPage();
+  const id = randomUUID();
+  sessions.set(id, { id, context, page, createdAt: Date.now(), expiresAt: Date.now() + SESSION_TTL_MS });
+  return { sessionId: id, expiresInMs: SESSION_TTL_MS };
 }
-async function inspectPage(page, sessionId) {
-  let timeoutId;
-  const evaluation = page.evaluate((maxText) => {
+
+async function closeSession(id) {
+  const session = sessions.get(id);
+  if (!session) return false;
+  sessions.delete(id);
+  await session.context.close().catch(() => {});
+  return true;
+}
+
+async function inspectPage(page) {
+  return page.evaluate((maxText) => {
     const visible = (element) => {
       const style = window.getComputedStyle(element);
       const rect = element.getBoundingClientRect();
       return style.display !== "none" && style.visibility !== "hidden"
         && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
     };
-    const text = (element) => (element.innerText ?? "").trim().replace(/\\s+/g, " ");
-    const links = Array.from(document.querySelectorAll("a[href]")).filter(visible).slice(0, 25).map((a) => ({
-      text: text(a).slice(0, 150),
-      href: a.href.slice(0, 512),
-      ariaLabel: (a.getAttribute("aria-label") || "").slice(0, 120),
+    const text = (element) => (element.innerText || element.textContent || "").trim().replace(/\s+/g, " ");
+    const links = Array.from(document.querySelectorAll("a[href]")).filter(visible).slice(0, 100).map((a) => ({
+      text: text(a).slice(0, 300),
+      href: a.href,
+      ariaLabel: a.getAttribute("aria-label") || "",
     }));
     const buttons = Array.from(document.querySelectorAll("button,[role=button],input[type=button],input[type=submit]"))
-      .filter(visible).slice(0, 20).map((button) => ({
+      .filter(visible).slice(0, 80).map((button) => ({
         text: text(button).slice(0, 200),
-        ariaLabel: (button.getAttribute("aria-label") || "").slice(0, 120),
+        ariaLabel: button.getAttribute("aria-label") || "",
         disabled: Boolean(button.disabled),
-        type: (button.getAttribute("type") || "").slice(0, 30),
+        type: button.getAttribute("type") || "",
       }));
-    const inputs = Array.from(document.querySelectorAll("input,textarea,select")).filter(visible).slice(0, 20).map((input) => ({
-      tag: input.tagName.toLowerCase().slice(0, 20),
-      type: (input.getAttribute("type") || "").slice(0, 30),
-      name: (input.getAttribute("name") || "").slice(0, 100),
-      placeholder: (input.getAttribute("placeholder") || "").slice(0, 150),
-      ariaLabel: (input.getAttribute("aria-label") || "").slice(0, 120),
+    const inputs = Array.from(document.querySelectorAll("input,textarea,select")).filter(visible).slice(0, 80).map((input) => ({
+      tag: input.tagName.toLowerCase(),
+      type: input.getAttribute("type") || "",
+      name: input.getAttribute("name") || "",
+      placeholder: input.getAttribute("placeholder") || "",
+      ariaLabel: input.getAttribute("aria-label") || "",
       disabled: Boolean(input.disabled),
       // Values are deliberately never collected.
     }));
-    const headings = Array.from(document.querySelectorAll("h1,h2,h3")).filter(visible).slice(0, 30).map((h) => ({
+    const headings = Array.from(document.querySelectorAll("h1,h2,h3")).filter(visible).slice(0, 60).map((h) => ({
       level: Number(h.tagName.slice(1)),
-      text: text(h).slice(0, 200),
+      text: text(h).slice(0, 300),
     }));
     const bodyText = document.body ? text(document.body).slice(0, maxText) : "";
-    return { title: document.title.slice(0, 300), url: location.href.slice(0, 2048), headings, text: bodyText, links, buttons, inputs };
+    return { title: document.title.slice(0, 300), url: location.href, headings, text: bodyText, links, buttons, inputs };
   }, MAX_TEXT_CHARS);
+}
 
+async function handle(req, res) {
+  if (!authorized(req)) return send(res, 401, { error: "UNAUTHORIZED" });
+  const url = new URL(req.url || "/", "http://runtime.local");
+  if (req.method === "GET" && url.pathname === "/health") {
+    return send(res, 200, { ready: Boolean(browser?.isConnected()), sessions: sessions.size, maxSessions: MAX_SESSIONS });
+  }
   try {
-    const snapshot = await Promise.race([
-      evaluation,
-      new Promise((_, reject) => {
-        timeoutId = setTimeout(() => reject(Object.assign(new Error("PAGE_INSPECTION_TIMEOUT"), { code: "PAGE_INSPECTION_TIMEOUT" })), PAGE_INSPECTION_TIMEOUT_MS);
-      }),
-    ]);
-    if (JSON.stringify(snapshot).length > MAX_SNAPSHOT_BYTES) {
-      throw Object.assign(new Error("PAGE_SNAPSHOT_TOO_LARGE"), { status: 413 });
+    if (req.method === "POST" && url.pathname === "/v1/sessions") {
+      const result = await createSession();
+      return send(res, 201, result);
     }
-    return snapshot;
+    if (req.method === "POST" && url.pathname === "/v1/navigate") {
+      const body = await readJson(req);
+      if (typeof body.sessionId !== "string" || typeof body.url !== "string") {
+        return send(res, 400, { error: "SESSION_AND_URL_REQUIRED" });
+      }
+      const target = await assertPublicHttpUrl(body.url);
+      const session = getSession(body.sessionId);
+      const response = await session.page.goto(target.href, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
+      if (!response && !session.page.url().startsWith("http")) throw Object.assign(new Error("NAVIGATION_BLOCKED"), { status: 403 });
+      return send(res, 200, { status: response?.status() ?? 200, snapshot: await inspectPage(session.page) });
+    }
+    if (req.method === "POST" && url.pathname === "/v1/inspect") {
+      const body = await readJson(req);
+      if (typeof body.sessionId !== "string") return send(res, 400, { error: "SESSION_ID_REQUIRED" });
+      const session = getSession(body.sessionId);
+      return send(res, 200, { snapshot: await inspectPage(session.page) });
+    }
+    if (req.method === "POST" && url.pathname === "/v1/screenshot") {
+      const body = await readJson(req);
+      if (typeof body.sessionId !== "string") return send(res, 400, { error: "SESSION_ID_REQUIRED" });
+      const session = getSession(body.sessionId);
+      const image = await session.page.screenshot({ type: "png", fullPage: false, animations: "disabled", timeout: 5000 });
+      res.writeHead(200, {
+        "content-type": "image/png",
+        "content-length": image.length,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      });
+      return res.end(image);
+    }
+    if (req.method === "DELETE" && url.pathname.startsWith("/v1/sessions/")) {
+      const id = decodeURIComponent(url.pathname.slice("/v1/sessions/".length));
+      if (!id || id.includes("/")) return send(res, 400, { error: "INVALID_SESSION_ID" });
+      const closed = await closeSession(id);
+      return send(res, closed ? 200 : 404, { closed });
+    }
+    return send(res, 404, { error: "NOT_FOUND" });
   } catch (error) {
-    if (error?.code === "PAGE_INSPECTION_TIMEOUT") {
-      void closeSession(sessionId);
-      throw Object.assign(new Error("PAGE_INSPECTION_TIMEOUT"), { status: 504 });
-    }
-    throw error;
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
+    const status = Number(error?.status) || (error?.name === "TimeoutError" ? 504 : 502);
+    return send(res, status, { error: error?.message || "BROWSER_RUNTIME_FAILED" });
   }
 }
 
+const server = http.createServer((req, res) => { void handle(req, res); });
+const cleanup = setInterval(() => {
+  const now = Date.now();
+  for (const [id, session] of sessions) if (session.expiresAt <= now) void closeSession(id);
+}, 30_000);
+cleanup.unref();
+
+async function start() {
+  browser = await chromium.launch({ headless: true, args: ["--disable-dev-shm-usage"] });
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(JSON.stringify({ event: "bigfish.browser_runtime.started", port: PORT, maxSessions: MAX_SESSIONS }));
+  });
+}
+start().catch((error) => {
+  console.error("BROWSER_RUNTIME_START_FAILED", error?.message || "unknown");
+  process.exit(1);
+});
+
+async function shutdown() {
+  clearInterval(cleanup);
+  for (const id of [...sessions.keys()]) await closeSession(id);
+  await new Promise((resolve) => server.close(() => resolve()));
+  await browser?.close().catch(() => {});
+}
+process.on("SIGTERM", () => { void shutdown().finally(() => process.exit(0)); });
+process.on("SIGINT", () => { void shutdown().finally(() => process.exit(0)); });
