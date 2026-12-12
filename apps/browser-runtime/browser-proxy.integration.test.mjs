@@ -66,3 +66,43 @@ test("Chromium routes navigation redirects and subresources through the pinned p
     await new Promise((resolve) => fixture.close(resolve));
   }
 });
+
+
+test("Chromium fails closed instead of bypassing an unavailable proxy for loopback URLs", {
+  skip: !existsSync(chromium.executablePath()) && "Playwright Chromium is not installed",
+  timeout: 30_000,
+}, async () => {
+  let directRequests = 0;
+  const fixture = http.createServer((_request, response) => {
+    directRequests += 1;
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.end("direct connection unexpectedly succeeded");
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  const fixtureAddress = fixture.address();
+  assert.ok(fixtureAddress && typeof fixtureAddress === "object");
+
+  const proxy = await createPinnedEgressProxy({ allowLoopbackForTests: true });
+  let browser;
+  try {
+    browser = await chromium.launch({
+      headless: true,
+      proxy: { server: proxy.url, bypass: "<-loopback>" },
+      args: ["--disable-dev-shm-usage"],
+    });
+    // Simulate the egress proxy crashing after Chromium starts. The browser
+    // must not silently connect directly to a loopback destination.
+    await proxy.close();
+    const page = await browser.newPage();
+    await assert.rejects(page.goto("http://127.0.0.1:" + fixtureAddress.port + "/", {
+      waitUntil: "domcontentloaded",
+      timeout: 10_000,
+    }));
+    assert.equal(directRequests, 0, "browser bypassed the unavailable egress proxy");
+  } finally {
+    await browser?.close();
+    await proxy.close();
+    await new Promise((resolve) => fixture.close(resolve));
+  }
+});
