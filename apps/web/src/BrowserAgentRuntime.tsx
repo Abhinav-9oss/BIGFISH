@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Cpu, LoaderCircle, Play, ShieldCheck, Square } from "lucide-react";
-import { takeTaskClaim } from "./task-claim-lifecycle.mjs";
+import { takeTaskClaim, releaseTaskTerminalOperation } from "./task-claim-lifecycle.mjs";
 import { loadBrowserCheckpoint, saveBrowserCheckpoint, deleteBrowserCheckpoint } from "./browser-checkpoint.mjs";
 
 type DeviceMode = "webgpu" | "wasm";
@@ -80,6 +80,7 @@ function compactBrowserResult(data: Record<string, unknown>): Record<string, unk
 export function BrowserAgentRuntime({ apiBase, token }: Props) {
   const workerRef = useRef<Worker | null>(null);
   const claimRef = useRef<BrowserClaim | null>(null);
+  const terminalOperationRef = useRef(false);
   const pollingRef = useRef(false);
   const runningRef = useRef(false);
   const heartbeatRef = useRef<number | null>(null);
@@ -136,25 +137,29 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   }, [apiPost]);
 
   const failCurrentTask = useCallback(async (code: string) => {
-    const claim = takeTaskClaim(claimRef);
+    const claim = takeTaskClaim(claimRef, terminalOperationRef);
     if (!claim) {
       await closeBrowserSession();
       return;
     }
-    stopHeartbeat();
     try {
-      await apiPost("/v1/agent-os/runtime/fail", { taskId: claim.task.id, leaseToken: claim.leaseToken, errorCode: code });
-    } catch { /* the server lease will expire and be retried safely */ }
-    await closeBrowserSession();
-    claimRef.current = null;
-    messagesRef.current = [];
-    browserStepsRef.current = 0;
-    lastUrlRef.current = "";
-    setTaskTitle("");
+      stopHeartbeat();
+      try {
+        await apiPost("/v1/agent-os/runtime/fail", { taskId: claim.task.id, leaseToken: claim.leaseToken, errorCode: code });
+      } catch { /* the server lease will expire and be retried safely */ }
+      await closeBrowserSession();
+      claimRef.current = null;
+      messagesRef.current = [];
+      browserStepsRef.current = 0;
+      lastUrlRef.current = "";
+      setTaskTitle("");
+    } finally {
+      releaseTaskTerminalOperation(terminalOperationRef);
+    }
   }, [apiPost, closeBrowserSession]);
 
   const completeCurrentTask = useCallback(async (raw: string) => {
-    const claim = takeTaskClaim(claimRef);
+    const claim = takeTaskClaim(claimRef, terminalOperationRef);
     if (!claim) {
       await closeBrowserSession();
       return;
@@ -201,6 +206,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
       lastUrlRef.current = "";
       void deleteBrowserCheckpoint(claim.task.id);
       setTaskTitle("");
+      releaseTaskTerminalOperation(terminalOperationRef);
     }
   }, [apiPost, closeBrowserSession]);
 
@@ -370,7 +376,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     if (!ready || !running) return;
     let cancelled = false;
     const poll = async () => {
-      if (cancelled || !runningRef.current || pollingRef.current || claimRef.current) return;
+      if (cancelled || !runningRef.current || pollingRef.current || claimRef.current || terminalOperationRef.current) return;
       pollingRef.current = true;
       try {
         const data = await apiPost("/v1/agent-os/runtime/claim");
