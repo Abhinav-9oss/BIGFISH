@@ -503,9 +503,21 @@ test("deployed preview serves isolated CSP headers and executes sandboxed worker
   await page.goto(previewUrl + "/nexus.html");
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
   await page.getByRole("button", { name: "Code Studio" }).first().click();
-  await page.getByRole("textbox", { name: "Code editor" }).fill('console.log("LIVE_PREVIEW_WORKER_OK");');
+  await page.getByRole("textbox", { name: "Code editor" }).fill(`
+    console.log("LIVE_PREVIEW_WORKER_OK");
+    console.log("LIVE_PREVIEW_NESTED_WORKER_API_" + typeof Worker);
+    try {
+      new Worker(URL.createObjectURL(new Blob(["while (true) {}"])));
+      console.log("LIVE_PREVIEW_NESTED_WORKER_STARTED_UNEXPECTEDLY");
+    } catch {
+      console.log("LIVE_PREVIEW_NESTED_WORKER_BLOCKED");
+    }
+  `);
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.locator(".nx-output")).toContainText("LIVE_PREVIEW_WORKER_OK", { timeout: 10000 });
+  await expect(page.locator(".nx-output")).toContainText("LIVE_PREVIEW_NESTED_WORKER_API_undefined");
+  await expect(page.locator(".nx-output")).toContainText("LIVE_PREVIEW_NESTED_WORKER_BLOCKED");
+  await expect(page.locator(".nx-output")).not.toContainText("LIVE_PREVIEW_NESTED_WORKER_STARTED_UNEXPECTEDLY");
   const dimensions = await page.evaluate(() => ({
     width: document.documentElement.clientWidth,
     scrollWidth: document.documentElement.scrollWidth,
