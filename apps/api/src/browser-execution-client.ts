@@ -23,9 +23,7 @@ export class HttpBrowserRuntime {
 
   constructor(baseUrl: string, private readonly token: string) {
     const parsed = new URL(baseUrl);
-    const loopback = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]";
-    if ((parsed.protocol !== "https:" && !(loopback && parsed.protocol === "http:"))
-        || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) {
       throw new Error("Browser runtime URL must use HTTPS and must not contain credentials, query, or fragment");
     }
     if (token.length < 32) throw new Error("Browser runtime token is not configured securely");
@@ -71,7 +69,7 @@ export class HttpBrowserRuntime {
 
   async createSession(): Promise<{ sessionId: string; expiresInMs: number; maxLifetimeMs: number }> {
     const result = await this.jsonRequest<{ sessionId?: unknown; expiresInMs?: unknown; maxLifetimeMs?: unknown }>("v1/sessions", "POST", {});
-    if (typeof result.sessionId !== "string" || typeof result.expiresInMs !== "number" || typeof result.maxLifetimeMs !== "number") {
+    if (typeof result.sessionId !== "string" || typeof result.expiresInMs !== "number" || result.expiresInMs <= 0 || typeof result.maxLifetimeMs !== "number" || result.maxLifetimeMs <= 0 || result.maxLifetimeMs > 900_000 || result.expiresInMs > result.maxLifetimeMs) {
       throw new BrowserRuntimeError("BROWSER_RUNTIME_INVALID_SESSION", 502);
     }
     return { sessionId: result.sessionId, expiresInMs: result.expiresInMs, maxLifetimeMs: result.maxLifetimeMs };
@@ -99,7 +97,7 @@ export class HttpBrowserRuntime {
       throw new BrowserRuntimeError("BROWSER_RUNTIME_UNAVAILABLE", 503);
     }
     if (!response.ok) throw new BrowserRuntimeError("BROWSER_SCREENSHOT_FAILED", response.status);
-    if (!response.headers.get("content-type")?.startsWith("image/png")) {
+    const contentLength = Number(response.headers.get("content-length") || 0);\n    if (contentLength > 1_500_000) throw new BrowserRuntimeError("BROWSER_RUNTIME_IMAGE_TOO_LARGE", 413);\n    if (!response.headers.get("content-type")?.startsWith("image/png")) {
       throw new BrowserRuntimeError("BROWSER_RUNTIME_INVALID_IMAGE", 502);
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
