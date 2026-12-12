@@ -37,12 +37,26 @@ services:
     expose:
       - "8788"
 
+  browser-runtime:
+    build:
+      context: .
+      dockerfile: apps/browser-runtime/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: "8790"
+      BROWSER_RUNTIME_TOKEN: ${BROWSER_RUNTIME_TOKEN:?Set BROWSER_RUNTIME_TOKEN in .env}
+      MAX_BROWSER_SESSIONS: ${MAX_BROWSER_SESSIONS:-5}
+      MAX_BROWSER_CONCURRENCY: ${MAX_BROWSER_CONCURRENCY:-2}
+    expose:
+      - "8790"
+
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
     command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in .env}
     depends_on:
       - runtime
+      - browser-runtime
 
 volumes:
   ollama_data:
