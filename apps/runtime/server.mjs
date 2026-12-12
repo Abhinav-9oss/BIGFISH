@@ -45,7 +45,6 @@ function persistState() {
   });
   return stateWrite;
 }
-function validSessionId(value) { return typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/.test(value); }
 function normalizeTerminalSnapshot(body, sessionId) {
   if (!body || typeof body !== "object" || Array.isArray(body) ||
     (body.sessionId !== undefined && body.sessionId !== sessionId) ||
@@ -119,6 +118,9 @@ const server = http.createServer(async (req, res) => {
       await persistState();
       return send(res, health.ready ? 200 : 503, health);
     } catch {
+      state.status = "offline";
+      state.modelIds = [];
+      await persistState();
       return send(res, 503, { ready: false, modelIds: [] });
     }
   }
