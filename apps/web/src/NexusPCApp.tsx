@@ -164,32 +164,42 @@ export default function NexusPCApp() {
     if (bytes(source) > 100000) { setError("Code is limited to 100 KB per run."); return; }
     setError(""); setOutput(["Starting isolated JavaScript worker…"]); setRunning(true);
     let worker: Worker;
-    try { worker = new Worker("/nexus-worker.js", { name: "NEXUS local JavaScript sandbox" }); }
-    catch (reason) { setRunning(false); setError(reason instanceof Error ? reason.message : "Could not start worker."); return; }
+    let channel: MessageChannel;
+    try {
+      worker = new Worker("/nexus-worker.js", { name: "NEXUS local JavaScript sandbox" });
+      channel = new MessageChannel();
+    } catch (reason) {
+      setRunning(false);
+      setError(reason instanceof Error ? reason.message : "Could not start worker.");
+      return;
+    }
     workerRef.current = worker;
     let finished = false;
     const finish = (message?: string) => {
-      if (finished) return; finished = true; worker.terminate();
+      if (finished) return;
+      finished = true;
+      worker.terminate();
+      channel.port1.close();
       if (workerRef.current === worker) workerRef.current = null;
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-      timerRef.current = null; setRunning(false);
+      timerRef.current = null;
+      setRunning(false);
       if (message) setOutput(current => [...current, message].slice(-80));
     };
-    worker.onmessage = (event: MessageEvent<{ type?: string; value?: unknown }>) => {
-      const type = event.data?.type; if (typeof type !== "string") return;
-      if (type === "ready") {
-        // The execution deadline starts before posting source, so synchronous
-        // infinite loops are covered even before the worker can answer.
-      } else if (["log", "warn", "console_error", "fatal", "done"].includes(type)) {
-        const line = String(event.data.value ?? "").slice(0, 2000);
-        setOutput(current => [...current, line].slice(-80));
-        if (type === "fatal" || type === "done") finish();
-      }
+    channel.port1.onmessage = (event: MessageEvent<{ type?: string; value?: unknown }>) => {
+      const data = event.data;
+      if (!data || typeof data !== "object" || typeof data.type !== "string") return;
+      const type = data.type;
+      if (type === "ready") return;
+      if (!["log", "warn", "console_error", "fatal", "done"].includes(type)) return;
+      const line = typeof data.value === "string" ? data.value.slice(0, 2000) : "";
+      if (type !== "done") setOutput(current => [...current, line].slice(-80));
+      if (type === "fatal" || type === "done") finish(type === "fatal" ? line : undefined);
     };
+    channel.port1.onmessageerror = () => finish("Worker returned an unreadable message.");
     worker.onerror = event => finish(event.message || "Worker execution failed.");
-    worker.onmessageerror = () => finish("Worker returned an unreadable message.");
     timerRef.current = window.setTimeout(() => finish("Execution timed out after 3 seconds."), 3000);
-    worker.postMessage({ source });
+    worker.postMessage({ source, outputPort: channel.port2 }, [channel.port2]);
   };
 
   const folders = useMemo(() => Array.from(new Set(files.flatMap(file => file.path.includes("/") ? file.path.split("/").slice(0,-1).map((_,i) => file.path.split("/").slice(0,i+1).join("/")) : []))).sort(), [files]);
