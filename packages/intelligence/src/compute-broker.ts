@@ -35,10 +35,12 @@ export function selectComputeProvider(
   providers: ComputeProviderCandidate[],
 ): ComputeRouteDecision {
   const eligible = providers.filter((provider) => {
-    if (provider.state !== "ready") return false;
+    if (provider.state !== "ready" || provider.scope === "browser_local") return false;
     if (!provider.capabilities.includes("javascript") && !provider.capabilities.includes("linux")) return false;
     if (!request.requiredCapabilities.every((capability) => provider.capabilities.includes(capability))) return false;
     if (provider.quotaRemaining !== null && provider.quotaRemaining <= 0) return false;
+    if (!Number.isSafeInteger(provider.estimatedCostMicros) || provider.estimatedCostMicros < 0) return false;
+    if (!Number.isSafeInteger(request.maxCostMicros) || request.maxCostMicros < 0) return false;
     if (provider.estimatedCostMicros > request.maxCostMicros) return false;
     if (provider.scope === "user_account" && (!provider.accountConnected || !provider.userAuthorized)) return false;
     if (provider.scope === "device_node" && !provider.userAuthorized) return false;
