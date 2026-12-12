@@ -521,7 +521,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
       </div>
       {taskTitle && <div className="browser-runtime-task">Current task: <b>{taskTitle}</b></div>}
       {error && <div className="notice error-notice">{error}</div>}
-      <small><ShieldCheck size={12} /> Keep this BIGFISH tab open while tasks execute. A bounded checkpoint is saved in this browser profile for up to 24 hours; after a restart, BIGFISH recreates the browser page from its last URL. Checkpoints are local to this browser and are deleted when a task completes.</small>
+      <small><ShieldCheck size={12} /> Keep this BIGFISH tab open while tasks execute. A local checkpoint is saved in this browser profile for up to 24 hours. It includes recent task instructions, page text and the last URL; it does not save cookies or form values. Avoid using checkpoint recovery on sensitive pages. Checkpoints are deleted when a task completes.</small>
     </article>
   );
 }
