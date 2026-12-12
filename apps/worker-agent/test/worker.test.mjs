@@ -97,7 +97,9 @@ test("worker releases its lease and stops inference when shutdown is requested",
     async claim() { return claim; },
     async infer(_messages, signal) {
       return new Promise((resolve, reject) => {
-        signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+        const abort = () => reject(new DOMException("Aborted", "AbortError"));
+        if (signal.aborted) abort();
+        else signal.addEventListener("abort", abort, { once: true });
       });
     },
     async fail(_claim, code) { failCode = code; return { status: "retry_scheduled" }; },
