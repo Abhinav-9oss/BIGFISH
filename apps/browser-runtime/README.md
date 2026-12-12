@@ -37,7 +37,7 @@ JSON request bodies are capped at 64 KiB. At most four sessions can exist per pr
 
 - Only HTTP and HTTPS navigation is accepted.
 - Loopback, private, link-local, multicast, reserved IPv4/IPv6 ranges, and local/internal hostnames are blocked. Every browser request and redirect is checked again before it is sent.
-- Downloads are disabled and cancelled; service workers and WebSockets are blocked.
+- Downloads are disabled and cancelled; service workers and WebSockets are blocked. Browser-originated network requests are restricted to GET and HEAD; mutating methods and preflight OPTIONS requests are denied, while the runtime's explicit search operation constructs a bounded GET navigation.
 - DOM snapshots never collect input values, including passwords and other form contents. Snapshot metadata and total response size are bounded, and inspection has a five-second deadline.
 - Visual layout metadata is derived only from visible DOM elements; it includes viewport coordinates, roles, labels and selected computed styles. It does not claim to understand pixels or infer content from images.
 - The service does not expose a generic proxy, arbitrary JavaScript evaluation, filesystem, shell, or public CDP endpoint.
