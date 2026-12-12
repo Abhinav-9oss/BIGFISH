@@ -13,6 +13,8 @@ jobs:
         with:
           node-version: 22
       - run: PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install
+      - name: Install NEXUS Playwright test runner
+        run: npm install --no-save --package-lock=false @playwright/test@1.58.0
       - name: Install Chromium for browser runtime tests
         run: npx playwright install --with-deps chromium
       - run: npm run typecheck
@@ -20,8 +22,6 @@ jobs:
       - name: Bundle Cloudflare Worker without deploying
         run: npx wrangler deploy --dry-run --outdir /tmp/bigfish-worker --config apps/api/wrangler.toml
       - run: npm run test
-      - name: Install NEXUS Playwright test runner
-        run: npm install --no-save --package-lock=false @playwright/test@1.58.0
       - name: Run standalone NEXUS browser tests
         run: npx playwright test -c apps/web/playwright.config.mjs
       - name: Wait for the NEXUS branch preview
