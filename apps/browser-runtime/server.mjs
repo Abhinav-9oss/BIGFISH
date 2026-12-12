@@ -4,6 +4,7 @@ import { lookup } from "node:dns/promises";
 import { isPublicAddress } from "./egress-proxy.mjs";
 import { chromium } from "playwright";
 import { closeBrowser, connectBrowser, getBrowserProviderConfig } from "./browser-provider.mjs";
+import { isAllowedBrowserRequestMethod } from "./request-policy.mjs";
 
 const PORT = Number(process.env.PORT || 8790);
 const TOKEN = process.env.BROWSER_RUNTIME_TOKEN || "";
@@ -103,6 +104,9 @@ async function assertPublicHttpUrl(raw) {
 async function installRequestGuard(context) {
   await context.route("**/*", async (route) => {
     try {
+      if (!isAllowedBrowserRequestMethod(route.request().method())) {
+        throw new Error("BROWSER_REQUEST_METHOD_NOT_ALLOWED");
+      }
       await assertPublicHttpUrl(route.request().url());
       await route.continue();
     } catch {
