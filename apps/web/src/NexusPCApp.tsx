@@ -114,11 +114,18 @@ export default function NexusPCApp() {
     const path = entered.trim();
     if (path === file.path) return;
     if (!validPath(path) || files.some(item => item.path !== file.path && (item.path === path || item.path.startsWith(path + "/") || path.startsWith(item.path + "/"))) ) { setError("Choose a valid path that does not collide with an existing file or folder."); return; }
-    await moveFile(file.path, path);
-    setFiles(current => current.map(item => item.path === file.path ? { ...file, path, updatedAt: Date.now() } : item));
-    const draft = draftsRef.current[file.path];
-    if (draft !== undefined) { draftsRef.current[path] = draft; delete draftsRef.current[file.path]; }
-    if (selectedPath === file.path) setSelectedPath(path);
+    setError("");
+    try {
+      await moveFile(file.path, path);
+      setFiles(current => current.map(item => item.path === file.path ? { ...file, path, updatedAt: Date.now() } : item));
+      const draft = draftsRef.current[file.path];
+      if (draft !== undefined) { draftsRef.current[path] = draft; delete draftsRef.current[file.path]; }
+      if (selectedPath === file.path) setSelectedPath(path);
+      setStatus("File renamed locally");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not rename this file.");
+      setStatus("Rename failed");
+    }
   };
   const removeFile = async (path: string) => {
     if (!window.confirm("Delete " + path + " from this browser?")) return;
