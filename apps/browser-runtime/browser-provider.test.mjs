@@ -110,3 +110,24 @@ test("Cloudflare Browser Run validates account, token, and keep-alive boundaries
   assert.equal(getBrowserProviderConfig({ ...base, CLOUDFLARE_BROWSER_RUN_KEEP_ALIVE_MS: "10000" }).maxSessionLifetimeMs, 10_000);
   assert.equal(getBrowserProviderConfig({ ...base, CLOUDFLARE_BROWSER_RUN_KEEP_ALIVE_MS: "600000" }).maxSessionLifetimeMs, 600_000);
 });
+
+test("Cloudflare Browser Run adapter connects through authenticated CDP without enabling a paid path implicitly", async () => {
+  let call;
+  const expected = { remote: true };
+  const token = "a-secure-cloudflare-token-long-enough";
+  const result = await connectBrowser({
+    connectOverCDP: async (...args) => { call = args; return expected; },
+  }, {
+    NODE_ENV: "production",
+    BROWSER_RUNTIME_PROVIDER: "cloudflare-browser-run",
+    CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+    CLOUDFLARE_API_TOKEN: token,
+    CLOUDFLARE_BROWSER_RUN_FREE_PLAN_CONFIRMED: "true",
+    CLOUDFLARE_BROWSER_RUN_KEEP_ALIVE_MS: "120000",
+  });
+  assert.equal(result, expected);
+  const endpoint = new URL(call[0]);
+  assert.equal(endpoint.hostname, "api.cloudflare.com");
+  assert.equal(endpoint.searchParams.get("keep_alive"), "120000");
+  assert.equal(call[1].headers.Authorization, "Bearer " + token);
+});
