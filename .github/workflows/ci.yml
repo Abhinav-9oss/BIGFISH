@@ -93,6 +93,7 @@ jobs:
           print("Validated isolated production migration against the existing BIGFISH baseline")
           PY
       - name: Smoke test deployed API and AUTHCORE
+        if: github.event_name != 'pull_request'
         run: |
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/health
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/health/auth | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(v.jwks!=='available')process.exit(1);console.log('AUTHCORE JWKS is reachable')})"
