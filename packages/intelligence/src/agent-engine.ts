@@ -63,7 +63,7 @@ export class AgentExecutionEngine {
   async executeNext(
     workspaceId: string,
     workerId: string,
-    limits: { maxInputChars?: number; maxInputTokens?: number; maxOutputTokens?: number } = {},
+    limits: { maxInputChars?: number; maxInputTokens?: number; maxOutputTokens?: number; maxConcurrentTasks?: number } = {},
   ): Promise<AgentExecutionOutcome> {
     const maxInputChars = Math.max(1000, Math.min(8000, Math.floor(limits.maxInputChars ?? 8000)));
     const maxInputTokens = Math.max(1000, Math.min(6000, Math.floor(limits.maxInputTokens ?? 6000)));
