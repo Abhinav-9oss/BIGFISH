@@ -370,7 +370,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     const upstreamHeaders = new Headers(request.headers);
     upstreamHeaders.set("Authorization", "Bearer " + env.LOCAL_RUNTIME_TOKEN);
     upstreamHeaders.set("X-BIGFISH-Terminal-Ticket", ticket);
-    const target = env.LOCAL_RUNTIME_URL.replace(/\\/+$/, "") + "/v1/terminal/ws";
+    const target = env.LOCAL_RUNTIME_URL.replace(/\/+$/, "") + "/v1/terminal/ws";
     try {
       return await fetch(new Request(target, { method: "GET", headers: upstreamHeaders }));
     } catch {
