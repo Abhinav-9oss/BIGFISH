@@ -17,14 +17,26 @@ export function validBrowserCheckpoint(value) {
       || item.browserSteps < 0 || item.browserSteps > MAX_BROWSER_STEPS
       || typeof item.savedAt !== "number" || !Array.isArray(item.messages)
       || item.messages.length < 2 || item.messages.length > MAX_MESSAGES) return false;
-  if (!item.messages.every((message) => message && typeof message === "object"
-      && ["system", "user", "assistant"].includes(/** @type {Record<string, unknown>} */ (message).role)
+  const firstMessage = /** @type {Record<string, unknown>} */ (item.messages[0]);
+  if (firstMessage.role !== "system") return false;
+  if (!item.messages.slice(1).every((message) => message && typeof message === "object"
+      && ["user", "assistant"].includes(/** @type {Record<string, unknown>} */ (message).role)
       && typeof /** @type {Record<string, unknown>} */ (message).content === "string"
-      && /** @type {string} */ (/** @type {Record<string, unknown>} */ (message).content).length <= MAX_MESSAGE_CHARS)) return false;
+      && /** @type {string} */ (/** @type {Record<string, unknown>} */ (message).content).length <= MAX_MESSAGE_CHARS)
+      || typeof firstMessage.content !== "string"
+      || firstMessage.content.length > MAX_MESSAGE_CHARS) return false;
   const now = Date.now();
   if (!Number.isFinite(item.savedAt) || item.savedAt > now + 60_000
       || now - item.savedAt > CHECKPOINT_MAX_AGE_MS) return false;
   if (item.taskId.length === 0 || item.taskId.length > MAX_TASK_ID_CHARS || item.url.length > MAX_URL_CHARS) return false;
+  if (item.url !== "") {
+    try {
+      const url = new URL(item.url);
+      if ((url.protocol !== "http:" && url.protocol !== "https:") || !url.hostname || url.username || url.password) return false;
+    } catch {
+      return false;
+    }
+  }
   try {
     return new TextEncoder().encode(JSON.stringify(value)).byteLength <= CHECKPOINT_MAX_BYTES;
   } catch {
