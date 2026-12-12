@@ -298,14 +298,13 @@ test("HTTP client disconnect closes an already-open upstream request", async () 
 
   const proxy = await createPinnedEgressProxy({
     allowLoopbackForTests: true,
-    resolver: async () => [{ address: "127.0.0.1", family: 4 }],
   });
   const client = http.request({
     host: "127.0.0.1",
     port: Number(new URL(proxy.url).port),
     method: "GET",
-    path: "http://example.test/hold",
-    headers: { host: "example.test" },
+    path: "http://127.0.0.1:" + fixtureAddress.port + "/hold",
+    headers: { host: "127.0.0.1:" + fixtureAddress.port },
   });
   client.on("error", () => {});
   client.end();
