@@ -48,9 +48,15 @@ jobs:
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/health
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/health/auth | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(v.jwks!=='available')process.exit(1);console.log('AUTHCORE JWKS is reachable')})"
           curl --fail --silent --show-error https://bigfish-api.qurix-ai.workers.dev/v1/status | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(v.platform!=='BIGFISH'||v.services?.persistence!=='online')process.exit(1);console.log('BIGFISH API and persistence are healthy')})"
+          session_cors_status=$(curl --silent --show-error --output /dev/null --write-out "%{http_code}" --request OPTIONS https://bigfish-api.qurix-ai.workers.dev/v1/session --header "Origin: https://bigfish-web.pages.dev" --header "Access-Control-Request-Method: POST" --header "Access-Control-Request-Headers: authorization,content-type")
+          if [ "$session_cors_status" != "204" ]; then
+            echo "::error::Expected HTTP 204 for AUTHCORE session CORS preflight; received ${session_cors_status}"
+            exit 1
+          fi
           curl --silent --show-error --dump-header /tmp/bigfish-session-cors-headers.txt --output /dev/null --request OPTIONS https://bigfish-api.qurix-ai.workers.dev/v1/session --header "Origin: https://bigfish-web.pages.dev" --header "Access-Control-Request-Method: POST" --header "Access-Control-Request-Headers: authorization,content-type"
           grep -qi "Access-Control-Allow-Origin: https://bigfish-web.pages.dev" /tmp/bigfish-session-cors-headers.txt
           grep -qi "Access-Control-Allow-Methods:.*POST" /tmp/bigfish-session-cors-headers.txt
+          grep -qi "Access-Control-Allow-Headers:.*Authorization" /tmp/bigfish-session-cors-headers.txt
           echo "Production AUTHCORE session CORS preflight is healthy"
           agent_os_status=$(curl --silent --show-error --output /tmp/agent-os-status.json --write-out "%{http_code}" https://bigfish-api.qurix-ai.workers.dev/v1/agent-os/status)
           echo "Unauthenticated Agent OS status endpoint returned HTTP ${agent_os_status}"
