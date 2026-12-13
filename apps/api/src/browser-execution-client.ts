@@ -6,6 +6,14 @@ export interface BrowserRuntimeSnapshot {
   links: Array<{ text: string; href: string; ariaLabel: string }>;
   buttons: Array<{ text: string; ariaLabel: string; disabled: boolean; type: string }>;
   inputs: Array<{ tag: string; type: string; name: string; placeholder: string; ariaLabel: string; disabled: boolean }>;
+  visual: {
+    viewport: { width: number; height: number; scrollX: number; scrollY: number };
+    elements: Array<{
+      index: number; tag: string; role: string; text: string;
+      x: number; y: number; width: number; height: number;
+      color: string; backgroundColor: string; fontSize: string; fontWeight: string; zIndex: string;
+    }>;
+  };
 }
 
 export class BrowserRuntimeError extends Error {

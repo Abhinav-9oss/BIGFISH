@@ -221,7 +221,9 @@ async function inspectPage(page, sessionId) {
       const style = window.getComputedStyle(element);
       const rect = element.getBoundingClientRect();
       return style.display !== "none" && style.visibility !== "hidden"
-        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
+        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0
+        && rect.bottom > 0 && rect.right > 0
+        && rect.top < window.innerHeight && rect.left < window.innerWidth;
     };
     const text = (element) => (element.innerText ?? "").trim().replace(/\s+/g, " ");
     const links = Array.from(document.querySelectorAll("a[href]")).filter(visible).slice(0, 25).map((a) => ({
@@ -249,6 +251,31 @@ async function inspectPage(page, sessionId) {
       level: Number(h.tagName.slice(1)),
       text: text(h).slice(0, 200),
     }));
+    const visualElements = Array.from(document.querySelectorAll(
+      "h1,h2,h3,a[href],button,[role=button],input,textarea,select,img,[role=img],[role=heading]",
+    )).filter(visible).slice(0, 40).map((element, index) => {
+      const rect = element.getBoundingClientRect();
+      const style = window.getComputedStyle(element);
+      const tag = element.tagName.toLowerCase();
+      const role = element.getAttribute("role")
+        || (tag === "a" ? "link" : tag === "button" ? "button" : /^h[1-3]$/.test(tag) ? "heading" : tag === "img" ? "image" : tag);
+      const label = text(element) || (element.getAttribute("alt") || "");
+      return {
+        index,
+        tag: tag.slice(0, 20),
+        role: role.slice(0, 40),
+        text: label.slice(0, 120),
+        x: Math.round(rect.x),
+        y: Math.round(rect.y),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        color: style.color.slice(0, 40),
+        backgroundColor: style.backgroundColor.slice(0, 40),
+        fontSize: style.fontSize.slice(0, 20),
+        fontWeight: style.fontWeight.slice(0, 20),
+        zIndex: style.zIndex.slice(0, 20),
+      };
+    });
     const bodyText = document.body ? text(document.body).slice(0, maxText) : "";
     return {
       title: document.title.slice(0, 300),
@@ -258,6 +285,10 @@ async function inspectPage(page, sessionId) {
       links,
       buttons,
       inputs,
+      visual: {
+        viewport: { width: window.innerWidth, height: window.innerHeight, scrollX: window.scrollX, scrollY: window.scrollY },
+        elements: visualElements,
+      },
     };
   }, MAX_TEXT_CHARS);
 
@@ -307,7 +338,9 @@ async function getVisibleLinkHref(page, sessionId, index) {
       const style = window.getComputedStyle(element);
       const rect = element.getBoundingClientRect();
       return style.display !== "none" && style.visibility !== "hidden"
-        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
+        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0
+        && rect.bottom > 0 && rect.right > 0
+        && rect.top < window.innerHeight && rect.left < window.innerWidth;
     };
     const links = Array.from(document.querySelectorAll("a[href]")).filter(visible).slice(0, 25);
     const link = links[targetIndex];
@@ -322,7 +355,9 @@ async function getGetSearchTarget(page, sessionId) {
       const style = window.getComputedStyle(element);
       const rect = element.getBoundingClientRect();
       return style.display !== "none" && style.visibility !== "hidden"
-        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
+        && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0
+        && rect.bottom > 0 && rect.right > 0
+        && rect.top < window.innerHeight && rect.left < window.innerWidth;
     };
     const candidates = Array.from(document.querySelectorAll(
       'input[type="search"],input[type="text"][name="q"],input[type="text"][name="query"],[role="searchbox"]',

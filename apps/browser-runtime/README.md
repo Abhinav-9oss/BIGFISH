@@ -16,7 +16,7 @@ The service listens on port 8790 by default. Every endpoint, including health, r
 
 - `POST /v1/sessions` — create an isolated, ephemeral browser session.
 - `POST /v1/navigate` — navigate a session to a public HTTP(S) URL and return a bounded DOM snapshot.
-- `POST /v1/inspect` — return the current page's title, URL, headings, visible text, links, buttons, and input metadata.
+- `POST /v1/inspect` — return the current page's title, URL, headings, visible text, links, buttons, input metadata, and a bounded visual layout map with visible-element coordinates and computed-style hints.
 - `POST /v1/follow-link` — navigate to a visible anchor's public HTTP(S) href by its snapshot index; it does not execute page click handlers.
 - `POST /v1/search` — use a visible search input only when its enclosing form uses GET; POST forms are rejected.
 - `POST /v1/screenshot` — return a viewport PNG.
@@ -31,6 +31,7 @@ JSON request bodies are capped at 64 KiB. At most four sessions can exist per pr
 - Loopback, private, link-local, multicast, reserved IPv4/IPv6 ranges, and local/internal hostnames are blocked. Every browser request and redirect is checked again before it is sent.
 - Downloads are disabled and cancelled; service workers and WebSockets are blocked.
 - DOM snapshots never collect input values, including passwords and other form contents. Snapshot metadata and total response size are bounded, and inspection has a five-second deadline.
+- Visual layout metadata is derived only from visible DOM elements; it includes viewport coordinates, roles, labels and selected computed styles. It does not claim to understand pixels or infer content from images.
 - The service does not expose a generic proxy, arbitrary JavaScript evaluation, filesystem, shell, or CDP endpoint.
 - Use HTTPS/Tunnel between BIGFISH's control plane and this service. Do not expose port 8790 directly to the public internet. The only sandbox exception is an explicit test-mode flag used by CI against a local fixture; production always launches Chromium with sandboxing enabled.
 
