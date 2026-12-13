@@ -91,6 +91,36 @@ jobs:
                   "claim_token", "claimed_until", "dead_lettered_at"} <= outbox_columns
           outbox_indexes = {row[1] for row in db.execute("PRAGMA index_list(outbox_events)")}
           assert {"idx_outbox_ready", "idx_outbox_aggregate"} <= outbox_indexes
+          idempotency_indexes = {row[1] for row in db.execute("PRAGMA index_list(idempotency_records)")}
+          assert "idx_idempotency_expiry" in idempotency_indexes
+          db.execute("INSERT INTO workspaces(id,name) VALUES ('ws-1','Workspace 1')")
+          db.execute("INSERT INTO workspaces(id,name) VALUES ('ws-2','Workspace 2')")
+          db.execute(
+              "INSERT INTO idempotency_records(id,workspace_id,idempotency_key,request_hash,status,expires_at) "
+              "VALUES ('idem-1','ws-1','request-1',?,'pending','2099-01-01T00:00:00Z')",
+              ("a" * 64,))
+          try:
+              db.execute(
+                  "INSERT INTO idempotency_records(id,workspace_id,idempotency_key,request_hash,status,expires_at) "
+                  "VALUES ('idem-duplicate','ws-1','request-1',?,'pending','2099-01-01T00:00:00Z')",
+                  ("b" * 64,))
+              raise AssertionError("Idempotency key uniqueness was not enforced")
+          except sqlite3.IntegrityError:
+              pass
+          db.execute(
+              "INSERT INTO idempotency_records(id,workspace_id,idempotency_key,request_hash,status,expires_at) "
+              "VALUES ('idem-2','ws-2','request-1',?,'pending','2099-01-01T00:00:00Z')",
+              ("c" * 64,))
+          db.execute(
+              "INSERT INTO outbox_events(id,workspace_id,event_type,event_version,aggregate_type,aggregate_id,payload_json) "
+              "VALUES ('event-1','ws-1','task.created',1,'task','task-1','{}')")
+          try:
+              db.execute(
+                  "INSERT INTO outbox_events(id,workspace_id,event_type,event_version,aggregate_type,aggregate_id,payload_json) "
+                  "VALUES ('event-invalid','ws-1','task.created',0,'task','task-2','not-json')")
+              raise AssertionError("Outbox event constraints were not enforced")
+          except sqlite3.IntegrityError:
+              pass
           browser_columns = {row[1] for row in db.execute("PRAGMA table_info(browser_sessions)")}
           assert {"runtime_session_id", "expires_at", "hard_expires_at"} <= browser_columns
           assert db.execute("PRAGMA foreign_key_check").fetchall() == []
