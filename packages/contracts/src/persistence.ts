@@ -238,8 +238,8 @@ export interface CreatedUserMemory {
 
 /**
  * User-owned memory persistence. Implementations must scope every read/delete
- * by both workspace and user. Creation records audit evidence in the same
- * transaction as the memory insert.
+ * by both workspace and user. Creation and deletion record audit evidence
+ * atomically with the corresponding memory mutation.
  */
 export interface UserMemoryRepository {
   listForUser(workspaceId: string, userId: string): Promise<UserMemoryRecord[]>;
@@ -307,4 +307,83 @@ export interface UsageLedger {
     actualCostUsd: number,
   ): Promise<void>;
   release(workspaceId: string, reservationId: string): Promise<void>;
+}
+
+
+export interface ScheduleRecord {
+  id: string;
+  agentId: string;
+  agentName: string;
+  title: string;
+  intervalMinutes: number;
+  nextRunAt: string;
+  lastRunAt: string | null;
+  status: string;
+  createdAt: string;
+}
+
+export interface CreateScheduleInput {
+  id: string;
+  workspaceId: string;
+  agentId: string;
+  createdBy: string;
+  title: string;
+  instructions: string;
+  intervalMinutes: number;
+}
+
+export interface CreatedSchedule {
+  id: string;
+  agentId: string;
+  title: string;
+  intervalMinutes: number;
+  status: "active";
+}
+
+export type ScheduleCreationResult =
+  | { status: "created"; schedule: CreatedSchedule }
+  | { status: "active_agent_not_found" }
+  | { status: "scheduling_not_allowed" }
+  | { status: "agent_changed" };
+
+/** Workspace-scoped recurring schedule management. */
+export interface ScheduleRepository {
+  listForWorkspace(workspaceId: string): Promise<ScheduleRecord[]>;
+  createForWorkspace(input: CreateScheduleInput): Promise<ScheduleCreationResult>;
+  setStatus(workspaceId: string, scheduleId: string, actorId: string, status: "active" | "paused"): Promise<boolean>;
+}
+
+
+export interface BrowserSessionRecord {
+  id: string;
+  runtimeSessionId: string;
+  expiresAt: string;
+  hardExpiresAt: string;
+}
+
+export interface ReserveBrowserSessionInput {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  provisionalRuntimeSessionId: string;
+  expiresAt: string;
+  hardExpiresAt: string;
+  maxActiveSessions: number;
+}
+
+/** Tenant-scoped durable metadata for isolated remote browser sessions. */
+export interface BrowserSessionRepository {
+  pruneExpired(): Promise<number>;
+  reserveForUser(input: ReserveBrowserSessionInput): Promise<boolean>;
+  setRuntimeSession(
+    workspaceId: string,
+    userId: string,
+    sessionId: string,
+    runtimeSessionId: string,
+    expiresAt: string,
+    hardExpiresAt: string,
+  ): Promise<boolean>;
+  getForUser(workspaceId: string, userId: string, sessionId: string): Promise<BrowserSessionRecord | null>;
+  deleteForUser(workspaceId: string, userId: string, sessionId: string): Promise<boolean>;
+  touchForUser(workspaceId: string, userId: string, sessionId: string, idleExpiresAt: string): Promise<boolean>;
 }

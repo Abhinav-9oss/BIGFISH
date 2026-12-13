@@ -7,6 +7,8 @@ import { D1ProjectRepository } from "./d1-project-repository.js";
 import { D1TaskStore } from "./task-store.js";
 import { D1UsageLedger } from "./usage-ledger.js";
 import { D1AgentRepository } from "./agent-store.js";
+import { D1ScheduleRepository } from "./schedule-store.js";
+import { D1BrowserSessionRepository } from "./browser-session-store.js";
 
 interface Env {
   DB: D1Database;
@@ -494,10 +496,20 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     let session;
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
-    const rows = await env.DB.prepare(
-      "SELECT s.id,s.agent_id,a.name AS agent_name,s.title,s.interval_minutes,s.next_run_at,s.last_run_at,s.status,s.created_at FROM agent_schedules s JOIN agents a ON a.id=s.agent_id AND a.workspace_id=s.workspace_id WHERE s.workspace_id=? ORDER BY s.next_run_at ASC LIMIT 100",
-    ).bind(session.membership.workspace_id).all();
-    return json({ schedules: rows.results ?? [] }, 200, corsOrigin);
+    const rows = await new D1ScheduleRepository(env.DB).listForWorkspace(session.membership.workspace_id);
+    return json({
+      schedules: rows.map((schedule) => ({
+        id: schedule.id,
+        agent_id: schedule.agentId,
+        agent_name: schedule.agentName,
+        title: schedule.title,
+        interval_minutes: schedule.intervalMinutes,
+        next_run_at: schedule.nextRunAt,
+        last_run_at: schedule.lastRunAt,
+        status: schedule.status,
+        created_at: schedule.createdAt,
+      })),
+    }, 200, corsOrigin);
   }
 
   if (url.pathname === "/v1/schedules" && request.method === "POST") {
@@ -515,19 +527,30 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         !Number.isInteger(intervalMinutes) || intervalMinutes < 5 || intervalMinutes > 10080) {
       return json({error:"INVALID_SCHEDULE"},400,corsOrigin);
     }
-    const agent = await env.DB.prepare(
-      "SELECT id,configuration_json FROM agents WHERE id=? AND workspace_id=? AND status='active'",
-    ).bind(agentId,session.membership.workspace_id).first<{id:string;configuration_json:string}>();
-    if (!agent) return json({error:"ACTIVE_AGENT_NOT_FOUND"},404,corsOrigin);
-    let config:Record<string,unknown>={};
-    try { config=JSON.parse(agent.configuration_json) as Record<string,unknown>; } catch { /* deny on malformed config */ }
-    if (config.allowScheduling !== true) return json({error:"AGENT_SCHEDULING_NOT_ALLOWED"},403,corsOrigin);
     const id=crypto.randomUUID();
     try {
-      await env.DB.prepare(
-        "INSERT INTO agent_schedules (id,workspace_id,agent_id,created_by,title,input_json,interval_minutes,next_run_at) VALUES (?,?,?,?,?,?,?,datetime('now','+' || ? || ' minutes'))",
-      ).bind(id,session.membership.workspace_id,agentId,session.membership.id,title,JSON.stringify({instructions}),intervalMinutes,intervalMinutes).run();
-      return json({schedule:{id,agent_id:agentId,title,interval_minutes:intervalMinutes,status:"active"},message:"The first run is scheduled after the selected interval."},201,corsOrigin);
+      const result = await new D1ScheduleRepository(env.DB).createForWorkspace({
+        id,
+        workspaceId: session.membership.workspace_id,
+        agentId,
+        createdBy: session.membership.id,
+        title,
+        instructions,
+        intervalMinutes,
+      });
+      if (result.status === "active_agent_not_found") return json({error:"ACTIVE_AGENT_NOT_FOUND"},404,corsOrigin);
+      if (result.status === "scheduling_not_allowed") return json({error:"AGENT_SCHEDULING_NOT_ALLOWED"},403,corsOrigin);
+      if (result.status === "agent_changed") return json({error:"AGENT_SCHEDULE_POLICY_CHANGED"},409,corsOrigin);
+      return json({
+        schedule: {
+          id: result.schedule.id,
+          agent_id: result.schedule.agentId,
+          title: result.schedule.title,
+          interval_minutes: result.schedule.intervalMinutes,
+          status: result.schedule.status,
+        },
+        message: "The first run is scheduled after the selected interval.",
+      },201,corsOrigin);
     } catch { return json({error:"SCHEDULE_CREATE_FAILED"},503,corsOrigin); }
   }
 
@@ -539,9 +562,10 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (session.membership.role !== "owner" && session.membership.role !== "admin") return json({error:"FORBIDDEN"},403,corsOrigin);
     const scheduleId=decodeURIComponent(scheduleActionMatch[1]);
     const status=scheduleActionMatch[2]==="pause"?"paused":"active";
-    const updated=await env.DB.prepare("UPDATE agent_schedules SET status=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=?")
-      .bind(status,scheduleId,session.membership.workspace_id).run();
-    if (updated.meta.changes!==1) return json({error:"SCHEDULE_NOT_FOUND"},404,corsOrigin);
+    const updated=await new D1ScheduleRepository(env.DB).setStatus(
+      session.membership.workspace_id, scheduleId, session.membership.id, status,
+    );
+    if (!updated) return json({error:"SCHEDULE_NOT_FOUND"},404,corsOrigin);
     return json({id:scheduleId,status},200,corsOrigin);
   }
 
@@ -953,57 +977,45 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (!publicSessionId) {
       if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405, corsOrigin);
       try {
-        await env.DB.prepare(
-          "DELETE FROM browser_sessions WHERE expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now') OR hard_expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-        ).run();
+        const repository = new D1BrowserSessionRepository(env.DB);
+        await repository.pruneExpired();
         const id = crypto.randomUUID();
         const createdAt = Date.now();
         const provisionalExpiresAt = new Date(createdAt + 10 * 60 * 1000).toISOString();
         const provisionalHardExpiresAt = new Date(createdAt + 15 * 60 * 1000).toISOString();
-        const reservation = await env.DB.prepare(
-          "INSERT INTO browser_sessions (id,workspace_id,user_id,runtime_session_id,expires_at,hard_expires_at) SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM browser_sessions WHERE workspace_id=? AND user_id=? AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now') AND hard_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) < 2",
-        ).bind(
+        const reserved = await repository.reserveForUser({
           id,
-          session.membership.workspace_id,
-          session.membership.id,
-          "pending:" + id,
-          provisionalExpiresAt,
-          provisionalHardExpiresAt,
-          session.membership.workspace_id,
-          session.membership.id,
-        ).run();
-        if (Number(reservation.meta?.changes ?? 0) !== 1) {
-          return json({ error: "BROWSER_SESSION_LIMIT_REACHED" }, 429, corsOrigin);
-        }
+          workspaceId: session.membership.workspace_id,
+          userId: session.membership.id,
+          provisionalRuntimeSessionId: "pending:" + id,
+          expiresAt: provisionalExpiresAt,
+          hardExpiresAt: provisionalHardExpiresAt,
+          maxActiveSessions: 2,
+        });
+        if (!reserved) return json({ error: "BROWSER_SESSION_LIMIT_REACHED" }, 429, corsOrigin);
 
         let remote: Awaited<ReturnType<HttpBrowserRuntime["createSession"]>> | undefined;
         try {
           remote = await runtime.createSession();
           const hardExpiresAt = new Date(createdAt + remote.maxLifetimeMs).toISOString();
           const expiresAt = new Date(Math.min(createdAt + remote.expiresInMs, createdAt + remote.maxLifetimeMs)).toISOString();
-          const persisted = await env.DB.prepare(
-            "UPDATE browser_sessions SET runtime_session_id=?,expires_at=?,hard_expires_at=? WHERE id=? AND workspace_id=? AND user_id=?",
-          ).bind(
+          const persisted = await repository.setRuntimeSession(
+            session.membership.workspace_id,
+            session.membership.id,
+            id,
             remote.sessionId,
             expiresAt,
             hardExpiresAt,
-            id,
-            session.membership.workspace_id,
-            session.membership.id,
-          ).run();
-          if (Number(persisted.meta?.changes ?? 0) !== 1) {
+          );
+          if (!persisted) {
             await runtime.closeSession(remote.sessionId).catch(() => {});
-            await env.DB.prepare(
-              "DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?",
-            ).bind(id, session.membership.workspace_id, session.membership.id).run();
+            await repository.deleteForUser(session.membership.workspace_id, session.membership.id, id);
             return json({ error: "BROWSER_SESSION_PERSISTENCE_FAILED" }, 503, corsOrigin);
           }
           return json({ session: { id, expiresAt } }, 201, corsOrigin);
         } catch (error) {
           if (remote) await runtime.closeSession(remote.sessionId).catch(() => {});
-          await env.DB.prepare(
-            "DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?",
-          ).bind(id, session.membership.workspace_id, session.membership.id).run();
+          await repository.deleteForUser(session.membership.workspace_id, session.membership.id, id);
           if (error instanceof BrowserRuntimeError) return json({ error: error.message }, error.status, corsOrigin);
           return json({ error: "BROWSER_RUNTIME_UNAVAILABLE" }, 503, corsOrigin);
         }
@@ -1013,38 +1025,34 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
 
     if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405, corsOrigin);
-    const owned = await env.DB.prepare(
-      "SELECT id,runtime_session_id,expires_at,hard_expires_at FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=? LIMIT 1",
-    ).bind(publicSessionId, session.membership.workspace_id, session.membership.id).first<{
-      id: string;
-      runtime_session_id: string;
-      expires_at: string;
-      hard_expires_at: string;
-    }>();
+    const repository = new D1BrowserSessionRepository(env.DB);
+    const owned = await repository.getForUser(
+      session.membership.workspace_id, session.membership.id, publicSessionId,
+    );
     if (!owned) return json({ error: "BROWSER_SESSION_NOT_FOUND" }, 404, corsOrigin);
-    if (owned.expires_at <= new Date().toISOString() || owned.hard_expires_at <= new Date().toISOString()) {
-      await env.DB.prepare(
-        "DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?",
-      ).bind(publicSessionId, session.membership.workspace_id, session.membership.id).run();
+    if (owned.runtimeSessionId.startsWith("pending:")) {
+      return json({ error: "BROWSER_SESSION_INITIALIZING" }, 503, corsOrigin);
+    }
+    if (owned.expiresAt <= new Date().toISOString() || owned.hardExpiresAt <= new Date().toISOString()) {
+      await repository.deleteForUser(session.membership.workspace_id, session.membership.id, publicSessionId);
       return json({ error: "BROWSER_SESSION_EXPIRED" }, 410, corsOrigin);
     }
 
     if (action === "close") {
       try {
-        await runtime.closeSession(owned.runtime_session_id);
+        await runtime.closeSession(owned.runtimeSessionId);
       } catch {
         // Runtime TTL remains the cleanup fallback.
       }
-      await env.DB.prepare(
-        "DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?",
-      ).bind(publicSessionId, session.membership.workspace_id, session.membership.id).run();
+      await repository.deleteForUser(session.membership.workspace_id, session.membership.id, publicSessionId);
       return json({ closed: true }, 200, corsOrigin);
     }
 
     const idleExpiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-    await env.DB.prepare(
-      "UPDATE browser_sessions SET last_used_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),expires_at=MIN(?,hard_expires_at) WHERE id=? AND workspace_id=? AND user_id=?",
-    ).bind(idleExpiresAt, publicSessionId, session.membership.workspace_id, session.membership.id).run();
+    const touched = await repository.touchForUser(
+      session.membership.workspace_id, session.membership.id, publicSessionId, idleExpiresAt,
+    );
+    if (!touched) return json({ error: "BROWSER_SESSION_NOT_FOUND" }, 404, corsOrigin);
 
     const readActionBody = async (): Promise<Record<string, unknown>> => {
       const contentLength = Number(request.headers.get("content-length") || 0);
@@ -1068,10 +1076,10 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         const body = await readActionBody();
         const target = typeof body.url === "string" ? body.url.trim() : "";
         if (!target || target.length > 2048) return json({ error: "INVALID_BROWSER_URL" }, 400, corsOrigin);
-        return json(await runtime.navigate(owned.runtime_session_id, target), 200, corsOrigin);
+        return json(await runtime.navigate(owned.runtimeSessionId, target), 200, corsOrigin);
       }
       if (action === "inspect") {
-        return json(await runtime.inspect(owned.runtime_session_id), 200, corsOrigin);
+        return json(await runtime.inspect(owned.runtimeSessionId), 200, corsOrigin);
       }
       if (action === "follow-link") {
         const body = await readActionBody();
@@ -1079,16 +1087,16 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= 25) {
           return json({ error: "INVALID_BROWSER_LINK_INDEX" }, 400, corsOrigin);
         }
-        return json(await runtime.followLink(owned.runtime_session_id, index), 200, corsOrigin);
+        return json(await runtime.followLink(owned.runtimeSessionId, index), 200, corsOrigin);
       }
       if (action === "search") {
         const body = await readActionBody();
         const query = typeof body.query === "string" ? body.query.trim() : "";
         if (!query || query.length > 300) return json({ error: "INVALID_SEARCH_QUERY" }, 400, corsOrigin);
-        return json(await runtime.search(owned.runtime_session_id, query), 200, corsOrigin);
+        return json(await runtime.search(owned.runtimeSessionId, query), 200, corsOrigin);
       }
       if (action === "screenshot") {
-        const image = await runtime.screenshot(owned.runtime_session_id);
+        const image = await runtime.screenshot(owned.runtimeSessionId);
         const headers = responseHeaders(corsOrigin);
         headers.set("Content-Type", "image/png");
         headers.set("Content-Length", String(image.byteLength));
