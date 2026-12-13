@@ -3,8 +3,15 @@ from pathlib import Path
 
 db = sqlite3.connect(":memory:")
 db.execute("PRAGMA foreign_keys = ON")
-for migration in sorted(Path("apps/api/migrations").glob("*.sql")):
-    db.executescript(migration.read_text())
+legacy = Path("apps/api/migrations")
+for name in [
+    "0001_initial.sql",
+    "0002_global_chat.sql",
+    "0002_memory_governance.sql",
+    "0003_usage_budgets_and_reservations.sql",
+    "0004_task_execution_state.sql",
+]:
+    db.executescript((legacy / name).read_text())
 for migration in sorted(Path("apps/api/agent-os-migrations").glob("*.sql")):
     db.executescript(migration.read_text())
 
