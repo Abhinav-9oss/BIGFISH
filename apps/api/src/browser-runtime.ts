@@ -87,7 +87,7 @@ export async function claimBrowserTask(
   if (!hasNodeCapacity(selected, Number(active?.total ?? 0))) return null;
   const store = new D1TaskStore(db);
   // A unique worker identity per enrolled node prevents tabs from sharing a lease.
-  const task = await store.claimNext(workspaceId, "browser:" + nodeId.slice(0, 48), 300, selected.capabilities.concurrency);
+  const task = await store.claimNext(workspaceId, "browser:" + nodeId.slice(0, 48), 300, selected.capabilities.concurrency, true);
   if (!task) return null;
   if (!task.agent_id) {
     await store.fail(task, "AGENT_REQUIRED");
@@ -144,7 +144,7 @@ async function getLeasedTask(
   leaseToken: string,
 ): Promise<TaskRow | null> {
   return db.prepare(
-    "SELECT id,workspace_id,agent_id,title,input_json,attempt_count,max_attempts,worker_id,delegation_depth,parent_task_id,locked_until " +
+    "SELECT id,workspace_id,agent_id,title,input_json,attempt_count,max_attempts,worker_id,delegation_depth,parent_task_id,lease_generation,locked_until " +
     "FROM tasks WHERE id=? AND workspace_id=? AND status='running' AND worker_id=? AND locked_until>datetime('now') LIMIT 1",
   ).bind(taskId, workspaceId, leaseToken).first<TaskRow>();
 }
@@ -155,11 +155,9 @@ export async function extendBrowserTaskLease(
   taskId: string,
   leaseToken: string,
 ): Promise<boolean> {
-  const result = await db.prepare(
-    "UPDATE tasks SET locked_until=datetime('now','+300 seconds'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
-    "WHERE id=? AND workspace_id=? AND status='running' AND worker_id=? AND locked_until>datetime('now')",
-  ).bind(taskId, workspaceId, leaseToken).run();
-  return result.meta.changes === 1;
+  const task = await getLeasedTask(db, workspaceId, taskId, leaseToken);
+  if (!task) return false;
+  return new D1TaskStore(db).renewLease(task, 300);
 }
 
 export async function completeBrowserTask(

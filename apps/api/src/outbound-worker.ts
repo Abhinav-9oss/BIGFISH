@@ -1,3 +1,4 @@
+import { serializeCheckpointPayload } from "@bigfish/checkpoint-sdk";
 import { D1TaskStore, type ClaimedTask } from "./task-store.js";
 interface OutboundWorkerEnv { DB: D1Database; WORKER_AGENT_TOKEN?: string; WORKER_AGENT_WORKSPACE_ID?: string; }
 type WorkerAction = "claim" | "heartbeat" | "checkpoint" | "complete" | "fail";
@@ -41,7 +42,7 @@ async function readBody(request: Request): Promise<Record<string,unknown>|null> 
   } catch { return null; }
 }
 async function leasedTask(db:D1Database,workspaceId:string,taskId:string,leaseToken:string):Promise<ClaimedTask|null> {
-  return db.prepare("SELECT id,workspace_id,agent_id,title,input_json,attempt_count,max_attempts,worker_id,delegation_depth,parent_task_id FROM tasks WHERE id=? AND workspace_id=? AND status='running' AND worker_id=? AND locked_until>datetime('now') LIMIT 1")
+  return db.prepare("SELECT id,workspace_id,agent_id,title,input_json,attempt_count,max_attempts,worker_id,delegation_depth,parent_task_id,lease_generation FROM tasks WHERE id=? AND workspace_id=? AND status='running' AND worker_id=? AND locked_until>datetime('now') LIMIT 1")
     .bind(taskId,workspaceId,leaseToken).first<ClaimedTask>();
 }
 function parseJson(value:string):unknown { try{return JSON.parse(value) as unknown;}catch{return {};} }
@@ -86,8 +87,8 @@ export async function handleOutboundWorkerRequest(request:Request,env:OutboundWo
   const task=await leasedTask(env.DB,workspaceId,taskId,leaseToken); if(!task)return json({error:"TASK_LEASE_LOST"},409);
 
   if(action==="heartbeat") {
-    const updated=await env.DB.prepare("UPDATE tasks SET locked_until=datetime('now','+90 seconds'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=? AND status='running' AND worker_id=? AND locked_until>datetime('now')")
-      .bind(taskId,workspaceId,leaseToken).run();
+    const updated=await env.DB.prepare("UPDATE tasks SET locked_until=datetime('now','+90 seconds'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=? AND status='running' AND worker_id=? AND lease_generation=? AND locked_until>datetime('now')")
+      .bind(taskId,workspaceId,leaseToken,task.lease_generation??0).run();
     return updated.meta.changes===1?json({renewed:true,leaseSeconds:90}):json({error:"TASK_LEASE_LOST"},409);
   }
   if(action==="checkpoint") {
@@ -95,14 +96,14 @@ export async function handleOutboundWorkerRequest(request:Request,env:OutboundWo
     if(expected!==null&&(!Number.isSafeInteger(expected)||Number(expected)<1||Number(expected)>=Number.MAX_SAFE_INTEGER))return json({error:"INVALID_CHECKPOINT_VERSION"},400);
     const steps=body.completedStepIds;
     if(!Array.isArray(steps)||steps.length>100||steps.some(v=>typeof v!=="string"||!v.length||v.length>100))return json({error:"INVALID_CHECKPOINT_STEPS"},400);
-    let stateJson:string; try{stateJson=JSON.stringify(body.state??null);}catch{return json({error:"INVALID_CHECKPOINT_STATE"},400);}
-    const stepsJson=JSON.stringify(steps); if(stateJson.length>16000||stepsJson.length>12000)return json({error:"CHECKPOINT_TOO_LARGE"},413);
+    const stateJson=serializeCheckpointPayload(body.state??null);
+    const stepsJson=JSON.stringify(steps); if(stateJson===null||stateJson.length>16000||stepsJson.length>12000)return json({error:"CHECKPOINT_TOO_LARGE_OR_UNSAFE"},413);
     const version=expected===null?1:Number(expected)+1, now=new Date().toISOString();
     const result=expected===null
-      ? await env.DB.prepare("INSERT OR IGNORE INTO runtime_checkpoints (workspace_id,task_id,version,completed_step_ids_json,state_json,updated_at) SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM tasks WHERE id=? AND workspace_id=? AND status='running' AND worker_id=? AND locked_until>datetime('now'))")
-        .bind(workspaceId,taskId,version,stepsJson,stateJson,now,taskId,workspaceId,leaseToken).run()
-      : await env.DB.prepare("UPDATE runtime_checkpoints SET version=?,completed_step_ids_json=?,state_json=?,updated_at=? WHERE workspace_id=? AND task_id=? AND version=? AND EXISTS (SELECT 1 FROM tasks WHERE id=? AND workspace_id=? AND status='running' AND worker_id=? AND locked_until>datetime('now'))")
-        .bind(version,stepsJson,stateJson,now,workspaceId,taskId,Number(expected),taskId,workspaceId,leaseToken).run();
+      ? await env.DB.prepare("INSERT OR IGNORE INTO runtime_checkpoints (workspace_id,task_id,version,completed_step_ids_json,state_json,updated_at) SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM tasks WHERE id=? AND workspace_id=? AND status='running' AND worker_id=? AND lease_generation=? AND locked_until>datetime('now'))")
+        .bind(workspaceId,taskId,version,stepsJson,stateJson,now,taskId,workspaceId,leaseToken,task.lease_generation??0).run()
+      : await env.DB.prepare("UPDATE runtime_checkpoints SET version=?,completed_step_ids_json=?,state_json=?,updated_at=? WHERE workspace_id=? AND task_id=? AND version=? AND EXISTS (SELECT 1 FROM tasks WHERE id=? AND workspace_id=? AND status='running' AND worker_id=? AND lease_generation=? AND locked_until>datetime('now'))")
+        .bind(version,stepsJson,stateJson,now,workspaceId,taskId,Number(expected),taskId,workspaceId,leaseToken,task.lease_generation??0).run();
     if(result.meta.changes!==1)return json({error:"CHECKPOINT_VERSION_CONFLICT_OR_LEASE_LOST"},409);
     return json({saved:true,version,updatedAt:now});
   }
