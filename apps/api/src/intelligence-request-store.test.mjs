@@ -73,6 +73,9 @@ test("rejects partial transaction results and malformed inputs", async () => {
   await assert.rejects(new D1IntelligenceRequestRepository(partial.db).createForWorkspace(input), /INTELLIGENCE_REQUEST_TRANSACTION_INCOMPLETE/);
   const invalid = fakeD1();
   await assert.rejects(new D1IntelligenceRequestRepository(invalid.db).createForWorkspace({ ...input, taskType: "unknown" }), /INVALID_INTELLIGENCE_REQUEST/);
+  await assert.rejects(new D1IntelligenceRequestRepository(invalid.db).createForWorkspace({
+    ...input, idempotency: { ...idem, responseJson: JSON.stringify({ status: 202, body: { access_token: "must-not-persist" } }) },
+  }), /INVALID_IDEMPOTENCY_REQUEST/);
   assert.equal(invalid.calls.length, 0);
 });
 
