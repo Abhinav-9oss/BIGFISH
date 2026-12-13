@@ -77,7 +77,7 @@ export default function NexusBrowserApp() {
         className="nx-browser-frame"
         loading="eager"
         referrerPolicy="no-referrer"
-        sandbox="allow-forms allow-scripts allow-popups allow-popups-to-escape-sandbox"
+        sandbox="allow-forms allow-scripts"
         allow="autoplay; fullscreen; picture-in-picture"
         onLoad={() => setStatus("Page response loaded · site framing permissions may still limit display")}
       />
