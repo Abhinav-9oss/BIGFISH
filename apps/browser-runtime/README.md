@@ -42,6 +42,24 @@ DNS checks reduce SSRF risk but cannot provide a formal network boundary against
 This is the browser execution foundation, not complete TinyFish parity. Agent orchestration integration, explicit interaction policies, durable session checkpoints, visual reasoning, and end-to-end agent workflows remain subsequent milestones. The NEXUS desktop now provides an in-app remote-browser window with screenshot refresh, mouse clicks, keyboard text/keys, and scrolling. It is screenshot-polling rather than low-latency video streaming, and remote audio is not streamed yet; video-heavy sites therefore have limited playback usefulness until the media-streaming milestone. Sessions remain temporary and are not restored after expiry. Login and site interactions must be manually initiated by the user; platform restrictions and browser security controls are not bypassed.
 
 
+
+## Zero-cost cloud-hosting decision
+
+Cloudflare Browser Run was evaluated as a Docker-free host for NEXUS. It is not selected as the default always-on runtime under the current $0 constraint:
+
+- The Workers Free plan includes 10 minutes of browser usage per day, which is not enough for a normal interactive desktop session.
+- Browser Run sessions are identified as automated browsers; changing the user agent does not remove that identification. Social websites may therefore restrict sign-in or features.
+- Live View provides real-time remote interaction, but it is a hosted Cloudflare interface. It must not be assumed to be embeddable inside NEXUS without a separate browser/CSP verification.
+- Usage beyond included plan allowances can incur charges. Do not upgrade plans, create paid resources, or enable an uncapped provider without explicit approval.
+
+Official references:
+- https://developers.cloudflare.com/browser-run/limits/
+- https://developers.cloudflare.com/browser-run/pricing/
+- https://developers.cloudflare.com/browser-run/playwright/
+- https://developers.cloudflare.com/browser-run/features/live-view/
+
+Keep the existing browser-runtime HTTP contract provider-neutral. A future $0 provider must demonstrate persistent Chromium support, WebSocket connectivity, session isolation, safe outbound-network controls, reliable uptime without forced idle suspension, and no paid usage after its free allowance. Do not treat free trials or temporary credits as a durable hosting solution.
+
 ## BIGFISH API integration
 
 The Cloudflare Worker exposes authenticated workspace-scoped endpoints:
