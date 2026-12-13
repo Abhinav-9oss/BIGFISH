@@ -348,3 +348,104 @@ export interface GlobalChatRepository {
   ): Promise<ReportGlobalChatMessageResult>;
 }
 
+
+
+export interface IntelligenceRequestRecord {
+  id: string;
+  status: string;
+  resultJson: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateIntelligenceRequestInput {
+  id: string;
+  workspaceId: string;
+  agentId: string;
+  actorId: string;
+  title: string;
+  instructions: string;
+  taskType: "chat" | "analysis" | "coding" | "agent";
+  idempotency?: {
+    key: string;
+    requestHash: string;
+    responseJson: string;
+  };
+}
+
+export type CreateIntelligenceRequestResult =
+  | { status: "created" }
+  | { status: "agent_not_found" }
+  | { status: "idempotency_record_unavailable" };
+
+/** Atomic task + audit + outbox creation for authenticated intelligence requests. */
+export interface IntelligenceRequestRepository {
+  getForWorkspace(workspaceId: string, taskId: string): Promise<IntelligenceRequestRecord | null>;
+  createForWorkspace(input: CreateIntelligenceRequestInput): Promise<CreateIntelligenceRequestResult>;
+}
+
+
+export interface BeginIdempotencyInput {
+  id: string;
+  workspaceId: string;
+  key: string;
+  requestHash: string;
+  expiresAt: string;
+}
+
+export type BeginIdempotencyResult =
+  | { status: "started" }
+  | { status: "in_progress" }
+  | { status: "replay"; responseJson: string }
+  | { status: "key_conflict" }
+  | { status: "failed" };
+
+/** Workspace-scoped request idempotency with hash-bound replay protection. */
+export interface IdempotencyStore {
+  begin(input: BeginIdempotencyInput): Promise<BeginIdempotencyResult>;
+  complete(workspaceId: string, key: string, requestHash: string, responseJson: string): Promise<boolean>;
+  fail(workspaceId: string, key: string, requestHash: string): Promise<boolean>;
+  expire(): Promise<number>;
+}
+
+export interface AppendOutboxEventInput {
+  id: string;
+  workspaceId: string;
+  eventType: string;
+  eventVersion: number;
+  aggregateType: string;
+  aggregateId: string;
+  payloadJson: string;
+}
+
+export interface ClaimedOutboxEvent {
+  id: string;
+  workspaceId: string;
+  eventType: string;
+  eventVersion: number;
+  aggregateType: string;
+  aggregateId: string;
+  payloadJson: string;
+  attemptCount: number;
+  claimToken: string;
+}
+
+/**
+ * Durable at-least-once outbox delivery. Consumers must be idempotent.
+ * append() writes an independent event. Aggregate adapters must include their
+ * outbox insert in the same provider transaction as the aggregate mutation;
+ * wiring those producers is a separate integration step.
+ */
+export interface OutboxStore {
+  append(input: AppendOutboxEventInput): Promise<boolean>;
+  claimReady(workerId: string, limit: number, leaseSeconds: number): Promise<ClaimedOutboxEvent[]>;
+  markPublished(eventId: string, claimToken: string): Promise<boolean>;
+  retry(
+    eventId: string,
+    claimToken: string,
+    errorCode: string,
+    delaySeconds: number,
+    maxAttempts: number,
+  ): Promise<"retry_scheduled" | "dead_lettered" | "lease_lost">;
+}
