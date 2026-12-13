@@ -25,3 +25,26 @@ test("runtime adapter restores queue/model metadata, not process memory", () => 
     status: "offline", capturedAt: 123 };
   assert.deepEqual(adapter.restore(adapter.capture(state), { manifest: { ...manifest, adapterType: "runtime" } }), state);
 });
+
+test("browser and terminal checkpoint text redacts secret-like values on capture and restore", () => {
+  const browser = new BrowserCheckpointAdapter();
+  const browserPayload = browser.capture({
+    taskId: "task-1", title: "Search", phase: "result_ready",
+    result: "Authorization: Bearer abc123 token=topsecret",
+  });
+  assert.doesNotMatch(JSON.stringify(browserPayload), /abc123|topsecret/);
+
+  const terminal = new TerminalCheckpointAdapter();
+  const terminalPayload = terminal.capture({
+    sessionId: "term-1", workingDirectory: "/workspace", shell: "restricted",
+    outputTail: "API_KEY=supersecret",
+    commandHistory: [{
+      commandId: "command-0001", command: "write notes.txt token=secretvalue",
+      output: "password=hunter2", exitCode: 0, completedAt: 123,
+    }],
+  });
+  const serialized = JSON.stringify(terminalPayload);
+  assert.doesNotMatch(serialized, /supersecret|secretvalue|hunter2/);
+  const restored = terminal.restore(terminalPayload, { manifest: { ...manifest, adapterType: "terminal" } });
+  assert.doesNotMatch(JSON.stringify(restored), /supersecret|secretvalue|hunter2/);
+});
