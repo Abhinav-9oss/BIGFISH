@@ -187,7 +187,7 @@ test("file manager creates and atomically deletes nested folder contents", async
   await page.getByRole("button", { name: "New file" }).click();
 
   await page.getByRole("button", { name: "File Manager" }).first().click();
-  const folderRow = page.locator(".nx-file-row").filter({ hasText: "project-notes/" });
+  const folderRow = page.locator(".nx-file-row").filter({ hasText: /^project-notes\/$/ });
   const nestedFileRow = page.locator(".nx-file-row").filter({ hasText: "project-notes/notes.txt" });
   await expect(folderRow).toBeVisible();
   await expect(nestedFileRow).toBeVisible();
