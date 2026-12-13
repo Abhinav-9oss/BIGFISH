@@ -34,8 +34,11 @@ services:
       LOCAL_MODEL_IDS: ${OLLAMA_MODEL:-qwen2.5:3b}
       LOCAL_RUNTIME_TOKEN: ${LOCAL_RUNTIME_TOKEN:?Set LOCAL_RUNTIME_TOKEN in .env}
       MAX_CONCURRENCY: ${MAX_CONCURRENCY:-1}
+      CHECKPOINT_DIR: /var/lib/bigfish
     expose:
       - "8788"
+    volumes:
+      - bigfish_runtime_state:/var/lib/bigfish
 
   cloudflared:
     image: cloudflare/cloudflared:latest
@@ -46,3 +49,4 @@ services:
 
 volumes:
   ollama_data:
+  bigfish_runtime_state:

@@ -5,6 +5,9 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 test("runtime rejects malformed requests and safely caps concurrency", async () => {
   const upstream = createServer(async (req, res) => {
@@ -35,6 +38,7 @@ test("runtime rejects malformed requests and safely caps concurrency", async () 
   const port = probeAddress.port;
   await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
 
+  const checkpointDir = await mkdtemp(join(tmpdir(), "bigfish-runtime-test-"));
   const token = "test-runtime-token-that-is-at-least-32-characters";
   const runtimeFile = fileURLToPath(new URL("./server.mjs", import.meta.url));
   const child = spawn(process.execPath, [runtimeFile], {
@@ -45,6 +49,7 @@ test("runtime rejects malformed requests and safely caps concurrency", async () 
       OLLAMA_BASE_URL: `http://127.0.0.1:${upstreamAddress.port}`,
       LOCAL_MODEL_IDS: "qwen2.5:3b",
       MAX_CONCURRENCY: "not-a-number",
+      CHECKPOINT_DIR: checkpointDir,
     },
     stdio: "ignore",
   });
@@ -88,5 +93,70 @@ test("runtime rejects malformed requests and safely caps concurrency", async () 
     child.kill("SIGTERM");
     await Promise.race([once(child, "exit"), delay(1000)]);
     await new Promise((resolve) => upstream.close(() => resolve()));
+    await rm(checkpointDir, { recursive: true, force: true });
+  }
+});
+
+test("terminal and runtime checkpoints survive runtime process restart", async () => {
+  const checkpointDir = await mkdtemp(join(tmpdir(), "bigfish-recovery-test-"));
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const address = probe.address();
+  assert.ok(address && typeof address === "object");
+  const port = address.port;
+  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
+  const token = "test-runtime-token-that-is-at-least-32-characters";
+  const runtimeFile = fileURLToPath(new URL("./server.mjs", import.meta.url));
+  const baseUrl = "http://127.0.0.1:" + port;
+  const headers = { authorization: "Bearer " + token, "content-type": "application/json" };
+  const start = () => spawn(process.execPath, [runtimeFile], { env: {
+    ...process.env, PORT: String(port), LOCAL_RUNTIME_TOKEN: token, OLLAMA_BASE_URL: "http://127.0.0.1:9",
+    LOCAL_MODEL_IDS: "qwen2.5:3b", CHECKPOINT_DIR: checkpointDir,
+  }, stdio: "ignore" });
+  const waitReady = async (child) => {
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (child.exitCode !== null) throw new Error("Runtime exited before readiness");
+      try { const response = await fetch(baseUrl + "/v1/checkpoints/runtime", { headers }); if (response.ok) return; } catch {}
+      await delay(50);
+    }
+    throw new Error("Runtime did not become ready");
+  };
+  let child = start();
+  try {
+    await waitReady(child);
+    const terminal = { sessionId: "terminal-1", workingDirectory: "/workspace", shell: "bash",
+      lastCommandId: "step-1", lastExitCode: 0, outputTail: "completed step one", interrupted: false };
+    const savedTerminal = await fetch(baseUrl + "/v1/terminal/sessions/terminal-1/checkpoint", {
+      method: "POST", headers, body: JSON.stringify(terminal),
+    });
+    assert.equal(savedTerminal.status, 200);
+    const repeatedTerminal = await fetch(baseUrl + "/v1/terminal/sessions/terminal-1/checkpoint", {
+      method: "POST", headers, body: JSON.stringify(terminal),
+    });
+    assert.equal(repeatedTerminal.status, 200);
+    const savedRuntime = await fetch(baseUrl + "/v1/checkpoints/runtime", {
+      method: "POST", headers, body: JSON.stringify({ queuedTaskIds: ["task-pending", "task-pending"] }),
+    });
+    assert.equal(savedRuntime.status, 200);
+    child.kill("SIGTERM");
+    await Promise.race([once(child, "exit"), delay(1000)]);
+    child = start();
+    await waitReady(child);
+    const runtimeResponse = await fetch(baseUrl + "/v1/checkpoints/runtime", { headers });
+    const runtime = await runtimeResponse.json();
+    assert.equal(runtime.status, "offline", "runtime must not pretend the old process survived");
+    assert.deepEqual(runtime.queuedTaskIds, ["task-pending"], "queued tasks are deduplicated and restored");
+    const terminalResponse = await fetch(baseUrl + "/v1/terminal/sessions/terminal-1/checkpoint", { headers });
+    const restored = await terminalResponse.json();
+    assert.equal(restored.session.interrupted, true, "restored terminal sessions must be marked interrupted");
+    assert.equal(restored.session.outputTail, "completed step one", "completed output is preserved");
+    const listResponse = await fetch(baseUrl + "/v1/terminal/sessions", { headers });
+    const list = await listResponse.json();
+    assert.equal(list.sessions.length, 1, "repeated saves must not duplicate a session");
+  } finally {
+    child.kill("SIGTERM");
+    await Promise.race([once(child, "exit"), delay(1000)]);
+    await rm(checkpointDir, { recursive: true, force: true });
   }
 });
