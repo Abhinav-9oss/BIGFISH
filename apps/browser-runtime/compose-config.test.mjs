@@ -10,3 +10,18 @@ test("runtime Compose forwards provider selection and the secret CDP endpoint", 
   assert.match(browserService, /BROWSER_RUNTIME_CDP_URL:\s*\$\{BROWSER_RUNTIME_CDP_URL:-\}/);
   assert.match(browserService, /BROWSER_RUNTIME_TOKEN:\s*\$\{BROWSER_RUNTIME_TOKEN:\?Set BROWSER_RUNTIME_TOKEN in \.env\}/);
 });
+
+test("browser runtime Docker image copies every imported provider module", async () => {
+  const dockerfile = await readFile(new URL("./Dockerfile", import.meta.url), "utf8");
+  for (const module of [
+    "server.mjs",
+    "browser-provider.mjs",
+    "browser-lifecycle.mjs",
+    "cloudflare-browser-run.mjs",
+    "provider-smoke.mjs",
+  ]) {
+    assert.match(dockerfile, new RegExp(`COPY ${module.replace(".", "\\\\.")} \\\\${module}`));
+  }
+  const packageJson = JSON.parse(await readFile(new URL("./package.json", import.meta.url), "utf8"));
+  assert.equal(packageJson.scripts["smoke:provider"], "node provider-smoke.mjs");
+});
