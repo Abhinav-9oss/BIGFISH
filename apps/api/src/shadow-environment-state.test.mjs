@@ -26,8 +26,10 @@ test("shadow state serialization rejects nested credential-like fields", () => {
 test("shadow state serialization enforces byte and depth bounds", () => {
   assert.equal(MAX_STATE_BYTES, 32768);
   assert.equal(MAX_STATE_ITEMS, 100);
-  assert.equal(serializeShadowState("é".repeat(16384))?.length, 16386);
-  assert.equal(serializeShadowState("é".repeat(16385)), null);
+  assert.notEqual(serializeShadowState("a".repeat(32766)), null);
+  assert.equal(serializeShadowState("a".repeat(32767)), null);
+  assert.notEqual(serializeShadowState("é".repeat(16383)), null);
+  assert.equal(serializeShadowState("é".repeat(16384)), null);
   let deep = {};
   let cursor = deep;
   for (let i = 0; i < 10; i += 1) { cursor.child = {}; cursor = cursor.child; }
