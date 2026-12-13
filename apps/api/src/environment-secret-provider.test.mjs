@@ -20,3 +20,9 @@ test("treats missing and whitespace-only bindings as unavailable", async () => {
   assert.equal(await provider.getSecret("local_runtime_token"), null);
   assert.equal(await provider.getSecret("browser_runtime_token"), null);
 });
+
+test("does not expose arbitrary environment binding names", async () => {
+  const provider = new EnvironmentSecretProvider({ local_runtime_token: "private" });
+  assert.equal(await provider.getSecret("DATABASE_URL"), null);
+  assert.equal(await provider.getSecret("__proto__"), null);
+});
