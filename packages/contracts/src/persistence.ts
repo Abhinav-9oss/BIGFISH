@@ -307,3 +307,45 @@ export interface UsageLedger {
   ): Promise<void>;
   release(workspaceId: string, reservationId: string): Promise<void>;
 }
+
+
+export interface ScheduleRecord {
+  id: string;
+  agentId: string;
+  agentName: string;
+  title: string;
+  intervalMinutes: number;
+  nextRunAt: string;
+  lastRunAt: string | null;
+  status: string;
+  createdAt: string;
+}
+
+export interface CreateScheduleInput {
+  id: string;
+  workspaceId: string;
+  agentId: string;
+  createdBy: string;
+  title: string;
+  instructions: string;
+  intervalMinutes: number;
+}
+
+export interface CreatedSchedule {
+  id: string;
+  agentId: string;
+  title: string;
+  intervalMinutes: number;
+  status: "active";
+}
+
+export type ScheduleCreationResult =
+  | { status: "created"; schedule: CreatedSchedule }
+  | { status: "active_agent_not_found" | "scheduling_not_allowed" | "agent_changed" };
+
+/** Workspace-scoped recurring schedule management. */
+export interface ScheduleRepository {
+  listForWorkspace(workspaceId: string): Promise<ScheduleRecord[]>;
+  createForWorkspace(input: CreateScheduleInput): Promise<ScheduleCreationResult>;
+  setStatus(workspaceId: string, scheduleId: string, status: "active" | "paused"): Promise<boolean>;
+}
