@@ -203,3 +203,106 @@ test("local browser can use a separate proxy service without creating an in-proc
   assert.equal(launchOptions.proxy.server, "http://browser-egress-proxy:3128");
   await closeBrowser(connected);
 });
+
+
+test("all registered provider adapters satisfy the shared connect/close lifecycle", async () => {
+  const calls = [];
+  let nextBrowserId = 0;
+  const chromium = {
+    async launch(options) {
+      calls.push({ operation: "launch", options });
+      return createBrowser();
+    },
+    async connectOverCDP(endpoint, options) {
+      calls.push({ operation: "connectOverCDP", endpoint, options });
+      return createBrowser();
+    },
+  };
+  function createBrowser() {
+    const id = ++nextBrowserId;
+    return {
+      id,
+      closed: false,
+      async close() {
+        this.closed = true;
+        calls.push({ operation: "close", id });
+      },
+      on() {},
+    };
+  }
+
+  const cases = [
+    {
+      id: "local",
+      env: {
+        NODE_ENV: "test",
+        BROWSER_EGRESS_PROXY_URL: "http://egress-proxy.test:3128",
+      },
+    },
+    {
+      id: "cdp",
+      env: {
+        NODE_ENV: "test",
+        BROWSER_RUNTIME_PROVIDER: "cdp",
+        BROWSER_CDP_ENDPOINT: "wss://cdp.example.test/devtools/browser",
+        BROWSER_CDP_TOKEN: "test-cdp-token-with-sufficient-length",
+      },
+    },
+    {
+      id: "cloudflare-browser-run",
+      env: {
+        NODE_ENV: "test",
+        BROWSER_RUNTIME_PROVIDER: "cloudflare-browser-run",
+        CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+        CLOUDFLARE_API_TOKEN: "test-cloudflare-token-with-sufficient-length",
+        CLOUDFLARE_BROWSER_RUN_FREE_PLAN_CONFIRMED: "true",
+        CLOUDFLARE_BROWSER_RUN_KEEP_ALIVE_MS: "120000",
+      },
+    },
+  ];
+
+  for (const providerCase of cases) {
+    const config = getBrowserProviderConfig(providerCase.env);
+    const adapters = (await import("./browser-provider.mjs"))
+      .createBrowserProviderAdapters(chromium, config, providerCase.env);
+    const adapter = adapters.find((candidate) => candidate.id === providerCase.id);
+
+    assert.ok(adapter, "missing adapter: " + providerCase.id);
+    assert.equal(typeof adapter.connect, "function");
+    assert.equal(typeof adapter.close, "function");
+
+    const browser = await adapter.connect();
+    assert.equal(browser.closed, false);
+    await adapter.close(browser);
+    assert.equal(browser.closed, true);
+  }
+
+  assert.deepEqual(
+    calls.filter((call) => call.operation === "close").map((call) => call.id),
+    [1, 2, 3],
+  );
+  assert.equal(calls.filter((call) => call.operation === "launch").length, 1);
+  assert.equal(calls.filter((call) => call.operation === "connectOverCDP").length, 2);
+});
+
+test("remote adapter close preserves provider shutdown errors", async () => {
+  const expected = new Error("provider shutdown failed");
+  const env = {
+    NODE_ENV: "test",
+    BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_CDP_ENDPOINT: "wss://cdp.example.test/devtools/browser",
+  };
+  const chromium = {
+    connectOverCDP: async () => ({
+      async close() {
+        throw expected;
+      },
+    }),
+  };
+  const { createBrowserProviderAdapters } = await import("./browser-provider.mjs");
+  const adapter = createBrowserProviderAdapters(chromium, getBrowserProviderConfig(env), env)
+    .find((candidate) => candidate.id === "cdp");
+  const browser = await adapter.connect();
+
+  await assert.rejects(adapter.close(browser), (error) => error === expected);
+});
