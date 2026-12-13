@@ -45,7 +45,7 @@ export class D1TaskStore implements TaskRepository {
     const results = await this.db.batch([
       this.db.prepare(
         "INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority) " +
-        "SELECT ?,?,?,?,?,? WHERE ? IS NULL OR EXISTS (SELECT 1 FROM agents WHERE id = ? AND workspace_id = ?)",
+        "SELECT ?,?,?,?,?,? WHERE ? IS NULL OR EXISTS (SELECT 1 FROM agents WHERE id = ? AND workspace_id = ? AND status = 'active')",
       ).bind(
         input.id, input.workspaceId, input.agentId, input.title, input.inputJson, input.priority,
         input.agentId, input.agentId, input.workspaceId,
