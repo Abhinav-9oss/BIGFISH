@@ -159,6 +159,7 @@ export interface AgentListRecord {
 export interface CreateAgentInput {
   id: string;
   workspaceId: string;
+  createdBy: string;
   name: string;
   description: string;
   role: string;
