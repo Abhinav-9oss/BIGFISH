@@ -311,7 +311,9 @@ test("HTTP cancellation during DNS resolution never opens a late upstream reques
   request.end();
   await dnsStarted;
 
-  const requestClosed = once(request, "close");
+  // events.once rejects on the request's expected ECONNRESET error;
+  // wait directly for close so cancellation is asserted rather than rethrown.
+  const requestClosed = new Promise((resolve) => request.once("close", resolve));
   request.destroy();
   await requestClosed;
   releaseDns([{ address: "93.184.216.34", family: 4 }]);
