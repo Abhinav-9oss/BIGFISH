@@ -73,9 +73,15 @@ async function providerRequest(fetchImpl, url, options) {
   }
   if (!response.ok) {
     // Do not surface response bodies: provider errors can contain account or session details.
+    const retryAfterSeconds = Number(response.headers?.get?.("retry-after"));
+    const retryAfterMs = response.status === 429 && Number.isFinite(retryAfterSeconds)
+      && retryAfterSeconds >= 0
+      ? Math.min(retryAfterSeconds * 1_000, 24 * 60 * 60 * 1_000)
+      : undefined;
     throw Object.assign(new Error("Cloudflare Browser Run request was rejected."), {
       status: response.status === 429 ? 503 : 502,
       providerStatus: response.status,
+      ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
     });
   }
   return response;
