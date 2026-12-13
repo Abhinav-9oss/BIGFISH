@@ -23,9 +23,11 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
   const [status, setStatus] = useState("Browser session not started");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sessionGeneration, setSessionGeneration] = useState(0);
   const stageRef = useRef<HTMLDivElement>(null);
   const busyRef = useRef(false);
   const imageUrlRef = useRef("");
+  const pollFailuresRef = useRef(0);
 
   const api = useCallback(async (path: string, body?: unknown, image = false) => {
     const response = await fetch(apiBase + path, {
@@ -41,12 +43,26 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
     return image ? response.blob() : response.json();
   }, [apiBase, token]);
 
+  const handleExpiredSession = useCallback((reason: unknown) => {
+    const message = reason instanceof Error ? reason.message : "";
+    if (message !== "BROWSER_SESSION_EXPIRED" && message !== "BROWSER_SESSION_NOT_FOUND") return false;
+    sessionStorage.removeItem("nexus.browser.session." + userId);
+    if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+    imageUrlRef.current = "";
+    setSessionId("");
+    setImageUrl("");
+    setStatus("Browser session expired");
+    setError("Your secure browser session ended. Start a new session to continue.");
+    return true;
+  }, [userId]);
+
   const refreshFrame = useCallback(async (id: string) => {
     const blob = await api("/v1/browser/sessions/" + encodeURIComponent(id) + "/screenshot", undefined, true) as Blob;
     const nextUrl = URL.createObjectURL(blob);
     if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
     imageUrlRef.current = nextUrl;
     setImageUrl(nextUrl);
+    pollFailuresRef.current = 0;
   }, [api]);
 
   useEffect(() => {
@@ -81,15 +97,23 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
     };
     void start();
     return () => { cancelled = true; };
-  }, [api, authStatus, refreshFrame, token, userId]);
+  }, [api, authStatus, refreshFrame, token, userId, sessionGeneration]);
 
   useEffect(() => {
     if (!sessionId) return;
     const timer = window.setInterval(() => {
-      if (!busyRef.current) void refreshFrame(sessionId).catch(() => {});
+      if (busyRef.current) return;
+      void refreshFrame(sessionId).catch((reason: unknown) => {
+        if (handleExpiredSession(reason)) return;
+        pollFailuresRef.current += 1;
+        if (pollFailuresRef.current >= 3) {
+          setStatus("Browser connection interrupted");
+          setError(reason instanceof Error ? reason.message : "The browser connection could not be refreshed.");
+        }
+      });
     }, 1200);
     return () => window.clearInterval(timer);
-  }, [refreshFrame, sessionId]);
+  }, [handleExpiredSession, refreshFrame, sessionId]);
 
   useEffect(() => () => {
     if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
@@ -104,12 +128,12 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
       await refreshFrame(sessionId);
       setError("");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Browser input failed.");
+      if (!handleExpiredSession(reason)) setError(reason instanceof Error ? reason.message : "Browser input failed.");
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [api, refreshFrame, sessionId]);
+  }, [api, handleExpiredSession, refreshFrame, sessionId]);
 
   const navigate = useCallback(async (target: string) => {
     if (!sessionId) return;
@@ -130,13 +154,15 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
       await refreshFrame(sessionId);
       setStatus("Connected · " + url.hostname);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not open this website.");
-      setStatus("Navigation failed");
+      if (!handleExpiredSession(reason)) {
+        setError(reason instanceof Error ? reason.message : "Could not open this website.");
+        setStatus("Navigation failed");
+      }
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [api, refreshFrame, sessionId]);
+  }, [api, handleExpiredSession, refreshFrame, sessionId]);
 
   const submitAddress = (event: FormEvent) => { event.preventDefault(); void navigate(address); };
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -174,7 +200,10 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
     try { await api("/v1/browser/sessions/" + encodeURIComponent(sessionId) + "/close"); } catch { /* runtime TTL is cleanup fallback */ }
     sessionStorage.removeItem("nexus.browser.session." + userId);
     setSessionId("");
+    if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+    imageUrlRef.current = "";
     setImageUrl("");
+    setError("");
     setStatus("Browser session ended");
   };
 
@@ -195,6 +224,7 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
     </div>
     <div className="nx-browser-status">{busy ? "Working…" : status}</div>
     {error && <div className="nx-browser-error">{error}</div>}
+    {!sessionId && ["Browser unavailable", "Browser session ended", "Browser session expired", "Browser connection interrupted"].includes(status) && <button className="nx-browser-restart" onClick={() => setSessionGeneration(value => value + 1)} disabled={busy}><RefreshCw size={13}/> Start a new browser session</button>}
     <div className="nx-browser-stage" ref={stageRef} tabIndex={0} aria-label="Remote browser viewport. Click to interact and type using your keyboard." onClick={handleClick} onKeyDown={handleKey} onWheel={handleWheel}>
       {imageUrl ? <img src={imageUrl} alt="Live NEXUS browser view" draggable={false}/> : <div className="nx-browser-empty"><strong>{sessionId ? "Browser is ready" : "Starting secure browser…"}</strong>{sessionId ? "Choose YouTube, Instagram, TikTok or Snapchat above, or enter a website address." : "The browser session will appear here when the runtime connects."}</div>}
     </div>
