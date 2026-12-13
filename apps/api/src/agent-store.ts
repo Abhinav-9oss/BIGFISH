@@ -119,7 +119,7 @@ export class D1AgentRepository implements AgentRepository {
       ),
       this.db.prepare(
         "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) " +
-        "SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM agents WHERE id = ? AND workspace_id = ?)",
+        "SELECT ?,?,?,?,?,? WHERE changes() = 1 AND EXISTS (SELECT 1 FROM agents WHERE id = ? AND workspace_id = ?)",
       ).bind(
         crypto.randomUUID(), input.workspaceId, input.createdBy,
         "agent.created", "agent", input.id, input.id, input.workspaceId,
