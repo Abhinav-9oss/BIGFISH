@@ -3,6 +3,7 @@ import { Cpu, LoaderCircle, Play, RefreshCw, ShieldCheck, Square } from "lucide-
 import { takeTaskClaim, releaseTaskTerminalOperation, createBrowserSessionForClaim, isCurrentTaskClaim } from "./task-claim-lifecycle.mjs";
 import { loadBrowserCheckpoint, saveBrowserCheckpoint, deleteBrowserCheckpoint } from "./browser-checkpoint.mjs";
 import { clearRuntimeCheckpoint, loadRuntimeCheckpoint, loadRuntimeSettings, markRuntimeInterrupted, saveRuntimeCheckpoint, saveRuntimeSettings } from "./runtime-persistence.mjs";
+import { registerBrowserComputeNode, sendComputeNodeAction } from "./compute-node-manager";
 
 type DeviceMode = "webgpu" | "wasm";
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
@@ -97,6 +98,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   const [status, setStatus] = useState("Browser runtime stopped");
   const [error, setError] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
+  const [computeNodeId, setComputeNodeId] = useState("");
   const [webGpuAvailable] = useState(() => typeof navigator !== "undefined" && "gpu" in navigator);
   const [autoResume, setAutoResume] = useState(false);
   const [resumeDevice, setResumeDevice] = useState<DeviceMode>("webgpu");
@@ -429,13 +431,43 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   }, []);
 
   useEffect(() => {
-    if (!ready || !running) return;
+    if (!running) return;
+    let cancelled = false;
+    let nodeId = "";
+    let timer: number | null = null;
+    setStatus("Registering this browser as a private compute node…");
+    void registerBrowserComputeNode(apiBase, token).then((registeredId) => {
+      if (cancelled) {
+        void sendComputeNodeAction(apiBase, token, registeredId, "pause").catch(() => undefined);
+        return;
+      }
+      nodeId = registeredId;
+      setComputeNodeId(registeredId);
+      setStatus("Browser compute node registered · local runtime active");
+      timer = window.setInterval(() => {
+        void sendComputeNodeAction(apiBase, token, registeredId, "heartbeat").catch(() => {
+          setError("Compute-node heartbeat failed; this node may appear offline until it reconnects.");
+        });
+      }, 45000);
+    }).catch((registrationError: unknown) => {
+      if (!cancelled) setError(registrationError instanceof Error ? registrationError.message : "Compute node registration failed.");
+    });
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearInterval(timer);
+      setComputeNodeId("");
+      if (nodeId) void sendComputeNodeAction(apiBase, token, nodeId, "pause").catch(() => undefined);
+    };
+  }, [apiBase, token, running]);
+
+  useEffect(() => {
+    if (!ready || !running || !computeNodeId) return;
     let cancelled = false;
     const poll = async () => {
       if (cancelled || !runningRef.current || pollingRef.current || claimRef.current || terminalOperationRef.current) return;
       pollingRef.current = true;
       try {
-        const data = await apiPost("/v1/agent-os/runtime/claim");
+        const data = await apiPost("/v1/agent-os/runtime/claim", { nodeId: computeNodeId });
         const claim = data.claim as BrowserClaim | null;
         if (!claim) return;
         if (cancelled || !runningRef.current || terminalOperationRef.current) {
@@ -552,7 +584,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     const timer = window.setInterval(() => { void poll(); }, 2500);
     void poll();
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [apiPost, failCurrentTask, ready, running]);
+  }, [apiPost, computeNodeId, failCurrentTask, ready, running]);
 
   useEffect(() => () => {
     runningRef.current = false;

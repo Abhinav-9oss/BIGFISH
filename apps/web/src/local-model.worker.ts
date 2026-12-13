@@ -38,11 +38,19 @@ scope.onmessage = async (event) => {
           progress: typeof info.progress === "number" ? info.progress / 100 : null,
         });
       };
-      const options = request.device === "webgpu"
-        ? { device: "webgpu" as const, dtype: "q4f16" as const, progress_callback }
-        : { dtype: "q4" as const, progress_callback };
-      generator = await pipeline("text-generation", MODEL_ID, options) as unknown as TextGenerator;
-      scope.postMessage({ type: "ready", device: request.device, modelId: MODEL_ID });
+      let actualDevice: DeviceMode = request.device;
+      try {
+        const options = request.device === "webgpu"
+          ? { device: "webgpu" as const, dtype: "q4f16" as const, progress_callback }
+          : { dtype: "q4" as const, progress_callback };
+        generator = await pipeline("text-generation", MODEL_ID, options) as unknown as TextGenerator;
+      } catch (webGpuError) {
+        if (request.device !== "webgpu") throw webGpuError;
+        scope.postMessage({ type: "progress", status: "WebGPU unavailable for this model · switching to CPU / WASM" });
+        actualDevice = "wasm";
+        generator = await pipeline("text-generation", MODEL_ID, { dtype: "q4" as const, progress_callback }) as unknown as TextGenerator;
+      }
+      scope.postMessage({ type: "ready", device: actualDevice, modelId: MODEL_ID });
     } catch (error) {
       generator = null;
       scope.postMessage({
