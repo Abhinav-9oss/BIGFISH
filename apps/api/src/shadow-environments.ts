@@ -1,4 +1,4 @@
-import { MAX_STATE_BYTES, MAX_STATE_ITEMS, isValidShadowStateKey, serializeShadowState } from "./shadow-environment-state.mjs";
+import { MAX_STATE_BYTES, MAX_STATE_ITEMS, isValidShadowStateKey, serializeShadowState } from "./shadow-environment-state.js";
 
 type JsonResponder = (body: unknown, status?: number, origin?: string | null) => Response;
 const MAX_ACTIVE_ENVIRONMENTS = 5;
