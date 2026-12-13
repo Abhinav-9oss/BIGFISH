@@ -12,7 +12,7 @@ function normalizeAddress(value: string): string | null {
   const candidate = /^https?:\/\//i.test(value.trim()) ? value.trim() : "https://" + value.trim();
   try {
     const parsed = new URL(candidate);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    if (parsed.protocol !== "https:") return null;
     if (!parsed.hostname || parsed.username || parsed.password || parsed.origin === window.location.origin) return null;
     return parsed.href;
   } catch {
@@ -35,7 +35,7 @@ export default function NexusBrowserApp() {
   const navigate = (value: string) => {
     const url = normalizeAddress(value);
     if (!url) {
-      setError("Enter a valid HTTP or HTTPS website address.");
+      setError("Enter a valid HTTPS website address.");
       return;
     }
     setError("");
