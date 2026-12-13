@@ -1,4 +1,5 @@
 import { runAgentWorker } from "./agent-worker.js";
+import { handleShadowEnvironmentRequest } from "./shadow-environments.js";
 import { handleOutboundWorkerRequest } from "./outbound-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
 import { BrowserRuntimeError, HttpBrowserRuntime } from "./browser-execution-client.js";
@@ -208,6 +209,18 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   // Service-to-service worker routes use separate shared-token and workspace-scope authentication.
   const outboundWorkerResponse = await handleOutboundWorkerRequest(request, env);
   if (outboundWorkerResponse) return outboundWorkerResponse;
+
+  if (url.pathname.startsWith("/v1/shadow/environments")) {
+    let session;
+    try { session = await requireSession(request, env); } catch {
+      return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    const shadowResponse = await handleShadowEnvironmentRequest(
+      request, env.DB, session.membership.workspace_id, session.membership.id, json, corsOrigin,
+    );
+    if (shadowResponse) return shadowResponse;
+  }
 
   if (request.method === "GET" && url.pathname === "/health") {
     try {
