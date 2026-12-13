@@ -951,7 +951,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
           path: url.pathname,
           workspaceId: session.membership.workspace_id,
           userId: session.membership.id,
-          body,
+          body: { agentId, messages, taskType },
         });
         const started = await idempotencyStore!.begin({
           id: crypto.randomUUID(),
