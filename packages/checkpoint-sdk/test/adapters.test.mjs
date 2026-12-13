@@ -30,9 +30,9 @@ test("browser and terminal checkpoint text redacts secret-like values on capture
   const browser = new BrowserCheckpointAdapter();
   const browserPayload = browser.capture({
     taskId: "task-1", title: "Search", phase: "result_ready",
-    result: "Authorization: Bearer abc123 token=topsecret",
+    result: `{"password":"hunter2"} Authorization: Bearer abc123 token=topsecret`,
   });
-  assert.doesNotMatch(JSON.stringify(browserPayload), /abc123|topsecret/);
+  assert.doesNotMatch(JSON.stringify(browserPayload), /abc123|topsecret|hunter2/);
 
   const terminal = new TerminalCheckpointAdapter();
   const terminalPayload = terminal.capture({
