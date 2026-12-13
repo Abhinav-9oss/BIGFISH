@@ -155,21 +155,28 @@ export async function createPinnedEgressProxy({
   let closing = false;
   const server = http.createServer({ maxHeaderSize: MAX_HEADER_BYTES }, async (request, response) => {
     let upstream;
+    let upstreamResponse;
     let clientClosed = request.socket.destroyed || request.aborted || response.destroyed;
+    const abortUpstream = () => {
+      // Once response headers arrive, destroying only ClientRequest is not
+      // sufficient to guarantee that the active IncomingMessage is stopped.
+      upstreamResponse?.destroy();
+      upstream?.destroy();
+    };
     // Install cancellation listeners before awaiting DNS. A completed request
     // body does not imply the client socket is still connected.
     request.socket.once("close", () => {
       clientClosed = true;
-      upstream?.destroy();
+      abortUpstream();
     });
     request.once("aborted", () => {
       clientClosed = true;
-      upstream?.destroy();
+      abortUpstream();
     });
     response.once("close", () => {
       if (!response.writableFinished) {
         clientClosed = true;
-        upstream?.destroy();
+        abortUpstream();
       }
     });
     try {
@@ -191,9 +198,14 @@ export async function createPinnedEgressProxy({
         path: target.url.pathname + target.url.search,
         headers,
         agent: false,
-      }, (upstreamResponse) => {
-        response.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
-        upstreamResponse.pipe(response);
+      }, (incomingResponse) => {
+        upstreamResponse = incomingResponse;
+        if (clientClosed || response.destroyed) {
+          incomingResponse.destroy();
+          return;
+        }
+        response.writeHead(incomingResponse.statusCode || 502, incomingResponse.headers);
+        incomingResponse.pipe(response);
       });
       upstream.setTimeout(CONNECT_TIMEOUT_MS, () => upstream.destroy(new Error("EGRESS_UPSTREAM_TIMEOUT")));
       upstream.on("error", (error) => {
