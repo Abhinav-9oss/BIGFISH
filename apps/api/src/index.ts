@@ -562,7 +562,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     const scheduleId=decodeURIComponent(scheduleActionMatch[1]);
     const status=scheduleActionMatch[2]==="pause"?"paused":"active";
     const updated=await new D1ScheduleRepository(env.DB).setStatus(
-      session.membership.workspace_id, scheduleId, status,
+      session.membership.workspace_id, scheduleId, session.membership.id, status,
     );
     if (!updated) return json({error:"SCHEDULE_NOT_FOUND"},404,corsOrigin);
     return json({id:scheduleId,status},200,corsOrigin);
