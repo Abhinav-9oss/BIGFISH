@@ -7,6 +7,7 @@ import { D1ProjectRepository } from "./d1-project-repository.js";
 import { D1TaskStore } from "./task-store.js";
 import { D1GlobalChatRepository } from "./global-chat-store.js";
 import { D1AgentOsStatusRepository } from "./agent-os-status-store.js";
+import { D1IntelligenceRequestRepository } from "./intelligence-request-store.js";
 import { D1UsageLedger } from "./usage-ledger.js";
 import { D1AgentRepository } from "./agent-store.js";
 import { D1ScheduleRepository } from "./schedule-store.js";
@@ -898,23 +899,33 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     } catch { return json({ error: "TASK_COMPLETION_FAILED" }, 503, corsOrigin); }
   }
 
-  const intelligenceRequestMatch = url.pathname.match(/^\/v1\/intelligence\/requests\/([^/]+)$/);
+  const intelligenceRequestMatch = url.pathname.match(/^\\/v1\\/intelligence\\/requests\\/([^/]+)$/);
   if (intelligenceRequestMatch && request.method === "GET") {
     let session;
     try { session = await requireSession(request, env); } catch {
       return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
     }
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
-    const taskId = decodeURIComponent(intelligenceRequestMatch[1]);
-    const task = await env.DB.prepare(
-      "SELECT id,status,result_json,last_error,created_at,updated_at FROM tasks WHERE id=? AND workspace_id=? LIMIT 1",
-    ).bind(taskId, session.membership.workspace_id).first<{id:string;status:string;result_json:string|null;last_error:string|null;created_at:string;updated_at:string}>();
-    if (!task) return json({ error: "INTELLIGENCE_REQUEST_NOT_FOUND" }, 404, corsOrigin);
-    let result: unknown = null;
-    if (task.result_json) {
-      try { result = JSON.parse(task.result_json) as unknown; } catch { result = null; }
+    let taskId: string;
+    try { taskId = decodeURIComponent(intelligenceRequestMatch[1]); } catch {
+      return json({ error: "INVALID_INTELLIGENCE_REQUEST_ID" }, 400, corsOrigin);
     }
-    return json({ requestId: task.id, status: task.status, result, errorCode: task.last_error, createdAt: task.created_at, updatedAt: task.updated_at }, 200, corsOrigin);
+    try {
+      const task = await new D1IntelligenceRequestRepository(env.DB).getForWorkspace(
+        session.membership.workspace_id, taskId,
+      );
+      if (!task) return json({ error: "INTELLIGENCE_REQUEST_NOT_FOUND" }, 404, corsOrigin);
+      let result: unknown = null;
+      if (task.resultJson) {
+        try { result = JSON.parse(task.resultJson) as unknown; } catch { result = null; }
+      }
+      return json({
+        requestId: task.id, status: task.status, result, errorCode: task.lastError,
+        createdAt: task.createdAt, updatedAt: task.updatedAt,
+      }, 200, corsOrigin);
+    } catch {
+      return json({ error: "INTELLIGENCE_REQUEST_UNAVAILABLE" }, 503, corsOrigin);
+    }
   }
 
   if (request.method === "POST" && url.pathname === "/v1/intelligence/requests") {
@@ -938,17 +949,19 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       }
       messages.push({ role: String(message.role), content: message.content });
     }
-    const instructions = messages.map((message) => message.role.toUpperCase() + ": " + message.content).join("\n\n");
+    const instructions = messages.map((message) => message.role.toUpperCase() + ": " + message.content).join("\\n\\n");
     if (instructions.length > 12000) return json({ error: "INTELLIGENCE_INPUT_TOO_LARGE" }, 413, corsOrigin);
     const id = crypto.randomUUID();
-    const taskType = ["chat","analysis","coding","agent"].includes(String(body.taskType)) ? String(body.taskType) : "chat";
+    const taskType = ["chat","analysis","coding","agent"].includes(String(body.taskType))
+      ? String(body.taskType) as "chat" | "analysis" | "coding" | "agent"
+      : "chat";
     const responseBody = { requestId: id, taskId: id, status: "queued", execution: "browser_local_runtime" };
     const idempotencyKey = request.headers.get("Idempotency-Key");
     const idempotencyStore = idempotencyKey ? new D1IdempotencyStore(env.DB) : null;
     let requestHash: string | null = null;
     let responseJson: string | null = null;
     if (idempotencyKey !== null) {
-      if (!/^[\x21-\x7E]{1,255}$/.test(idempotencyKey)) {
+      if (!/^[\\x21-\\x7E]{1,255}$/.test(idempotencyKey)) {
         return json({ error: "INVALID_IDEMPOTENCY_KEY" }, 400, corsOrigin);
       }
       try {
@@ -980,81 +993,31 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         return json({ error: "IDEMPOTENCY_UNAVAILABLE" }, 503, corsOrigin);
       }
     }
+
     try {
-      const agent = await env.DB.prepare("SELECT id FROM agents WHERE id=? AND workspace_id=? AND status='active' LIMIT 1")
-        .bind(agentId, session.membership.workspace_id).first<{id:string}>();
-      if (!agent) {
+      const created = await new D1IntelligenceRequestRepository(env.DB).createForWorkspace({
+        id,
+        workspaceId: session.membership.workspace_id,
+        agentId,
+        actorId: session.membership.id,
+        title: "Intelligence " + taskType + " request",
+        instructions,
+        taskType,
+        ...(idempotencyKey && requestHash && responseJson ? {
+          idempotency: { key: idempotencyKey, requestHash, responseJson },
+        } : {}),
+      });
+      if (created.status === "agent_not_found") {
         if (idempotencyStore && requestHash && idempotencyKey) {
           await idempotencyStore.fail(session.membership.workspace_id, idempotencyKey, requestHash).catch(() => false);
         }
         return json({ error: "ACTIVE_AGENT_NOT_FOUND" }, 404, corsOrigin);
       }
-    } catch {
-      if (idempotencyStore && requestHash && idempotencyKey) {
-        await idempotencyStore.fail(session.membership.workspace_id, idempotencyKey, requestHash).catch(() => false);
-      }
-      return json({ error: "AGENT_LOOKUP_FAILED" }, 503, corsOrigin);
-    }
-    try {
-      const eventId = crypto.randomUUID();
-      const taskEventId = crypto.randomUUID();
-      const eventPayload = JSON.stringify({ taskId: id, agentId, taskType });
-      const taskInsert = env.DB.prepare(
-        "INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority) " +
-        "SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM agents WHERE id=? AND workspace_id=? AND status='active')",
-      ).bind(id, session.membership.workspace_id, agentId, "Intelligence " + taskType + " request",
-        JSON.stringify({ instructions, taskType }), 3, agentId, session.membership.workspace_id);
-      const eventInsert = env.DB.prepare(
-        "INSERT INTO task_events (id,workspace_id,task_id,actor_id,event_type,payload_json) " +
-        "SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM tasks WHERE id=? AND workspace_id=?)",
-      ).bind(taskEventId, session.membership.workspace_id, id, session.membership.id,
-        "intelligence.request_queued", JSON.stringify({ agentId, taskType }), id, session.membership.workspace_id);
-      const outboxInsert = env.DB.prepare(
-        "INSERT INTO outbox_events (id,workspace_id,event_type,event_version,aggregate_type,aggregate_id,payload_json) " +
-        "SELECT ?,?, 'intelligence.request_queued',1,'task',?,? WHERE EXISTS (SELECT 1 FROM tasks WHERE id=? AND workspace_id=?)",
-      ).bind(eventId, session.membership.workspace_id, id, eventPayload, id, session.membership.workspace_id);
-      if (idempotencyKey && requestHash && responseJson) {
-        // Create the task, audit event and outbox event before completing the key.
-        // Every dependent write is conditional on the preceding task insert in this D1 transaction.
-        const results = await env.DB.batch([
-          env.DB.prepare(
-            "INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority) " +
-            "SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM idempotency_records WHERE workspace_id=? AND idempotency_key=? AND request_hash=? AND status='pending' AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) " +
-            "AND EXISTS (SELECT 1 FROM agents WHERE id=? AND workspace_id=? AND status='active')",
-          ).bind(id, session.membership.workspace_id, agentId, "Intelligence " + taskType + " request",
-            JSON.stringify({ instructions, taskType }), 3, session.membership.workspace_id, idempotencyKey,
-            requestHash, agentId, session.membership.workspace_id),
-          eventInsert,
-          outboxInsert,
-          env.DB.prepare(
-            "UPDATE idempotency_records SET status='completed',response_json=? WHERE workspace_id=? AND idempotency_key=? AND request_hash=? AND status='pending' " +
-            "AND EXISTS (SELECT 1 FROM tasks WHERE id=? AND workspace_id=?) " +
-            "AND EXISTS (SELECT 1 FROM task_events WHERE id=? AND workspace_id=? AND task_id=?) " +
-            "AND EXISTS (SELECT 1 FROM outbox_events WHERE id=? AND workspace_id=? AND aggregate_id=?)",
-          ).bind(responseJson, session.membership.workspace_id, idempotencyKey, requestHash,
-            id, session.membership.workspace_id, taskEventId, session.membership.workspace_id, id,
-            eventId, session.membership.workspace_id, id),
-        ]);
-        if (Number(results[0]?.meta.changes ?? 0) !== 1) {
-          await idempotencyStore!.fail(session.membership.workspace_id, idempotencyKey, requestHash).catch(() => false);
-          const stillActive = await env.DB.prepare(
-            "SELECT id FROM agents WHERE id=? AND workspace_id=? AND status='active' LIMIT 1",
-          ).bind(agentId, session.membership.workspace_id).first<{id:string}>();
-          return stillActive
-            ? json({ error: "IDEMPOTENCY_RECORD_EXPIRED" }, 409, corsOrigin)
-            : json({ error: "ACTIVE_AGENT_NOT_FOUND" }, 404, corsOrigin);
+      if (created.status === "idempotency_record_unavailable") {
+        if (idempotencyStore && requestHash && idempotencyKey) {
+          await idempotencyStore.fail(session.membership.workspace_id, idempotencyKey, requestHash).catch(() => false);
         }
-        if (results.some((result) => Number(result.meta.changes ?? 0) !== 1)) {
-          throw new Error("OUTBOX_TRANSACTION_INCOMPLETE");
-        }
-      } else {
-        const results = await env.DB.batch([taskInsert, eventInsert, outboxInsert]);
-        if (Number(results[0]?.meta.changes ?? 0) !== 1) {
-          return json({ error: "ACTIVE_AGENT_NOT_FOUND" }, 404, corsOrigin);
-        }
-        if (results.some((result) => Number(result.meta.changes ?? 0) !== 1)) {
-          throw new Error("OUTBOX_TRANSACTION_INCOMPLETE");
-        }
+        return json({ error: "IDEMPOTENCY_RECORD_EXPIRED" }, 409, corsOrigin);
       }
       return json(responseBody, 202, corsOrigin);
     } catch {
@@ -1064,9 +1027,6 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       return json({ error: "INTELLIGENCE_REQUEST_QUEUE_FAILED" }, 503, corsOrigin);
     }
   }
-
-
-
 
   const browserSessionMatch = url.pathname.match(/^\/v1\/browser\/sessions(?:\/([^/]+)\/(navigate|inspect|screenshot|close|follow-link|search))?$/);
   if (browserSessionMatch) {
