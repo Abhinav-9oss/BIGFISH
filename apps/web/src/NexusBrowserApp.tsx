@@ -74,6 +74,7 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
     let cancelled = false;
     const key = "nexus.browser.session." + userId;
     const start = async () => {
+      pollFailuresRef.current = 0;
       setError("");
       setSessionId("");
       if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
