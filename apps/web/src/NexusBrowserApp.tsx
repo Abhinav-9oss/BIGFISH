@@ -26,10 +26,10 @@ function normalizeAddress(value: string): string | null {
  * Sites that prohibit framing must be opened in the user's normal browser tab.
  */
 export default function NexusBrowserApp() {
-  const [address, setAddress] = useState("https://www.google.com/");
-  const [activeUrl, setActiveUrl] = useState("https://www.google.com/");
+  const [address, setAddress] = useState("");
+  const [activeUrl, setActiveUrl] = useState("about:blank");
   const [frameKey, setFrameKey] = useState(0);
-  const [status, setStatus] = useState("Local browser · no remote runtime");
+  const [status, setStatus] = useState("Ready · choose a website");
   const [error, setError] = useState("");
 
   const navigate = (value: string) => {
@@ -52,7 +52,7 @@ export default function NexusBrowserApp() {
 
   const openExternal = () => {
     // This runs only from a user click; no automatic popups are created.
-    window.open(activeUrl, "_blank", "noopener,noreferrer");
+    if (activeUrl !== "about:blank") window.open(activeUrl, "_blank", "noopener,noreferrer");
   };
 
   return <div className="nx-browser">
@@ -62,7 +62,7 @@ export default function NexusBrowserApp() {
         <button type="submit"><Globe2 size={14}/> Go</button>
       </form>
       <button title="Reload website" onClick={() => { setFrameKey(current => current + 1); setStatus("Reloading website…"); }}><RefreshCw size={14}/></button>
-      <button title="Open in normal browser tab" onClick={openExternal}><ExternalLink size={14}/> Open tab</button>
+      <button title="Open in normal browser tab" onClick={openExternal} disabled={activeUrl === "about:blank"}><ExternalLink size={14}/> Open tab</button>
     </div>
     <div className="nx-browser-launchers">
       {QUICK_APPS.map(item => { const Icon = item.icon; return <button key={item.id} onClick={() => navigate(item.url)}><Icon size={15}/><strong>{item.title}</strong></button>; })}
@@ -84,7 +84,7 @@ export default function NexusBrowserApp() {
     </div>
     <div className="nx-browser-session-actions">
       <small><Globe2 size={12}/> Runs directly in your browser · no cloud computer · no paid browser service</small>
-      <button onClick={openExternal}><ExternalLink size={13}/> Open in browser tab</button>
+      <button onClick={openExternal} disabled={activeUrl === "about:blank"}><ExternalLink size={13}/> Open in browser tab</button>
     </div>
     <p className="nx-hint">Some websites block embedded views or third-party cookies. If the page is blank or sign-in does not work, use “Open tab”. NEXUS does not bypass website restrictions.</p>
   </div>;
