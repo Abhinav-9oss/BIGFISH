@@ -37,28 +37,12 @@ services:
     expose:
       - "8788"
 
-  browser-runtime:
-    build: ./apps/browser-runtime
-    restart: unless-stopped
-    environment:
-      PORT: "8790"
-      BROWSER_RUNTIME_TOKEN: ${BROWSER_RUNTIME_TOKEN:?Set BROWSER_RUNTIME_TOKEN in .env}
-      BROWSER_PROVIDER: ${BROWSER_PROVIDER:-local}
-      BROWSER_RUNTIME_CDP_URL: ${BROWSER_RUNTIME_CDP_URL:-}
-      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
-      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
-      BROWSER_RUNTIME_CLOUDFLARE_KEEP_ALIVE_MS: ${BROWSER_RUNTIME_CLOUDFLARE_KEEP_ALIVE_MS:-600000}
-      BROWSER_MAX_SESSIONS: ${BROWSER_MAX_SESSIONS:-2}
-    expose:
-      - "8790"
-
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
     command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in .env}
     depends_on:
       - runtime
-      - browser-runtime
 
 volumes:
   ollama_data:
