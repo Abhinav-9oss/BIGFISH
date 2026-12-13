@@ -95,10 +95,11 @@ test("accepts the documented 20-minute keep-alive maximum", async () => {
   const maxEnv = { ...env, BROWSER_RUNTIME_CLOUDFLARE_KEEP_ALIVE_MS: "1200000" };
   const chromium = { connectOverCDP: async () => fakeBrowser() };
   const fetchImpl = async (url, options) => {
-    assert.match(url, /keep_alive=1200000/);
-    return options.method === "POST"
-      ? response({ sessionId, webSocketDebuggerUrl: websocketUrl })
-      : response({ status: "closed" });
+    if (options.method === "POST") {
+      assert.match(url, /keep_alive=1200000/);
+      return response({ sessionId, webSocketDebuggerUrl: websocketUrl });
+    }
+    return response({ status: "closed" });
   };
   const connected = await connectCloudflareBrowserRun({ chromium, env: maxEnv, fetchImpl });
   await connected.close();
