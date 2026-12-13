@@ -341,7 +341,9 @@ export interface CreatedSchedule {
 
 export type ScheduleCreationResult =
   | { status: "created"; schedule: CreatedSchedule }
-  | { status: "active_agent_not_found" | "scheduling_not_allowed" | "agent_changed" };
+  | { status: "active_agent_not_found" }
+  | { status: "scheduling_not_allowed" }
+  | { status: "agent_changed" };
 
 /** Workspace-scoped recurring schedule management. */
 export interface ScheduleRepository {
