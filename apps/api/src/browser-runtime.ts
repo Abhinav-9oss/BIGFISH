@@ -1,3 +1,4 @@
+import { hasNodeCapacity, selectComputeNode, type ComputeNode } from "@bigfish/contracts";
 import { D1TaskStore, type ClaimedTask } from "./task-store.js";
 
 export interface BrowserAgentContext {
@@ -42,10 +43,51 @@ export async function claimBrowserTask(
   db: D1Database,
   workspaceId: string,
   userId: string,
+  nodeId: string,
 ): Promise<BrowserTaskClaim | null> {
+  const rows = await db.prepare(
+    "SELECT id,owner_id,node_type,status,capabilities_json,volunteer_consent,sandbox_verified,last_seen_at FROM compute_nodes WHERE workspace_id=? AND status='online' AND last_seen_at>datetime('now','-120 seconds') LIMIT 50",
+  ).bind(workspaceId).all<{
+    id:string;owner_id:string;node_type:string;status:string;capabilities_json:string;
+    volunteer_consent:number;sandbox_verified:number;last_seen_at:string;
+  }>();
+  const nodes: ComputeNode[] = (rows.results ?? []).flatMap((row) => {
+    try {
+      const raw = JSON.parse(row.capabilities_json) as Record<string, unknown>;
+      const taskClasses = Array.isArray(raw.taskClasses)
+        ? raw.taskClasses.filter((value): value is "private_local" | "volunteer_safe" | "public_batch" =>
+            value === "private_local" || value === "volunteer_safe" || value === "public_batch")
+        : [];
+      const modelIds = Array.isArray(raw.modelIds) ? raw.modelIds.filter((value): value is string => typeof value === "string") : [];
+      const type = row.node_type === "browser" || row.node_type === "native" || row.node_type === "volunteer" ? row.node_type : null;
+      if (!type) return [];
+      return [{
+        id: row.id, ownerId: row.owner_id, workspaceId, type, state: "online",
+        lastSeenAt: row.last_seen_at,
+        capabilities: {
+          taskClasses, modelIds, webgpu: raw.webgpu === true, wasm: raw.wasm === true,
+          memoryMb: typeof raw.memoryMb === "number" ? raw.memoryMb : 0,
+          concurrency: typeof raw.concurrency === "number" ? raw.concurrency : 1,
+          ...(typeof raw.sandboxVersion === "string" ? { sandboxVersion: raw.sandboxVersion } : {}),
+        },
+        volunteerConsent: row.volunteer_consent === 1,
+        sandboxVerified: row.sandbox_verified === 1,
+      }];
+    } catch { return []; }
+  });
+  const selected = selectComputeNode(nodes, {
+    taskClass: "private_local",
+    ownerId: userId,
+    modelId: "onnx-community/Qwen3-0.6B-ONNX",
+  });
+  if (!selected || selected.id !== nodeId || selected.type !== "browser") return null;
+  const active = await db.prepare(
+    "SELECT COUNT(*) AS total FROM tasks WHERE workspace_id=? AND status='running' AND worker_id LIKE ? AND locked_until>datetime('now')",
+  ).bind(workspaceId,"browser:" + nodeId.slice(0,48) + ":%").first<{total:number}>();
+  if (!hasNodeCapacity(selected, Number(active?.total ?? 0))) return null;
   const store = new D1TaskStore(db);
-  // A unique worker identity per claim prevents two tabs from sharing a lease.
-  const task = await store.claimNext(workspaceId, "browser:" + userId.slice(0, 24), 300);
+  // A unique worker identity per enrolled node prevents tabs from sharing a lease.
+  const task = await store.claimNext(workspaceId, "browser:" + nodeId.slice(0, 48), 300, selected.capabilities.concurrency);
   if (!task) return null;
   if (!task.agent_id) {
     await store.fail(task, "AGENT_REQUIRED");

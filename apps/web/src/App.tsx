@@ -5,7 +5,7 @@ import {AIStudioPage} from "./AIStudioPage";
 import {AgentOSPage} from "./AgentOSPage";
 import {GlobalChatPage} from "./GlobalChatPage";
 
-const API_BASE=((import.meta.env.VITE_API_BASE_URL as string|undefined)||"http://127.0.0.1:8787").replace(/\/$/,"");
+const API_BASE=((import.meta.env.VITE_API_BASE_URL as string|undefined)||"https://bigfish-api.qurix-ai.workers.dev").replace(/\/$/,"");
 const AUTHCORE_URL="https://authcore.qurix-ai.workers.dev/";
 const nav=[["WORKSPACE",[["Overview",LayoutDashboard],["Projects",LayoutDashboard],["Global Chat",MessageCircle],["AI Studio",BrainCircuit]]],["AGENT OPERATIONS",[["Agent OS",Bot],["Agents",Bot],["Tasks",Workflow],["Schedules",Clock3]]],["INTELLIGENCE",[["Memory",Database],["Models",Cpu]]],["SYSTEM",[["Connections",Network],["Security",ShieldCheck],["Settings",Settings2]]]] as const;
 type User={id:string;email:string;displayName:string|null};
