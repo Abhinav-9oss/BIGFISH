@@ -138,12 +138,15 @@ test("publishes only with the active outbox claim token", async () => {
   const fake = fakeD1({ runChanges: 0 });
   assert.equal(await new D1OutboxStore(fake.db).markPublished("event-1", "stale-token"), false);
   assert.match(fake.prepared[0].sql, /claim_token=\?/);
+  assert.ok(fake.prepared[0].sql.includes("claimed_until>datetime('now')"));
 });
 
 test("schedules retries and dead-letters after the configured attempt ceiling", async () => {
   const retryFake = fakeD1({ firstRow: { attempt_count: 1 }, runChanges: 1 });
   assert.equal(await new D1OutboxStore(retryFake.db).retry("event-1", "token", "network timeout", 30, 5), "retry_scheduled");
+  assert.ok(retryFake.prepared[0].sql.includes("claimed_until>datetime('now')"));
   assert.match(retryFake.prepared[1].sql, /next_attempt_at=CASE/);
+  assert.ok(retryFake.prepared[1].sql.includes("claimed_until>datetime('now')"));
   assert.equal(retryFake.prepared[1].values[3], "network_timeout");
 
   const deadFake = fakeD1({ firstRow: { attempt_count: 5 }, runChanges: 1 });

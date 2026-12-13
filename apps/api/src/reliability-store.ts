@@ -74,6 +74,7 @@ export class D1IdempotencyStore implements IdempotencyStore {
   }
 
   async fail(workspaceId: string, key: string, requestHash: string): Promise<boolean> {
+    if (!/^[a-f0-9]{64}$/i.test(requestHash)) throw new Error("INVALID_IDEMPOTENCY_REQUEST");
     const result = await this.db.prepare(
       "UPDATE idempotency_records SET status='failed',response_json=NULL " +
       "WHERE workspace_id=? AND idempotency_key=? AND request_hash=? AND status='pending' " +
@@ -144,7 +145,7 @@ export class D1OutboxStore implements OutboxStore {
   async markPublished(eventId: string, claimToken: string): Promise<boolean> {
     const result = await this.db.prepare(
       "UPDATE outbox_events SET published_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),claim_token=NULL,claimed_until=NULL,last_error_code=NULL " +
-      "WHERE id=? AND claim_token=? AND published_at IS NULL AND dead_lettered_at IS NULL",
+      "WHERE id=? AND claim_token=? AND published_at IS NULL AND dead_lettered_at IS NULL AND claimed_until>datetime('now')",
     ).bind(eventId, claimToken).run();
     return Number(result.meta.changes ?? 0) === 1;
   }
@@ -161,7 +162,7 @@ export class D1OutboxStore implements OutboxStore {
       throw new Error("INVALID_OUTBOX_RETRY_POLICY");
     }
     const row = await this.db.prepare(
-      "SELECT attempt_count FROM outbox_events WHERE id=? AND claim_token=? AND published_at IS NULL AND dead_lettered_at IS NULL",
+      "SELECT attempt_count FROM outbox_events WHERE id=? AND claim_token=? AND published_at IS NULL AND dead_lettered_at IS NULL AND claimed_until>datetime('now')",
     ).bind(eventId, claimToken).first<{ attempt_count: number }>();
     if (!row) return "lease_lost";
     const dead = row.attempt_count >= maxAttempts;
@@ -170,7 +171,7 @@ export class D1OutboxStore implements OutboxStore {
       "UPDATE outbox_events SET dead_lettered_at=CASE WHEN ?=1 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE NULL END," +
       "next_attempt_at=CASE WHEN ?=1 THEN NULL ELSE datetime('now','+' || ? || ' seconds') END," +
       "last_error_code=?,claim_token=NULL,claimed_until=NULL " +
-      "WHERE id=? AND claim_token=? AND published_at IS NULL AND dead_lettered_at IS NULL",
+      "WHERE id=? AND claim_token=? AND published_at IS NULL AND dead_lettered_at IS NULL AND claimed_until>datetime('now')",
     ).bind(dead ? 1 : 0, dead ? 1 : 0, delaySeconds, safeCode, eventId, claimToken).run();
     if (Number(result.meta.changes ?? 0) !== 1) return "lease_lost";
     return dead ? "dead_lettered" : "retry_scheduled";
