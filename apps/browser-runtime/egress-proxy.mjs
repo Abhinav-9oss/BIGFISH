@@ -228,10 +228,23 @@ export async function createPinnedEgressProxy({
     });
     try {
       const target = parseConnectTarget(request.url || "");
-      const pinned = await resolvePinnedAddress(target.host, { resolver, allowLoopbackForTests });
-      // DNS can outlive the requesting socket or proxy. Never open a late
-      // upstream connection after either side has begun closing.
+      // Race DNS against socket closure. Merely checking the socket after DNS
+      // prevents late connections, but leaves the CONNECT handler pending for
+      // an arbitrarily slow resolver and can stall proxy shutdown.
       if (closing || clientClosed || clientSocket.destroyed) return;
+      const resolution = resolvePinnedAddress(target.host, { resolver, allowLoopbackForTests })
+        .then((address) => ({ kind: "resolved", address }), (error) => ({ kind: "error", error }));
+      const disconnected = new Promise((resolve) => {
+        if (clientClosed || clientSocket.destroyed) {
+          resolve({ kind: "disconnected" });
+        } else {
+          clientSocket.once("close", () => resolve({ kind: "disconnected" }));
+        }
+      });
+      const outcome = await Promise.race([resolution, disconnected]);
+      if (outcome.kind === "disconnected" || closing || clientClosed || clientSocket.destroyed) return;
+      if (outcome.kind === "error") throw outcome.error;
+      const pinned = outcome.address;
       upstream = connect({
         host: pinned.address,
         family: pinned.family,
