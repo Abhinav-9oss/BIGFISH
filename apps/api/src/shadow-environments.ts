@@ -66,7 +66,7 @@ export async function handleShadowEnvironmentRequest(request:Request,db:D1Databa
    return respond({saved:true,replayed:false,id,sequence,manifest:manifest(saved)},201,origin);
   }catch{
    try{
-    const replay=await db.prepare("SELECT id,adapter_type,adapter_version,task_id,step_id,payload_sha256,sequence,created_at FROM universal_checkpoints WHERE environment_id=? AND idempotency_key=? LIMIT 1").bind(environmentId,body.idempotencyKey).first<{id:string;adapter_type:string;adapter_version:string;task_id:string|null;step_id:string|null;payload_sha256:string;sequence:number;created_at:string}>();
+    const replay=await db.prepare("SELECT id,adapter_type,adapter_version,task_id,step_id,payload_sha256,compatibility_json,sequence,created_at FROM universal_checkpoints WHERE environment_id=? AND idempotency_key=? LIMIT 1").bind(environmentId,body.idempotencyKey).first<{id:string;adapter_type:string;adapter_version:string;task_id:string|null;step_id:string|null;payload_sha256:string;compatibility_json:string;sequence:number;created_at:string}>();
     if(replay){
      const sameRequest=replay.payload_sha256===digest&&replay.adapter_type===body.adapterType&&replay.adapter_version===body.adapterVersion&&replay.task_id===taskId&&replay.step_id===stepId&&replay.compatibility_json===JSON.stringify(compatibility);
      if(!sameRequest)return respond({error:"IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST"},409,origin);
