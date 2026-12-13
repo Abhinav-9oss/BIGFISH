@@ -3,6 +3,7 @@ import { handleOutboundWorkerRequest } from "./outbound-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
 import { BrowserRuntimeError, HttpBrowserRuntime } from "./browser-execution-client.js";
 import { D1WorkspaceRepository } from "./d1-workspace-repository.js";
+import { D1GlobalChatRepository } from "./global-chat-store.js";
 import { D1UsageLedger } from "./usage-ledger.js";
 import { D1MemoryRepository } from "./d1-memory-repository.js";
 import { D1ScheduleRepository } from "./schedule-store.js";
@@ -764,17 +765,25 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     let session;
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
-    const after = url.searchParams.get("after");
+    const afterValue = url.searchParams.get("after");
+    const after = afterValue ? afterValue : null;
     const afterId = url.searchParams.get("afterId") ?? "";
-    const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit")) || 50));
+    const requestedLimit = Number(url.searchParams.get("limit"));
+    const limit = Number.isFinite(requestedLimit) && requestedLimit > 0
+      ? Math.min(50, Math.max(1, Math.trunc(requestedLimit)))
+      : 50;
+    if ((after !== null && (!Number.isFinite(Date.parse(after)) || after.length > 40)) || afterId.length > 80) {
+      return json({ error: "INVALID_CHAT_CURSOR" }, 400, corsOrigin);
+    }
     try {
-      const rows = after
-        ? await env.DB.prepare("SELECT id,user_id,display_name,body,created_at FROM global_chat_messages WHERE created_at > ? OR (created_at = ? AND id > ?) ORDER BY created_at ASC,id ASC LIMIT ?")
-          .bind(after, after, afterId, limit).all<ChatMessageRow>()
-        : await env.DB.prepare("SELECT id,user_id,display_name,body,created_at FROM global_chat_messages ORDER BY created_at DESC,id DESC LIMIT ?")
-          .bind(limit).all<ChatMessageRow>();
-      const messages = after ? (rows.results ?? []) : (rows.results ?? []).reverse();
-      return json({ messages }, 200, corsOrigin);
+      const messages = await new D1GlobalChatRepository(env.DB).listMessages({ after, afterId, limit });
+      return json({ messages: messages.map((message) => ({
+        id: message.id,
+        user_id: message.userId,
+        display_name: message.displayName,
+        body: message.body,
+        created_at: message.createdAt,
+      })) }, 200, corsOrigin);
     } catch {
       return json({ error: "GLOBAL_CHAT_UNAVAILABLE" }, 503, corsOrigin);
     }
@@ -789,21 +798,22 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     const messageBody = typeof body.body === "string" ? body.body.trim() : "";
     if (!messageBody || messageBody.length > 1000) return json({ error: "INVALID_CHAT_MESSAGE" }, 400, corsOrigin);
     try {
-      const recent = await env.DB.prepare(
-        "SELECT COUNT(*) AS total FROM global_chat_messages WHERE user_id = ? AND datetime(created_at) >= datetime('now','-1 minute')"
-      ).bind(session.membership.id).first<{ total: number }>();
-      if (Number(recent?.total ?? 0) >= 8) return json({ error: "CHAT_RATE_LIMITED" }, 429, corsOrigin);
-      const daily = await env.DB.prepare(
-        "SELECT COUNT(*) AS total FROM global_chat_messages WHERE user_id = ? AND date(created_at) = date('now')"
-      ).bind(session.membership.id).first<{ total: number }>();
-      if (Number(daily?.total ?? 0) >= 100) return json({ error: "CHAT_DAILY_LIMIT" }, 429, corsOrigin);
-      const id = crypto.randomUUID();
       const displayName = (session.membership.display_name || "BIGFISH member").trim().slice(0, 60) || "BIGFISH member";
-      await env.DB.prepare("INSERT INTO global_chat_messages (id,user_id,display_name,body) VALUES (?,?,?,?)")
-        .bind(id, session.membership.id, displayName, messageBody).run();
-      const message = await env.DB.prepare("SELECT id,user_id,display_name,body,created_at FROM global_chat_messages WHERE id = ?")
-        .bind(id).first<ChatMessageRow>();
-      if (!message) return json({ error: "MESSAGE_SAVE_FAILED" }, 503, corsOrigin);
+      const result = await new D1GlobalChatRepository(env.DB).createMessage({
+        id: crypto.randomUUID(),
+        userId: session.membership.id,
+        displayName,
+        body: messageBody,
+      });
+      if (result.status === "rate_limited") return json({ error: "CHAT_RATE_LIMITED" }, 429, corsOrigin);
+      if (result.status === "daily_limit") return json({ error: "CHAT_DAILY_LIMIT" }, 429, corsOrigin);
+      const message = {
+        id: result.message.id,
+        user_id: result.message.userId,
+        display_name: result.message.displayName,
+        body: result.message.body,
+        created_at: result.message.createdAt,
+      };
       return json({ message }, 201, corsOrigin);
     } catch {
       return json({ error: "MESSAGE_SAVE_FAILED" }, 503, corsOrigin);
@@ -815,25 +825,27 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     let session;
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
-    const messageId = decodeURIComponent(chatReportMatch[1]);
+    let messageId: string;
+    try { messageId = decodeURIComponent(chatReportMatch[1]); } catch { return json({ error: "INVALID_MESSAGE_ID" }, 400, corsOrigin); }
     let body: { reason?: unknown };
     try { body = await request.json() as typeof body; } catch { return json({ error: "INVALID_JSON" }, 400, corsOrigin); }
-    const reason = ["spam","harassment","unsafe","other"].includes(String(body.reason)) ? String(body.reason) : "other";
+    const reason = ["spam", "harassment", "unsafe", "other"].includes(String(body.reason))
+      ? String(body.reason) as "spam" | "harassment" | "unsafe" | "other"
+      : "other";
     try {
-      const message = await env.DB.prepare("SELECT id,user_id FROM global_chat_messages WHERE id = ?").bind(messageId).first<{id:string;user_id:string}>();
-      if (!message) return json({ error: "MESSAGE_NOT_FOUND" }, 404, corsOrigin);
-      if (message.user_id === session.membership.id) return json({ error: "CANNOT_REPORT_OWN_MESSAGE" }, 400, corsOrigin);
-      await env.DB.prepare("INSERT INTO global_chat_reports (id,message_id,reporter_id,reason) VALUES (?,?,?,?)")
-        .bind(crypto.randomUUID(), messageId, session.membership.id, reason).run();
+      const result = await new D1GlobalChatRepository(env.DB).reportMessage(
+        messageId, session.membership.id, reason,
+      );
+      if (result === "not_found") return json({ error: "MESSAGE_NOT_FOUND" }, 404, corsOrigin);
+      if (result === "own_message") return json({ error: "CANNOT_REPORT_OWN_MESSAGE" }, 400, corsOrigin);
+      if (result === "already_reported") return json({ error: "ALREADY_REPORTED" }, 409, corsOrigin);
       return json({ reported: true }, 201, corsOrigin);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : "";
-      if (detail.includes("UNIQUE")) return json({ error: "ALREADY_REPORTED" }, 409, corsOrigin);
+    } catch {
       return json({ error: "REPORT_SUBMISSION_FAILED" }, 503, corsOrigin);
     }
   }
 
-  if (url.pathname === "/v1/compute/nodes" && request.method === "GET") {
+    if (url.pathname === "/v1/compute/nodes" && request.method === "GET") {
     let session;
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
