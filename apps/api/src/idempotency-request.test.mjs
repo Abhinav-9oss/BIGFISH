@@ -10,7 +10,7 @@ test("canonical JSON sorts object keys recursively while preserving array order"
 test("canonical JSON rejects non-JSON values and excessive nesting", () => {
   assert.throws(() => canonicalJson({ value: Number.NaN }), /IDEMPOTENCY_BODY_INVALID/);
   assert.throws(() => canonicalJson({ value: undefined }), /IDEMPOTENCY_BODY_INVALID/);
-  let nested: unknown = {};
+  let nested = {};
   for (let i = 0; i < 22; i += 1) nested = { child: nested };
   assert.throws(() => canonicalJson(nested), /IDEMPOTENCY_BODY_TOO_COMPLEX/);
 });
