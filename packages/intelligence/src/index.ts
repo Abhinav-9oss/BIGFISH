@@ -1,4 +1,4 @@
-import type { IntelligenceMessage, IntelligenceRequest, ProviderCapabilities } from "@bigfish/contracts";
+import type { IntelligenceMessage, IntelligenceRequest, ProviderCapabilities, UsageLedger as SharedUsageLedger } from "@bigfish/contracts";
 
 export type ProviderKind = "local" | "managed" | "external";
 export type ProviderHealth = "ready" | "degraded" | "offline";
@@ -164,12 +164,7 @@ export function mayUseForTraining(record: MemoryRecord, explicitConsent: boolean
 export interface ProviderRegistry {
   list(): Promise<ModelDescriptor[]>;
 }
-export interface UsageLedger {
-  getWorkspaceUsage(workspaceId: string): Promise<{ spendTodayUsd: number }>;
-  reserve(workspaceId: string, reservationId: string, maximumCostUsd: number): Promise<boolean>;
-  settle(workspaceId: string, reservationId: string, model: ModelDescriptor, inputTokens: number, outputTokens: number, actualCostUsd: number): Promise<void>;
-  release(workspaceId: string, reservationId: string): Promise<void>;
-}
+export type UsageLedger = SharedUsageLedger;
 
 export * from "./adapters.js";
 export * from "./orchestrator.js";
