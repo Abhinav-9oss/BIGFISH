@@ -50,6 +50,11 @@ Implemented in this milestone:
 - DOM/visible-text understanding.
 - Viewport screenshots.
 - Bounded visual layout maps for visible headings, links, controls, and images, including coordinates and computed-style hints.
+- Local task checkpoints in browser IndexedDB, bounded to 64 KiB and 24 hours, with last-URL restoration after a local runtime restart.
+
+### Local checkpoint privacy
+
+Checkpoints are stored in the current browser profile's IndexedDB. They include a bounded recent conversation, which can contain task instructions and text returned by websites, plus the last visited URL and browser-step count. They do not include cookies, form field values, or the remote browser's persistent storage. The checkpoint is not encrypted by the application and is not synchronized to BIGFISH servers or other devices. Do not use recovery on pages containing sensitive information; checkpoints are removed after task completion and rejected after 24 hours.
 - Bounded local Qwen3 agent tool loop with navigation, inspection, visible-link following, GET-only search and session cleanup.
 - Workspace/user session ownership and expiry.
 - SSRF-focused request checks and automated regression tests.
@@ -59,7 +64,7 @@ Not implemented yet:
 - Safe click/type/fill actions and confirmation policy for consequential actions.
 - Pixel-level screenshot interpretation and visual grounding that maps screenshot coordinates to browser elements.
 - Live-verified CDP provider behavior and capability fallback across providers.
-- Durable checkpoints, crash recovery and long-running task orchestration.
+- Cross-device/cloud-durable checkpoints, persistent browser storage and long-running task orchestration.
 - Production runtime hosting, secrets, tunnel routing and end-to-end live verification.
 
-The provider abstraction and Cloudflare Browser Run CDP adapter are implemented but not activated or live-tested. These remaining items are explicit follow-up milestones; this runtime must not be described as a complete TinyFish-equivalent agent until they are built and verified.
+The provider abstraction and Cloudflare Browser Run CDP adapter are implemented but not activated or live-tested. Local checkpoint recovery is implemented, but it is device/browser-profile scoped rather than cloud-synced. Cross-device recovery remains a follow-up. This runtime must not be described as a complete TinyFish-equivalent agent until all remaining capabilities are built and verified.
