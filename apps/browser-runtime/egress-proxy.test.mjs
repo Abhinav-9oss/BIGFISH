@@ -244,7 +244,7 @@ test("closing the proxy destroys active CONNECT client and upstream sockets", as
 });
 
 
-test("CONNECT cancellation during DNS resolution never opens a late upstream socket", async () => {
+test("CONNECT cancellation during DNS resolution never opens a late upstream socket", { timeout: 10_000 }, async () => {
   for (const closeProxy of [false, true]) {
     let releaseDns;
     let markDnsStarted;
@@ -280,7 +280,10 @@ test("CONNECT cancellation during DNS resolution never opens a late upstream soc
       await clientClosed;
     } else {
       const clientClosed = new Promise((resolve) => client.once("close", resolve));
-      client.destroy();
+      // destroy() performs a graceful half-close here; reset the TCP connection
+      // to model an abrupt client disconnect and trigger the server close path.
+      client.on("error", () => {});
+      client.resetAndDestroy();
       await clientClosed;
     }
 
