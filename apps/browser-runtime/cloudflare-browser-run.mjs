@@ -114,7 +114,23 @@ export async function connectCloudflareBrowserRun({
     throw new Error("Cloudflare Browser Run could not create a browser session.");
   }
 
-  const { sessionId, websocketUrl } = validateSessionResponse(payload, accountId);
+  const candidate = payload?.result && typeof payload.result === "object" ? payload.result : payload;
+  const candidateSessionId = candidate?.sessionId;
+  if (typeof candidateSessionId !== "string" || !/^[a-f0-9-]{36}$/i.test(candidateSessionId)) {
+    throw new Error("Cloudflare Browser Run returned an invalid session response.");
+  }
+
+  let session;
+  try {
+    session = validateSessionResponse(payload, accountId);
+  } catch (error) {
+    await providerRequest(fetchImpl, `${API_ORIGIN}${sessionPath(accountId, candidateSessionId)}`, {
+      method: "DELETE",
+      headers,
+    }).catch(() => {});
+    throw error;
+  }
+  const { sessionId, websocketUrl } = session;
   let browser;
   try {
     browser = await chromium.connectOverCDP(websocketUrl, {
