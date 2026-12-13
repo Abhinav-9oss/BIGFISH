@@ -110,7 +110,7 @@ export class AuthCoreJwtIdentityProvider implements IdentityProvider {
       let jwk = keys.find((key) => isSigningKey(key, header.kid!));
       if (!jwk) {
         keys = await this.loadJwks(true);
-        jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
+        jwk = keys.find((key) => isSigningKey(key, header.kid!));
       }
       if (!jwk) return rejected("signing_key_not_found");
 
