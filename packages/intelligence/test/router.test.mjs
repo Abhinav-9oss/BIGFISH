@@ -321,3 +321,13 @@ test("routing fails closed when budget configuration is invalid", () => {
   assert.equal(invalidSpend.status, "unavailable");
   if (invalidSpend.status === "unavailable") assert.equal(invalidSpend.code, "DAILY_BUDGET_EXCEEDED");
 });
+
+
+test("routing marks an affordable secondary model as a fallback when the preferred model is excluded", () => {
+  const decision = selectModelRoute(request, [
+    model("unknown-primary", "local", { inputUsdPerMillionTokens: undefined, priority: 1 }),
+    model("priced-backup", "managed", { priority: 2 })
+  ], policy, usage);
+  assert.equal(decision.status, "selected");
+  if (decision.status === "selected") assert.equal(decision.fallbackUsed, true);
+});
