@@ -75,7 +75,7 @@ export class D1IdempotencyStore implements IdempotencyStore {
     ).bind(input.workspaceId, input.key).first<IdempotencyRow>();
     if (!row) throw new Error("IDEMPOTENCY_RECORD_UNAVAILABLE");
     if (row.request_hash.toLowerCase() !== input.requestHash.toLowerCase()) return { status: "key_conflict" };
-    if (row.status === "completed" && row.response_json !== null && isJson(row.response_json)) {
+    if (row.status === "completed" && row.response_json !== null && isSafeJson(row.response_json)) {
       return { status: "replay", responseJson: row.response_json };
     }
     if (row.status === "pending") return { status: "in_progress" };
