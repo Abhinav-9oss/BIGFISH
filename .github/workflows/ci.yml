@@ -24,6 +24,42 @@ jobs:
         timeout-minutes: 15
       - name: Test outbound worker API with local D1
         run: node apps/api/test/outbound-worker.integration.mjs
+      - name: Run standalone NEXUS browser tests
+        run: npx playwright test -c apps/web/playwright.config.mjs
+      - name: Wait for the NEXUS branch preview and isolated executor policy
+        if: github.event_name == 'pull_request'
+        run: |
+          branch_slug="$(printf '%s' "$GITHUB_HEAD_REF" | tr '[:upper:]' '[:lower:]' | tr '/' '-' | cut -c1-28)"
+          branch_slug="${branch_slug%-}"
+          preview="https://${branch_slug}.bigfish-web.pages.dev"
+          echo "NEXUS_PREVIEW_URL=$preview" >> "$GITHUB_ENV"
+          ready=0
+          for attempt in $(seq 1 120); do
+            status=$(curl --silent --show-error --location --max-time 15 --dump-header /tmp/nexus-preview-headers.txt --output /tmp/nexus-preview-executor.html --write-out "%{http_code}" "$preview/nexus-executor.html" || true)
+            page_status=$(curl --silent --show-error --location --max-time 15 --dump-header /tmp/nexus-preview-page-headers.txt --output /dev/null --write-out "%{http_code}" "$preview/nexus.html" || true)
+            if [ "$status" = "200" ] \
+              && [ "$page_status" = "200" ] \
+              && grep -q "NEXUS_PHASE2_EXECUTOR_REVISION_NESTED_WORKER_GUARD_20261212" /tmp/nexus-preview-executor.html \
+              && grep -Fqi "sandbox allow-scripts" /tmp/nexus-preview-headers.txt \
+              && grep -Fqi "connect-src 'none'" /tmp/nexus-preview-headers.txt \
+              && grep -Fqi "worker-src 'none'" /tmp/nexus-preview-page-headers.txt; then
+              ready=1
+              break
+            fi
+            echo "NEXUS preview not ready with the current page and isolated executor CSP (attempt $attempt/120)"
+            sleep 10
+          done
+          if [ "$ready" != "1" ]; then
+            echo "Timed out waiting for the branch preview to serve the current NEXUS page and isolated executor policies."
+            echo "Observed executor response headers:"
+            cat /tmp/nexus-preview-headers.txt || true
+            echo "Observed NEXUS page response headers:"
+            cat /tmp/nexus-preview-page-headers.txt || true
+            exit 1
+          fi
+      - name: Verify deployed NEXUS CSP and security headers
+        if: github.event_name == 'pull_request'
+        run: npx playwright test -c apps/web/playwright.config.mjs --grep "deployed preview serves isolated CSP headers and executes sandboxed worker code"
       - name: Validate browser runtime syntax
         run: node --check apps/browser-runtime/server.mjs
       - name: Validate local runtime bridge syntax
