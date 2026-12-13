@@ -149,6 +149,7 @@ export async function createPinnedEgressProxy({
   allowLoopbackForTests = false,
   listenHost = "127.0.0.1",
   listenPort = 0,
+  onClientSocketClose = () => {},
 } = {}) {
   const clientSockets = new Set();
   let closing = false;
@@ -208,7 +209,10 @@ export async function createPinnedEgressProxy({
 
   server.on("connection", (socket) => {
     clientSockets.add(socket);
-    socket.once("close", () => clientSockets.delete(socket));
+    socket.once("close", () => {
+      clientSockets.delete(socket);
+      onClientSocketClose(socket);
+    });
   });
 
   server.on("upgrade", (_request, clientSocket) => {
