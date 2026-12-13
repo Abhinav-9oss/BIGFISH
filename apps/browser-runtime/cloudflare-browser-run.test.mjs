@@ -154,6 +154,7 @@ test("maps provider rate limiting to service unavailable without exposing respon
     connectCloudflareBrowserRun({ chromium, env, fetchImpl }),
     (error) => {
       assert.equal(error.status, 503);
+      assert.equal(error.retryAfterMs, undefined);
       assert.equal(error.message.includes(token), false);
       return true;
     },
