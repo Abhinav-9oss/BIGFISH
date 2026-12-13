@@ -55,6 +55,8 @@ test("returns workspace-scoped dashboard data with normalized fields and safe ta
   assert.equal(result.schedules[0].agentId, "a1");
   assert.equal(result.recentEvents[0].eventType, "task.created");
   assert.equal(result.runtimeHeartbeat.modelReady, true);
+  const agentQuery = fake.calls.find((call) => call[1].includes("FROM agents"));
+  assert.match(agentQuery[1], /json_valid\(configuration_json\)/);
   for (const call of fake.calls.filter((item) => item[0] === "all")) {
     assert.deepEqual(call[2], ["workspace-1"]);
   }
@@ -75,4 +77,14 @@ test("rejects an invalid workspace identifier before querying", async () => {
   const fake = fakeD1();
   await assert.rejects(new D1AgentOsStatusRepository(fake.db).getWorkspaceStatus(""), /INVALID_WORKSPACE_ID/);
   assert.equal(fake.calls.length, 0);
+});
+
+test("clamps malformed or excessive concurrency values to safe dashboard limits", async () => {
+  const fake = fakeD1({ agents: [{
+    id: "a1", name: "Agent", description: "", role: "builder", status: "active",
+    created_at: "2026-12-13T10:00:00Z", manager_agent_id: null,
+    allow_delegation: 0, allow_scheduling: 0, max_concurrency: 99,
+  }] });
+  const result = await new D1AgentOsStatusRepository(fake.db).getWorkspaceStatus("workspace-1");
+  assert.equal(result.agents[0].maxConcurrency, 5);
 });
