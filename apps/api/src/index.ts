@@ -389,7 +389,9 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     let session;try{session=await requireSession(request,env);}catch{return json({error:"AUTH_VERIFICATION_UNAVAILABLE"},503,corsOrigin);}
     if(!session)return json({error:"UNAUTHORIZED"},401,corsOrigin);
     if(!env.LOCAL_RUNTIME_URL||!env.LOCAL_RUNTIME_TOKEN)return json({error:"TERMINAL_RUNTIME_NOT_CONFIGURED"},503,corsOrigin);
-    const sessionId=decodeURIComponent(terminalCheckpointMatch[1]);
+    let sessionId:string;
+    try{sessionId=decodeURIComponent(terminalCheckpointMatch[1]);}
+    catch{return json({error:"INVALID_TERMINAL_SESSION"},400,corsOrigin);}
     if(!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,79}$/.test(sessionId))return json({error:"INVALID_TERMINAL_SESSION"},400,corsOrigin);
     const runtimeUrl=env.LOCAL_RUNTIME_URL.replace(/\/+$/,""),workspaceId=session.membership.workspace_id;
     const headers={Authorization:"Bearer "+env.LOCAL_RUNTIME_TOKEN,Accept:"application/json",
