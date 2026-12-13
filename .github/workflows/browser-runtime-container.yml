@@ -22,6 +22,9 @@ jobs:
         env:
           NODE_ENV: test
           BROWSER_RUNTIME_TOKEN: ci-browser-runtime-token-with-at-least-32-characters
+          # GitHub's Ubuntu runner AppArmor policy blocks Chromium user namespaces.
+          # Keep Chromium sandboxing enabled; relax only this ephemeral CI container's AppArmor profile.
+          BROWSER_RUNTIME_APPARMOR_PROFILE: unconfined
         run: |
           trap 'docker compose -f docker-compose.browser-runtime.yml down --volumes --remove-orphans' EXIT
           if ! docker compose -f docker-compose.browser-runtime.yml up -d --build --wait --wait-timeout 120; then
