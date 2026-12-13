@@ -95,7 +95,7 @@ export class D1AgentRepository implements AgentRepository {
   }
 
   async createForWorkspace(input: CreateAgentInput): Promise<CreatedAgent | null> {
-    if (!input.id || !input.workspaceId || !input.name.trim() || input.name.length > 60 ||
+    if (!input.id || !input.workspaceId || !input.createdBy || !input.name.trim() || input.name.length > 60 ||
         input.description.length > 500 || !/^[a-z0-9_-]{2,30}$/i.test(input.role) ||
         !Number.isInteger(input.maxConcurrency) || input.maxConcurrency < 1 || input.maxConcurrency > 5) {
       throw new Error("INVALID_AGENT");

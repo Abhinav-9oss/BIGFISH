@@ -40,6 +40,17 @@ function createFakeD1({
   return { db, prepared, batches };
 }
 
+test("rejects agent creation without an authenticated audit actor before writing", async () => {
+  const fake = createFakeD1();
+  await assert.rejects(() => new D1AgentRepository(fake.db).createForWorkspace({
+    id: "agent-1", workspaceId: "workspace-1", createdBy: "", name: "Research",
+    description: "", role: "research", managerAgentId: null,
+    allowDelegation: false, allowScheduling: false, maxConcurrency: 1,
+  }), /INVALID_AGENT/);
+  assert.equal(fake.batches.length, 0);
+  assert.equal(fake.prepared.length, 0);
+});
+
 test("loads a workspace-scoped agent and safely normalizes configuration", async () => {
   const fake = createFakeD1({ agentRow: {
     id: "agent-1", workspace_id: "workspace-1", name: "Research",
@@ -91,7 +102,7 @@ test("creates an agent only when its optional manager belongs to the workspace",
   assert.match(fake.batches[0][0].sql, /EXISTS/);
   assert.deepEqual(fake.batches[0][0].values.slice(-3), ["manager-1", "manager-1", "workspace-1"]);
   assert.match(fake.batches[0][1].sql, /changes\(\) = 1/);
-  assert.match(fake.batches[0][1].sql, /agent\.created/);
+  assert.equal(fake.batches[0][1].values[3], "agent.created");
   assert.deepEqual(fake.batches[0][1].values.slice(1), [
     "workspace-1", "owner-1", "agent.created", "agent", "agent-1", "agent-1", "workspace-1",
   ]);
