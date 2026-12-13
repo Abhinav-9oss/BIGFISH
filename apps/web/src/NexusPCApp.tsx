@@ -111,7 +111,7 @@ export default function NexusPCApp() {
       setFiles(current => current.filter(file => !removedPaths.has(file.path)));
       for (const path of removedPaths) delete draftsRef.current[path];
       if (removedPaths.has(selectedPath)) {
-        const nextFile = files.find(file => !removedPaths.has(file.path));
+        const nextFile = files.find(file => !removedPaths.has(file.path) && !file.path.endsWith("/nexus-folder-marker.txt"));
         setSelectedPath(nextFile?.path ?? "");
         setSource(nextFile ? (draftsRef.current[nextFile.path] ?? nextFile.content) : "");
       }
