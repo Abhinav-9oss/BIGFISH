@@ -65,7 +65,7 @@ export class D1AgentRepository implements AgentRepository {
 
   async listDirectReports(workspaceId: string, managerAgentId: string): Promise<AgentDirectReport[]> {
     const rows = await this.db.prepare(
-      "SELECT id,name FROM agents WHERE workspace_id=? AND status='active' AND json_extract(configuration_json,'$.managerAgentId')=? ORDER BY created_at ASC LIMIT 20",
+      "SELECT id,name FROM agents WHERE workspace_id=? AND status='active' AND CASE WHEN json_valid(configuration_json) THEN json_extract(configuration_json,'$.managerAgentId') ELSE NULL END=? ORDER BY created_at ASC LIMIT 20",
     ).bind(workspaceId, managerAgentId).all<AgentDirectReport>();
     return rows.results ?? [];
   }
