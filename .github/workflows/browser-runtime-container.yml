@@ -23,7 +23,13 @@ jobs:
           NODE_ENV: test
           BROWSER_RUNTIME_TOKEN: ci-browser-runtime-token-with-at-least-32-characters
         run: |
-          docker compose -f docker-compose.browser-runtime.yml up -d --build --wait --wait-timeout 120
           trap 'docker compose -f docker-compose.browser-runtime.yml down --volumes --remove-orphans' EXIT
+          if ! docker compose -f docker-compose.browser-runtime.yml up -d --build --wait --wait-timeout 120; then
+            echo "::group::Browser runtime startup diagnostics"
+            docker compose -f docker-compose.browser-runtime.yml ps --all
+            docker compose -f docker-compose.browser-runtime.yml logs --no-color --tail=200 browser-runtime browser-egress-proxy
+            echo "::endgroup::"
+            exit 1
+          fi
           docker compose -f docker-compose.browser-runtime.yml exec -T browser-runtime node -e 'const net=require("node:net");const targets=[{host:"1.1.1.1",port:443,label:"public internet"},{host:"169.254.169.254",port:80,label:"cloud metadata"}];(async()=>{for(const t of targets){await new Promise((resolve,reject)=>{const s=net.connect(t);s.setTimeout(3000);s.once("connect",()=>{s.destroy();reject(new Error("direct access unexpectedly succeeded: "+t.label))});s.once("error",e=>{if(["ENETUNREACH","EHOSTUNREACH","EACCES"].includes(e.code)){console.log(t.label+" blocked ("+e.code+")");resolve()}else reject(new Error("unexpected network error for "+t.label+": "+e.code))});s.once("timeout",()=>{s.destroy();reject(new Error("probe timed out for "+t.label))})})}})().catch(e=>{console.error(e.message);process.exit(1)})'
           docker compose -f docker-compose.browser-runtime.yml exec -T browser-runtime node -e 'const http=require("node:http");const r=http.request({host:"browser-egress-proxy",port:3128,method:"GET",path:"http://example.com/",headers:{host:"example.com"}},res=>{res.resume();res.once("end",()=>{if(res.statusCode<200||res.statusCode>=400){console.error("proxy returned",res.statusCode);process.exit(1)}console.log("isolated proxy egress works")})});r.setTimeout(15000,()=>{r.destroy(new Error("proxy request timed out"))});r.once("error",e=>{console.error(e.message);process.exit(1)});r.end()'
