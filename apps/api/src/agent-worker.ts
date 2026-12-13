@@ -1,6 +1,7 @@
 import { hasNodeCapacity, selectComputeNode, type ComputeNode, type IntelligenceRequest } from "@bigfish/contracts";
 import { AgentExecutionEngine, LocalModelRuntimeAdapter } from "@bigfish/intelligence";
 import { D1TaskStore } from "./task-store.js";
+import { D1AgentRepository } from "./agent-store.js";
 
 interface AgentWorkerEnv {
   DB: D1Database;
@@ -301,31 +302,7 @@ export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
     ? Math.max(128, Math.min(1200, Math.floor(configuredOutputLimit)))
     : 1200;
   const tasks = new D1TaskStore(env.DB);
-  const agents = {
-    async get(workspaceId: string, agentId: string) {
-      const row = await env.DB.prepare(
-        "SELECT id,workspace_id AS workspaceId,name,description,role,status,configuration_json FROM agents WHERE id = ? AND workspace_id = ? LIMIT 1",
-      ).bind(agentId, workspaceId).first<{
-        id: string; workspaceId: string; name: string; description: string; role: string;
-        status: string; configuration_json: string;
-      }>();
-      if (!row || (row.status !== "draft" && row.status !== "active" && row.status !== "paused")) return null;
-      let config: Record<string, unknown> = {};
-      try { config = JSON.parse(row.configuration_json) as Record<string, unknown>; } catch { /* use safe defaults */ }
-      return {
-        id: row.id, workspaceId: row.workspaceId, name: row.name, description: row.description,
-        role: row.role, status: row.status as "draft" | "active" | "paused",
-        managerAgentId: typeof config.managerAgentId === "string" ? config.managerAgentId : null,
-        allowDelegation: config.allowDelegation === true,
-      };
-    },
-    async listDirectReports(workspaceId: string, managerAgentId: string) {
-      const rows = await env.DB.prepare(
-        "SELECT id,name FROM agents WHERE workspace_id=? AND status='active' AND json_extract(configuration_json,'$.managerAgentId')=? ORDER BY created_at ASC LIMIT 20",
-      ).bind(workspaceId, managerAgentId).all<{id:string;name:string}>();
-      return rows.results ?? [];
-    },
-  };
+  const agents = new D1AgentRepository(env.DB);
   const models = {
     async execute(
       workspaceId: string,
