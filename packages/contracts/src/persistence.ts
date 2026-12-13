@@ -1,10 +1,10 @@
 /**
- * Domain-level workspace persistence contract.
+ * Domain-level persistence contracts.
  *
- * The application depends on this interface rather than a database vendor.
- * Provider adapters translate these operations to D1, PostgreSQL, or another
- * relational store without exposing SQL or provider SDK types to callers.
+ * Implementations own transactions, concurrency control, and provider-specific
+ * query semantics. Consumers depend only on these domain-level operations.
  */
+
 export interface WorkspaceUserRecord {
   id: string;
   email: string;
@@ -38,4 +38,42 @@ export interface EnsurePersonalWorkspaceResult {
 export interface WorkspaceRepository {
   ensurePersonalWorkspace(input: EnsurePersonalWorkspaceInput): Promise<EnsurePersonalWorkspaceResult>;
   findPersonalMembership(userId: string): Promise<WorkspaceMembershipRecord | null>;
+}
+
+/** A task carrying an active worker lease. Field names match the persisted task row. */
+export interface ClaimedTask {
+  id: string;
+  workspace_id: string;
+  agent_id: string | null;
+  title: string;
+  input_json: string;
+  attempt_count: number;
+  max_attempts: number;
+  worker_id: string;
+  delegation_depth: number;
+  parent_task_id: string | null;
+}
+
+export type TaskFailureOutcome = "retry_scheduled" | "failed" | "lease_lost";
+
+/**
+ * Provider-neutral task lifecycle port.
+ *
+ * Adapters must preserve atomic claim/lease ownership semantics and return
+ * lease_lost rather than mutating a task whose worker lease is no longer valid.
+ * Idempotency for delegated tasks is scoped to the parent task and delegation key.
+ */
+export interface TaskRepository {
+  claimNext(workspaceId: string, workerId: string, leaseSeconds?: number): Promise<ClaimedTask | null>;
+  complete(task: ClaimedTask, result: unknown): Promise<boolean>;
+  fail(task: ClaimedTask, errorCode: string): Promise<TaskFailureOutcome>;
+  createDelegated(
+    parent: ClaimedTask,
+    agentId: string,
+    title: string,
+    instructions: string,
+    delegationKey: string,
+  ): Promise<string | null>;
+  cancel(workspaceId: string, taskId: string, actorId: string): Promise<boolean>;
+  retry(workspaceId: string, taskId: string, actorId: string): Promise<boolean>;
 }
