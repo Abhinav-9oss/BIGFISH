@@ -8,6 +8,7 @@ import { D1TaskStore } from "./task-store.js";
 import { D1GlobalChatRepository } from "./global-chat-store.js";
 import { D1AgentOsStatusRepository } from "./agent-os-status-store.js";
 import { D1IntelligenceRequestRepository } from "./intelligence-request-store.js";
+import { D1PlatformStatusRepository } from "./platform-status-store.js";
 import { D1UsageLedger } from "./usage-ledger.js";
 import { D1AgentRepository } from "./agent-store.js";
 import { D1ScheduleRepository } from "./schedule-store.js";
@@ -196,7 +197,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
 
   if (request.method === "GET" && url.pathname === "/health") {
     try {
-      await env.DB.prepare("SELECT 1 AS ok").first();
+      await new D1PlatformStatusRepository(env.DB).checkConnection();
       return json({ ok: true, service: "bigfish-api", database: "connected", environment: env.APP_ENV ?? "production" }, 200, corsOrigin);
     } catch {
       return json({ ok: false, service: "bigfish-api", database: "unavailable" }, 503, corsOrigin);
@@ -214,18 +215,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
 
   if (request.method === "GET" && url.pathname === "/v1/status") {
     try {
-      const tables = await env.DB.prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
-      ).all<{ name: string }>();
-      const tableNames = new Set((tables.results ?? []).map((row) => row.name));
-      const count = async (table: string): Promise<number> => {
-        if (!tableNames.has(table)) return 0;
-        const row = await env.DB.prepare("SELECT COUNT(*) AS total FROM " + table).first<{ total: number }>();
-        return Number(row?.total ?? 0);
-      };
-      const [workspaces, projects, agents, tasks, memories] = await Promise.all([
-        count("workspaces"), count("projects"), count("agents"), count("tasks"), count("memories"),
-      ]);
+      const metrics = await new D1PlatformStatusRepository(env.DB).getMetrics();
       return json({
         platform: "BIGFISH",
         stage: "foundation",
@@ -234,8 +224,8 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
           intelligence: "ready", providers: "disabled", localModels: "awaiting_configuration",
           agents: "ready", memory: "online",
         },
-        metrics: { workspaces, projects, agents, tasks, memories },
-        database: { connected: true, tables: tableNames.size },
+        metrics: { workspaces: metrics.workspaces, projects: metrics.projects, agents: metrics.agents, tasks: metrics.tasks, memories: metrics.memories },
+        database: { connected: true, tables: metrics.tableCount },
       }, 200, corsOrigin);
     } catch {
       return json({ error: "STATUS_UNAVAILABLE" }, 503, corsOrigin);
