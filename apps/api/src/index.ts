@@ -231,7 +231,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   if (request.method === "GET" && url.pathname === "/v1/status") {
     // Public health checks may see service availability, never tenant-wide data.
     // Authenticated callers receive metrics scoped to their own workspace.
-    let metrics;
+    let metrics: Awaited<ReturnType<typeof getWorkspaceMetrics>> | undefined;
     const authorization = request.headers.get("Authorization") ?? "";
     if (authorization.toLowerCase().startsWith("bearer ")) {
       let session;
