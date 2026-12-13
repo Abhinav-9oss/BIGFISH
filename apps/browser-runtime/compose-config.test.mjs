@@ -9,6 +9,9 @@ test("runtime Compose forwards provider selection and the secret CDP endpoint", 
   assert.match(browserService, /BROWSER_PROVIDER:\s*\$\{BROWSER_PROVIDER:-local\}/);
   assert.match(browserService, /BROWSER_RUNTIME_CDP_URL:\s*\$\{BROWSER_RUNTIME_CDP_URL:-\}/);
   assert.match(browserService, /BROWSER_RUNTIME_TOKEN:\s*\$\{BROWSER_RUNTIME_TOKEN:\?Set BROWSER_RUNTIME_TOKEN in \.env\}/);
+  assert.match(browserService, /CLOUDFLARE_ACCOUNT_ID:\s*\$\{CLOUDFLARE_ACCOUNT_ID:-\}/);
+  assert.match(browserService, /CLOUDFLARE_API_TOKEN:\s*\$\{CLOUDFLARE_API_TOKEN:-\}/);
+  assert.match(browserService, /BROWSER_RUNTIME_CLOUDFLARE_KEEP_ALIVE_MS:\s*\$\{BROWSER_RUNTIME_CLOUDFLARE_KEEP_ALIVE_MS:-600000\}/);
 });
 
 test("browser runtime Docker image copies every imported provider module", async () => {
