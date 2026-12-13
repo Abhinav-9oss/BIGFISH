@@ -25,6 +25,7 @@ let reservedSessions = 0;
 let browser;
 let browserProvider = "local";
 let browserConnection;
+let closeBrowserProvider;
 
 if (TOKEN.length < 32) {
   console.error("BROWSER_RUNTIME_TOKEN must contain at least 32 characters.");
@@ -505,9 +506,11 @@ async function start() {
   const connected = await connectBrowser({ chromium, env: process.env, testOnlyNoSandbox });
   browser = connected.browser;
   browserProvider = connected.provider;
+  closeBrowserProvider = connected.close || (() => browser?.close?.());
   browserConnection = watchBrowserConnection(browser, async () => {
     console.error("BROWSER_RUNTIME_BROWSER_DISCONNECTED");
     await Promise.all([...sessions.keys()].map((id) => closeSession(id)));
+    await closeBrowserProvider?.().catch(() => {});
   });
   server.listen(PORT, "0.0.0.0", () => {
     console.log(JSON.stringify({
@@ -528,7 +531,7 @@ async function shutdown() {
   for (const id of [...sessions.keys()]) await closeSession(id);
   await new Promise((resolve) => server.close(() => resolve()));
   browserConnection?.dispose();
-  await browser?.close().catch(() => {});
+  await closeBrowserProvider?.().catch(() => {});
 }
 process.on("SIGTERM", () => { void shutdown().finally(() => process.exit(0)); });
 process.on("SIGINT", () => { void shutdown().finally(() => process.exit(0)); });
