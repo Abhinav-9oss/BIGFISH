@@ -237,8 +237,8 @@ export interface CreatedUserMemory {
 
 /**
  * User-owned memory persistence. Implementations must scope every read/delete
- * by both workspace and user. Creation records audit evidence in the same
- * transaction as the memory insert.
+ * by both workspace and user. Creation and deletion record audit evidence
+ * atomically with the corresponding memory mutation.
  */
 export interface UserMemoryRepository {
   listForUser(workspaceId: string, userId: string): Promise<UserMemoryRecord[]>;
