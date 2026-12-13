@@ -95,7 +95,7 @@ test("deletes only within workspace and user scope and atomically audits success
   assert.equal(fake.batches.length, 1);
   assert.deepEqual(fake.batches[0][0].values, ["memory-1", "workspace-1", "user-1"]);
   assert.match(fake.batches[0][0].sql, /scope = 'user'/);
-  assert.match(fake.batches[0][1].sql, /SELECT \\?,\\?,\\?,\\?,\\?,\\? WHERE changes\\(\\) = 1/);
+  assert.ok(fake.batches[0][1].sql.includes("SELECT ?,?,?,?,?,? WHERE changes() = 1"));
   assert.equal(fake.batches[0][1].values[1], "workspace-1");
   assert.equal(fake.batches[0][1].values[2], "user-1");
   assert.equal(fake.batches[0][1].values[3], "memory.deleted");
