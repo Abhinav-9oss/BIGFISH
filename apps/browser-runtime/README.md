@@ -86,3 +86,16 @@ The Worker stores a private mapping between the public session ID and the runtim
 To connect a separately hosted runtime, configure the Worker-side `BROWSER_RUNTIME_URL` (HTTPS endpoint) and `BROWSER_RUNTIME_TOKEN` (same secret configured as `BROWSER_RUNTIME_TOKEN` on the browser service). Use Cloudflare secrets or the dashboard; never commit the token. Apply the additive browser-session D1 migration through the normal staging process before enabling the endpoints.
 
 No production URL, secret, tunnel or migration is configured or applied by this pull request. To self-host the browser service with the runtime stack, set `BROWSER_RUNTIME_TOKEN` in `.env`, start the `browser-runtime` Compose service, and configure a Cloudflare Tunnel public hostname to route to `http://browser-runtime:8790`. Then set Worker secrets `BROWSER_RUNTIME_URL` and `BROWSER_RUNTIME_TOKEN`. The NEXUS browser remains unavailable until those steps are completed.
+
+## Provider connection adapter
+
+The runtime now separates its HTTP/session policy from the Chromium connection. Select the connection with environment variables:
+
+- `BROWSER_PROVIDER=local` (default) launches the bundled Playwright Chromium process with sandboxing enabled.
+- `BROWSER_PROVIDER=remote-cdp` connects to an already-provisioned Chromium session through Playwright CDP. Set `BROWSER_RUNTIME_CDP_URL` to the provider-issued **secure `wss://` endpoint**. Treat the full URL as a secret because providers may include an API credential in its query string.
+- Unknown provider names, missing endpoints, insecure WebSocket schemes, URL credentials, and URL fragments fail closed before the runtime starts.
+- The runtime logs only the selected provider name, never the configured endpoint.
+- The runtime continues to create a fresh Playwright browser context for each NEXUS session. Keep `BROWSER_MAX_SESSIONS` within the concurrency allowed by the selected provider.
+- In `remote-cdp` mode, the provider session must already exist and remain available. This adapter does not create, renew, or terminate provider-side sessions; runtime shutdown disconnects the Playwright client. Provider lifecycle automation is a separate integration milestone and must use the provider's documented API.
+
+The adapter is provider-neutral at the connection boundary; `remote-cdp` is a generic protocol mode, not a hard dependency on one vendor. No provider URL, API key, account, or hosted session is configured by this change. Local mode remains the default and does not require cloud credentials.
