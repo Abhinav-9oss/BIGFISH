@@ -192,10 +192,21 @@ test("file manager creates and atomically deletes nested folder contents", async
   await expect(folderRow).toBeVisible();
   await expect(nestedFileRow).toBeVisible();
 
+  await nestedFileRow.getByRole("button", { name: "project-notes/notes.txt" }).click();
+  const editor = page.getByRole("textbox", { name: "Code editor" });
+  await editor.fill("STALE_NESTED_FOLDER_DRAFT");
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+
   page.once("dialog", dialog => dialog.accept());
   await folderRow.getByTitle("Delete folder project-notes").click();
   await expect(folderRow).toHaveCount(0);
   await expect(nestedFileRow).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await expect(page.getByRole("combobox", { name: "Choose source file" })).not.toHaveValue("project-notes/notes.txt");
+  await expect(editor).not.toHaveValue("STALE_NESTED_FOLDER_DRAFT");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved locally")).toBeVisible();
 
   await page.reload();
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
