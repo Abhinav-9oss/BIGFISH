@@ -97,7 +97,7 @@ The runtime now separates its HTTP/session policy from the Chromium connection. 
 - The runtime logs only the selected provider name, never the configured endpoint.
 - The runtime continues to create a fresh Playwright browser context for each NEXUS session. Keep `BROWSER_MAX_SESSIONS` within the concurrency allowed by the selected provider.
 - In `remote-cdp` mode, the provider session must already exist and remain available. This adapter does not create, renew, or terminate provider-side sessions; runtime shutdown closes NEXUS-created contexts and disconnects the Playwright client.
-- If the connected Chromium browser disconnects, the runtime marks itself unready, rejects new sessions with `503`, and closes all NEXUS session contexts. It does not silently reuse stale session IDs or retry with potentially expired credentials. A process restart and a fresh provider-issued endpoint are required to recover; automatic provider session provisioning/renewal remains a future provider-specific integration.
+- If the connected Chromium browser disconnects, the runtime marks itself unready, rejects new sessions with `503`, and closes all NEXUS session contexts. It never silently reuses stale NEXUS session IDs. Generic `remote-cdp` still requires a fresh provider-issued endpoint; the provider-specific `cloudflare-browser-run` adapter provisions a new session and retries with bounded backoff.
 
 The adapter is provider-neutral at the connection boundary; `remote-cdp` is a generic protocol mode, not a hard dependency on one vendor. No provider URL, API key, account, or hosted session is configured by this change. Local mode remains the default and does not require cloud credentials.
 
