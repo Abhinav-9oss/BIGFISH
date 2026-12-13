@@ -87,12 +87,17 @@ test("creates an agent only when its optional manager belongs to the workspace",
     role: "research", managerAgentId: "manager-1", allowDelegation: true,
     allowScheduling: false, maxConcurrency: 2, status: "draft",
   });
-  assert.match(fake.prepared[0].sql, /EXISTS/);
-  assert.deepEqual(fake.prepared[0].values.slice(-3), ["manager-1", "manager-1", "workspace-1"]);
+  assert.equal(fake.batches.length, 1);
+  assert.match(fake.batches[0][0].sql, /EXISTS/);
+  assert.deepEqual(fake.batches[0][0].values.slice(-3), ["manager-1", "manager-1", "workspace-1"]);
+  assert.match(fake.batches[0][1].sql, /agent\.created/);
+  assert.deepEqual(fake.batches[0][1].values.slice(1), [
+    "workspace-1", "owner-1", "agent.created", "agent", "agent-1", "agent-1", "workspace-1",
+  ]);
 });
 
 test("returns null when the manager is outside the workspace", async () => {
-  const fake = createFakeD1({ runChanges: 0 });
+  const fake = createFakeD1({ batchChanges: 0 });
   const result = await new D1AgentRepository(fake.db).createForWorkspace({
     id: "agent-1", workspaceId: "workspace-1", name: "Research",
     description: "", role: "research", managerAgentId: "foreign-manager",
