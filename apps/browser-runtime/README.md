@@ -100,3 +100,33 @@ The runtime now separates its HTTP/session policy from the Chromium connection. 
 - If the connected Chromium browser disconnects, the runtime marks itself unready, rejects new sessions with `503`, and closes all NEXUS session contexts. It does not silently reuse stale session IDs or retry with potentially expired credentials. A process restart and a fresh provider-issued endpoint are required to recover; automatic provider session provisioning/renewal remains a future provider-specific integration.
 
 The adapter is provider-neutral at the connection boundary; `remote-cdp` is a generic protocol mode, not a hard dependency on one vendor. No provider URL, API key, account, or hosted session is configured by this change. Local mode remains the default and does not require cloud credentials.
+
+
+## Cloudflare Browser Run provider — session provisioning and lifecycle
+
+An optional provider-specific adapter is available with `BROWSER_PROVIDER=cloudflare-browser-run`. It is not the default and is intended for integration testing or short demonstrations under the free-tier constraints.
+
+Configuration (private runtime environment only):
+
+- `CLOUDFLARE_ACCOUNT_ID`: the 32-character Cloudflare account ID.
+- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token scoped to **Browser Rendering - Edit**. Never commit it or print it in logs.
+- `BROWSER_RUNTIME_CLOUDFLARE_KEEP_ALIVE_MS`: provider inactivity window from 60,000 to 600,000 ms; defaults to 600,000 ms (10 minutes).
+
+Lifecycle implemented from Cloudflare's documented HTTP/CDP API:
+
+1. Runtime startup sends `POST /accounts/{account_id}/browser-rendering/devtools/browser?keep_alive={ms}` with Bearer authentication.
+2. The response's session ID and WebSocket endpoint are validated against the expected Cloudflare API origin, account, and session path before connecting.
+3. Playwright connects over CDP with the API token in the Authorization header. Provider credentials and returned endpoints are never logged or returned to NEXUS.
+4. Normal browser operations are CDP activity and keep the provider's inactivity window alive. Cloudflare documents `keep_alive` as an inactivity timeout, not a separate renewable lease API; the supported maximum is 10 minutes.
+5. On runtime shutdown, the adapter closes the Playwright browser and calls `DELETE /devtools/browser/{session_id}`. A provider session already closed is treated as cleaned up.
+6. If the browser unexpectedly disconnects, all NEXUS contexts are invalidated, the runtime becomes unready, and it makes up to five bounded-backoff attempts to provision a fresh provider session. Old NEXUS session IDs are never revived.
+
+**Free-tier suitability warning:** Cloudflare currently documents Workers Free limits of 10 browser minutes per day, three concurrent browser sessions, one new browser instance every 20 seconds, and a 60-second inactivity timeout extendable to 10 minutes. Browser time is an account-level daily quota, not ten minutes per NEXUS user. This is not sufficient for an always-on Cloud PC. The adapter therefore remains opt-in; local mode stays the default, and this PR does not enable a paid plan, create provider resources, or deploy credentials.
+
+Official API references:
+- https://developers.cloudflare.com/browser-run/cdp/session-management/
+- https://developers.cloudflare.com/browser-run/cdp/playwright/
+- https://developers.cloudflare.com/browser-run/limits/
+- https://developers.cloudflare.com/browser-run/pricing/
+
+Automated tests cover session creation, direct and enveloped responses, secure endpoint validation, credential redaction, CDP connection, failure cleanup, idempotent termination, already-closed sessions, and provider selection. Tests use mocked HTTP/CDP interfaces and do not consume account browser minutes.
