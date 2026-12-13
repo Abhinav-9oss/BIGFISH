@@ -337,7 +337,7 @@ test("HTTP cancellation during DNS resolution never opens a late upstream reques
 });
 
 
-test("HTTP client disconnect closes an already-open upstream request", async () => {
+test("HTTP client disconnect closes an already-open upstream response", { timeout: 10_000 }, async () => {
   let markUpstreamStarted;
   let markUpstreamClosed;
   const upstreamStarted = new Promise((resolve) => { markUpstreamStarted = resolve; });
@@ -348,31 +348,33 @@ test("HTTP client disconnect closes an already-open upstream request", async () 
     markUpstreamStarted();
     response.once("close", markUpstreamClosed);
   });
-  fixture.listen(0, "127.0.0.1");
-  await once(fixture, "listening");
-  const fixtureAddress = fixture.address();
-  assert.ok(fixtureAddress && typeof fixtureAddress === "object");
 
-  const proxy = await createPinnedEgressProxy({
-    allowLoopbackForTests: true,
-  });
-  const client = http.request({
-    host: "127.0.0.1",
-    port: Number(new URL(proxy.url).port),
-    method: "GET",
-    path: "http://127.0.0.1:" + fixtureAddress.port + "/hold",
-    headers: { host: "127.0.0.1:" + fixtureAddress.port },
-  });
-  client.on("error", () => {});
-  client.end();
+  let proxy;
+  let client;
   try {
+    fixture.listen(0, "127.0.0.1");
+    await once(fixture, "listening");
+    const fixtureAddress = fixture.address();
+    assert.ok(fixtureAddress && typeof fixtureAddress === "object");
+
+    proxy = await createPinnedEgressProxy({ allowLoopbackForTests: true });
+    client = http.request({
+      host: "127.0.0.1",
+      port: Number(new URL(proxy.url).port),
+      method: "GET",
+      path: "http://127.0.0.1:" + fixtureAddress.port + "/hold",
+      headers: { host: "127.0.0.1:" + fixtureAddress.port },
+    });
+    client.on("error", () => {});
+    client.end();
+
     await upstreamStarted;
     client.destroy();
     await upstreamClosed;
   } finally {
-    client.destroy();
-    await proxy.close();
+    client?.destroy();
+    if (proxy) await proxy.close();
     fixture.closeAllConnections?.();
-    await new Promise((resolve) => fixture.close(resolve));
+    if (fixture.listening) await new Promise((resolve) => fixture.close(resolve));
   }
 });
