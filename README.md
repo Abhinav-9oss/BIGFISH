@@ -19,7 +19,7 @@
 - `apps/api`: Cloudflare Worker API.
 - `apps/api/migrations`: versioned Cloudflare D1 schema migrations.
 - `packages/contracts`: shared API contracts and domain types.
-- `packages/intelligence`: provider-neutral routing, local runtime adapter, orchestration and agent execution engine.
+- `packages/intelligence`: provider-neutral model routing, local inference adapters, orchestration and agent execution engine.\n- `packages/runtime`: provider-independent compute runtime broker, hosted/device/browser capability contracts, worker lifecycle and durable checkpoint interfaces.
 - `docs/architecture`: architecture decisions, security model and delivery roadmap.
 
 ## Existing infrastructure
@@ -38,7 +38,7 @@ The API supports workspace bootstrap, project create/list, agent create/list/act
 
 The provider-neutral agent engine and D1 task store support leases, bounded retries, cancellation and event history. A scheduled D1 dispatcher is configured to check up to three workspaces every five minutes once deployed.
 
-Execution is deliberately **local-runtime-only**. The scheduled worker stays disabled until the platform operator configures all three settings:
+Execution is deliberately **local-runtime-only** until a compatible hosted runtime provider is selected, integrated and verified. The provider-independent runtime contracts live in `packages/runtime`; they do not provision infrastructure by themselves. The scheduled worker stays disabled until the platform operator configures all three settings:
 
 - `LOCAL_RUNTIME_URL`: HTTPS base URL for a self-hosted runtime implementing `GET /health` and `POST /v1/chat/completions`.
 - `LOCAL_RUNTIME_TOKEN`: bearer token stored as a Worker secret, never committed to source.
