@@ -309,6 +309,21 @@ export interface UsageLedger {
 }
 
 
+export interface PlatformStatusMetrics {
+  workspaces: number;
+  projects: number;
+  agents: number;
+  tasks: number;
+  memories: number;
+  tableCount: number;
+}
+
+/** Read-only database readiness and aggregate platform status. */
+export interface PlatformStatusRepository {
+  checkConnection(): Promise<void>;
+  getMetrics(): Promise<PlatformStatusMetrics>;
+}
+
 export interface IntelligenceRequestRecord {
   id: string;
   status: string;
