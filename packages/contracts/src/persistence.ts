@@ -349,7 +349,7 @@ export type ScheduleCreationResult =
 export interface ScheduleRepository {
   listForWorkspace(workspaceId: string): Promise<ScheduleRecord[]>;
   createForWorkspace(input: CreateScheduleInput): Promise<ScheduleCreationResult>;
-  setStatus(workspaceId: string, scheduleId: string, status: "active" | "paused"): Promise<boolean>;
+  setStatus(workspaceId: string, scheduleId: string, actorId: string, status: "active" | "paused"): Promise<boolean>;
 }
 
 
