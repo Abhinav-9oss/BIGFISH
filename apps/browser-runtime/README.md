@@ -110,14 +110,14 @@ Configuration (private runtime environment only):
 
 - `CLOUDFLARE_ACCOUNT_ID`: the 32-character Cloudflare account ID.
 - `CLOUDFLARE_API_TOKEN`: a Cloudflare API token scoped to **Browser Rendering - Edit**. Never commit it or print it in logs.
-- `BROWSER_RUNTIME_CLOUDFLARE_KEEP_ALIVE_MS`: provider inactivity window from 60,000 to 600,000 ms; defaults to 600,000 ms (10 minutes).
+- `BROWSER_RUNTIME_CLOUDFLARE_KEEP_ALIVE_MS`: provider inactivity window from 10,000 to 1,200,000 ms; defaults to 600,000 ms (10 minutes).
 
 Lifecycle implemented from Cloudflare's documented HTTP/CDP API:
 
-1. Runtime startup sends `POST /accounts/{account_id}/browser-rendering/devtools/browser?keep_alive={ms}` with Bearer authentication.
+1. Runtime startup sends `POST /accounts/{account_id}/browser-run/devtools/browser?keep_alive={ms}` with Bearer authentication.
 2. The response's session ID and WebSocket endpoint are validated against the expected Cloudflare API origin, account, and session path before connecting.
 3. Playwright connects over CDP with the API token in the Authorization header. Provider credentials and returned endpoints are never logged or returned to NEXUS.
-4. Normal browser operations are CDP activity and keep the provider's inactivity window alive. Cloudflare documents `keep_alive` as an inactivity timeout, not a separate renewable lease API; the supported maximum is 10 minutes.
+4. Normal browser operations are CDP activity and keep the provider's inactivity window alive. Cloudflare documents `keep_alive` as an inactivity timeout, not a separate renewable lease API; the supported maximum is 20 minutes.
 5. On runtime shutdown, the adapter closes the Playwright browser and calls `DELETE /devtools/browser/{session_id}`. A provider session already closed is treated as cleaned up.
 6. If the browser unexpectedly disconnects, all NEXUS contexts are invalidated, the runtime becomes unready, and it makes up to five bounded-backoff attempts to provision a fresh provider session. Old NEXUS session IDs are never revived.
 
