@@ -5,7 +5,7 @@ import {
   MAX_STATE_ITEMS,
   isValidShadowStateKey,
   serializeShadowState,
-} from "./shadow-environment-state.mjs";
+} from "../.test-dist/shadow-environment-state.js";
 
 test("shadow state keys are bounded and reject credential-like names", () => {
   assert.equal(isValidShadowStateKey("profile.preferences"), true);
