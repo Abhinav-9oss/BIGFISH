@@ -1,11 +1,37 @@
+import { createPinnedEgressProxy } from "./egress-proxy.mjs";
+
+const proxiesByBrowser = new WeakMap();
+
+function parseEgressProxyUrl(raw) {
+  if (!raw) return null;
+  let url;
+  try { url = new URL(raw); }
+  catch { throw new Error("BROWSER_EGRESS_PROXY_URL must be a valid HTTP proxy URL"); }
+  if (url.protocol !== "http:" || !url.hostname || !url.port || url.username || url.password
+      || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error("BROWSER_EGRESS_PROXY_URL must be an HTTP origin with an explicit port and no credentials or path");
+  }
+  return url.origin;
+}
+
 export function getBrowserProviderConfig(env = process.env) {
   const provider = env.BROWSER_RUNTIME_PROVIDER || "local";
 
   if (provider === "local") {
-    return { provider, remote: false, maxSessionLifetimeMs: 900_000 };
+    const egressProxyUrl = parseEgressProxyUrl(env.BROWSER_EGRESS_PROXY_URL || "");
+    if (env.NODE_ENV === "production" && env.BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED !== "true") {
+      throw new Error("EGRESS_ISOLATION_GUARD: production local Chromium requires verified host-level egress isolation");
+    }
+    if (env.NODE_ENV === "production" && !egressProxyUrl) {
+      throw new Error("EGRESS_PROXY_SERVICE_REQUIRED: production local Chromium must use the separately isolated egress proxy service");
+    }
+    return { provider, remote: false, egressProxyUrl, maxSessionLifetimeMs: 900_000 };
   }
 
   if (provider === "cdp") {
+    if (env.NODE_ENV === "production" && env.BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED !== "true") {
+      throw new Error("REMOTE_EGRESS_ISOLATION_GUARD: production CDP requires verified provider-host egress isolation");
+    }
     const rawEndpoint = env.BROWSER_CDP_ENDPOINT || "";
     let endpoint;
     try { endpoint = new URL(rawEndpoint); }
@@ -39,6 +65,9 @@ export function getBrowserProviderConfig(env = process.env) {
     if (env.CLOUDFLARE_BROWSER_RUN_FREE_PLAN_CONFIRMED !== "true") {
       throw new Error("ZERO_COST_GUARD: confirm the Cloudflare Workers Free plan before enabling Browser Run");
     }
+    if (env.NODE_ENV === "production" && env.BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED !== "true") {
+      throw new Error("REMOTE_EGRESS_ISOLATION_GUARD: production Browser Run requires verified provider-host egress isolation");
+    }
     const keepAliveMs = Number(env.CLOUDFLARE_BROWSER_RUN_KEEP_ALIVE_MS || 600_000);
     if (!Number.isInteger(keepAliveMs) || keepAliveMs < 10_000 || keepAliveMs > 600_000) {
       throw new Error("Cloudflare Browser Run keep-alive must be between 10 seconds and 10 minutes for the zero-cost guard");
@@ -63,11 +92,38 @@ export async function connectBrowser(chromium, env = process.env) {
   const config = getBrowserProviderConfig(env);
   if (!config.remote) {
     const testOnlyNoSandbox = env.NODE_ENV === "test" && env.BROWSER_RUNTIME_TEST_ALLOW_NO_SANDBOX === "1";
-    return chromium.launch({
-      headless: true,
-      chromiumSandbox: !testOnlyNoSandbox,
-      args: ["--disable-dev-shm-usage"],
+    const proxy = config.egressProxyUrl ? null : await createPinnedEgressProxy({
+      allowLoopbackForTests: env.NODE_ENV === "test" && env.BROWSER_RUNTIME_TEST_ALLOW_LOCALHOST === "1",
     });
+    try {
+      const browser = await chromium.launch({
+        headless: true,
+        chromiumSandbox: !testOnlyNoSandbox,
+        proxy: { server: config.egressProxyUrl || proxy.url, bypass: "<-loopback>" },
+        args: [
+          "--disable-dev-shm-usage",
+          "--disable-quic",
+          "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        ],
+      });
+      if (proxy) proxiesByBrowser.set(browser, proxy);
+      browser.on?.("disconnected", () => { void proxy?.close().catch(() => {}); });
+      return browser;
+    } catch (error) {
+      await proxy?.close();
+      throw error;
+    }
   }
   return chromium.connectOverCDP(config.endpoint, { headers: config.headers });
+}
+
+export async function closeBrowser(browser) {
+  if (!browser) return;
+  const proxy = proxiesByBrowser.get(browser);
+  proxiesByBrowser.delete(browser);
+  try {
+    await browser.close();
+  } finally {
+    await proxy?.close();
+  }
 }

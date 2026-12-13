@@ -1,25 +1,53 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connectBrowser, getBrowserProviderConfig } from "./browser-provider.mjs";
+import { closeBrowser, connectBrowser, getBrowserProviderConfig } from "./browser-provider.mjs";
 
-test("local browser provider remains the default and preserves sandboxing", async () => {
-  const config = getBrowserProviderConfig({ NODE_ENV: "production" });
+test("production local browser refuses startup without host egress isolation confirmation", async () => {
+  assert.throws(() => getBrowserProviderConfig({ NODE_ENV: "production" }), /EGRESS_ISOLATION_GUARD/);
+  await assert.rejects(connectBrowser({ launch: async () => { throw new Error("must not launch"); } }, {
+    NODE_ENV: "production",
+  }), /EGRESS_ISOLATION_GUARD/);
+});
+
+test("local browser provider requires explicit egress confirmation and preserves sandboxing", async () => {
+  const env = {
+    NODE_ENV: "production",
+    BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED: "true",
+    BROWSER_EGRESS_PROXY_URL: "http://browser-egress-proxy:3128",
+  };
+  const config = getBrowserProviderConfig(env);
   assert.equal(config.provider, "local");
   assert.equal(config.remote, false);
   assert.equal(config.maxSessionLifetimeMs, 900_000);
+  assert.equal(config.egressProxyUrl, "http://browser-egress-proxy:3128");
   let launchOptions;
-  const browser = { local: true };
+  const browser = { local: true, close: async () => {}, on: () => {} };
   const connected = await connectBrowser({
     launch: async (options) => { launchOptions = options; return browser; },
-  }, { NODE_ENV: "production" });
+  }, env);
   assert.equal(connected, browser);
   assert.equal(launchOptions.chromiumSandbox, true);
+  assert.equal(launchOptions.proxy.server, "http://browser-egress-proxy:3128");
+  assert.equal(launchOptions.proxy.bypass, "<-loopback>");
+  assert.ok(launchOptions.args.includes("--disable-quic"));
+  assert.ok(launchOptions.args.includes("--force-webrtc-ip-handling-policy=disable_non_proxied_udp"));
+  await closeBrowser(connected);
+});
+
+test("production remote providers refuse startup without verified host egress isolation", () => {
+  assert.throws(() => getBrowserProviderConfig({
+    NODE_ENV: "production",
+    BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_CDP_ENDPOINT: "wss://browser.example.test/devtools/browser",
+    BROWSER_CDP_TOKEN: "a-secure-test-token-with-sufficient-length",
+  }), /REMOTE_EGRESS_ISOLATION_GUARD/);
 });
 
 test("generic remote CDP requires WSS and authenticated production configuration", () => {
   assert.throws(() => getBrowserProviderConfig({
     NODE_ENV: "production",
     BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     BROWSER_CDP_ENDPOINT: "ws://127.0.0.1:9222/devtools/browser",
     BROWSER_CDP_TOKEN: "a-secure-test-token-with-sufficient-length",
   }), /secure WSS/);
@@ -27,6 +55,7 @@ test("generic remote CDP requires WSS and authenticated production configuration
   const config = getBrowserProviderConfig({
     NODE_ENV: "production",
     BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     BROWSER_CDP_ENDPOINT: "wss://browser.example.test/devtools/browser",
     BROWSER_CDP_TOKEN: "a-secure-test-token-with-sufficient-length",
   });
@@ -37,6 +66,7 @@ test("generic remote CDP requires WSS and authenticated production configuration
 test("Cloudflare Browser Run refuses activation without explicit free-plan confirmation", () => {
   assert.throws(() => getBrowserProviderConfig({
     BROWSER_RUNTIME_PROVIDER: "cloudflare-browser-run",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
     CLOUDFLARE_API_TOKEN: "a-secure-cloudflare-token-long-enough",
   }), /ZERO_COST_GUARD/);
@@ -45,6 +75,7 @@ test("Cloudflare Browser Run refuses activation without explicit free-plan confi
 test("Cloudflare Browser Run endpoint is bounded to ten minutes and requires the free-plan guard", async () => {
   const config = getBrowserProviderConfig({
     BROWSER_RUNTIME_PROVIDER: "cloudflare-browser-run",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
     CLOUDFLARE_API_TOKEN: "a-secure-cloudflare-token-long-enough",
     CLOUDFLARE_BROWSER_RUN_FREE_PLAN_CONFIRMED: "true",
@@ -71,6 +102,7 @@ test("remote browser provider uses Playwright's direct CDP connection", async ()
   }, {
     NODE_ENV: "production",
     BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     BROWSER_CDP_ENDPOINT: "wss://browser.example.test/devtools/browser",
     BROWSER_CDP_TOKEN: "a-secure-test-token-with-sufficient-length",
   });
@@ -83,6 +115,7 @@ test("CDP configuration rejects malformed endpoints, credentials, fragments, and
   const base = {
     NODE_ENV: "production",
     BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     BROWSER_CDP_TOKEN: "a-secure-test-token-with-sufficient-length",
   };
   assert.throws(() => getBrowserProviderConfig({ ...base, BROWSER_CDP_ENDPOINT: "not-a-url" }), /valid WebSocket URL/);
@@ -92,6 +125,7 @@ test("CDP configuration rejects malformed endpoints, credentials, fragments, and
   assert.throws(() => getBrowserProviderConfig({
     NODE_ENV: "production",
     BROWSER_RUNTIME_PROVIDER: "cdp",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     BROWSER_CDP_ENDPOINT: "wss://browser.example.test/devtools",
     BROWSER_CDP_TOKEN: "too-short",
   }), /must be configured/);
@@ -100,6 +134,7 @@ test("CDP configuration rejects malformed endpoints, credentials, fragments, and
 test("Cloudflare Browser Run validates account, token, and keep-alive boundaries", () => {
   const base = {
     BROWSER_RUNTIME_PROVIDER: "cloudflare-browser-run",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
     CLOUDFLARE_API_TOKEN: "a-secure-cloudflare-token-long-enough",
     CLOUDFLARE_BROWSER_RUN_FREE_PLAN_CONFIRMED: "true",
@@ -121,6 +156,7 @@ test("Cloudflare Browser Run adapter connects through authenticated CDP without 
   }, {
     NODE_ENV: "production",
     BROWSER_RUNTIME_PROVIDER: "cloudflare-browser-run",
+    BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED: "true",
     CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
     CLOUDFLARE_API_TOKEN: token,
     CLOUDFLARE_BROWSER_RUN_FREE_PLAN_CONFIRMED: "true",
@@ -131,4 +167,39 @@ test("Cloudflare Browser Run adapter connects through authenticated CDP without 
   assert.equal(endpoint.hostname, "api.cloudflare.com");
   assert.equal(endpoint.searchParams.get("keep_alive"), "120000");
   assert.equal(call[1].headers.Authorization, "Bearer " + token);
+});
+
+test("production local browser requires the isolated proxy service even when attestation is present", () => {
+  assert.throws(() => getBrowserProviderConfig({
+    NODE_ENV: "production",
+    BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED: "true",
+  }), /EGRESS_PROXY_SERVICE_REQUIRED/);
+});
+
+test("configured egress proxy URL rejects unsafe or malformed values", () => {
+  for (const value of [
+    "https://proxy.example.test:3128",
+    "http://user:pass@proxy.example.test:3128",
+    "http://proxy.example.test/path",
+    "http://proxy.example.test",
+  ]) {
+    assert.throws(() => getBrowserProviderConfig({
+      NODE_ENV: "test",
+      BROWSER_EGRESS_PROXY_URL: value,
+    }), /BROWSER_EGRESS_PROXY_URL/);
+  }
+});
+
+test("local browser can use a separate proxy service without creating an in-process proxy", async () => {
+  let launchOptions;
+  const browser = { local: true, close: async () => {}, on: () => {} };
+  const connected = await connectBrowser({
+    launch: async (options) => { launchOptions = options; return browser; },
+  }, {
+    NODE_ENV: "test",
+    BROWSER_EGRESS_PROXY_URL: "http://browser-egress-proxy:3128",
+  });
+  assert.equal(connected, browser);
+  assert.equal(launchOptions.proxy.server, "http://browser-egress-proxy:3128");
+  await closeBrowser(connected);
 });

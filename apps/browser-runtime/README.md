@@ -37,13 +37,19 @@ JSON request bodies are capped at 64 KiB. At most four sessions can exist per pr
 
 - Only HTTP and HTTPS navigation is accepted.
 - Loopback, private, link-local, multicast, reserved IPv4/IPv6 ranges, and local/internal hostnames are blocked. Every browser request and redirect is checked again before it is sent.
-- Downloads are disabled and cancelled; service workers and WebSockets are blocked.
+- Downloads are disabled and cancelled; service workers and WebSockets are blocked. Browser-originated network requests are restricted to GET and HEAD; mutating methods and preflight OPTIONS requests are denied, while the runtime's explicit search operation constructs a bounded GET navigation.
 - DOM snapshots never collect input values, including passwords and other form contents. Snapshot metadata and total response size are bounded, and inspection has a five-second deadline.
 - Visual layout metadata is derived only from visible DOM elements; it includes viewport coordinates, roles, labels and selected computed styles. It does not claim to understand pixels or infer content from images.
 - The service does not expose a generic proxy, arbitrary JavaScript evaluation, filesystem, shell, or public CDP endpoint.
 - Use HTTPS/Tunnel between BIGFISH's control plane and this service. Do not expose port 8790 directly to the public internet. The only sandbox exception is an explicit test-mode flag used by CI against a local fixture; production always launches Chromium with sandboxing enabled.
 
-DNS checks reduce SSRF risk but cannot provide a formal network boundary against all DNS rebinding or browser/network-stack edge cases. Run as the non-root `pwuser` account with Chromium sandboxing enabled (never add `--no-sandbox`). Use the Playwright-recommended seccomp profile and `--ipc=host` when running the container, plus outbound egress controls that deny private, loopback, link-local, and cloud metadata ranges. Treat the runtime as an untrusted browsing sandbox and keep it isolated from internal services.
+Local Chromium is configured to use a loopback-only pinned egress proxy. The proxy resolves A and AAAA records once per request, rejects the entire answer set if any address is non-public, and connects to the selected numeric IP rather than asking the browser/network stack to resolve the hostname again. HTTPS uses CONNECT tunneling, so the browser retains the original hostname for TLS SNI and certificate validation. Redirects and subresources must pass through the proxy again. QUIC is disabled and non-proxied WebRTC UDP is disabled; Chromium proxy bypass for loopback is explicitly removed.
+
+The proxy is defense-in-depth, not by itself a complete network boundary: a browser process that can open arbitrary direct sockets could bypass an application proxy. Production local-runtime hosting must additionally enforce container/network-namespace egress rules that allow the browser to reach only the local proxy and required control-plane endpoints, while denying direct private, loopback, link-local, and metadata access. The production local provider therefore refuses to start unless `BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED=true` is set after the operator has independently verified those host-level rules. This is an explicit operator attestation, not automatic detection or enforcement; setting it without the actual network policy does not make the runtime isolated.
+
+Remote CDP providers do not use this local proxy because Chromium runs on a separate host. The remote browser host must enforce an equivalent egress boundary itself. Production CDP and Cloudflare Browser Run therefore also refuse to start unless `BROWSER_RUNTIME_REMOTE_EGRESS_ISOLATION_CONFIRMED=true` is set after the operator has independently verified provider-host egress controls. This is an operator attestation, not automatic detection or enforcement; setting it without the actual network policy does not make the remote runtime isolated.
+
+Run as the non-root `pwuser` account with Chromium sandboxing enabled (never add `--no-sandbox`). Use the Playwright-recommended seccomp profile and `--ipc=host` when running the container. Treat the runtime as an untrusted browsing sandbox and keep it isolated from internal services.
 
 ## Current milestone boundary
 
@@ -67,3 +73,12 @@ The Worker stores a private mapping between the public session ID and the runtim
 To connect a separately hosted runtime, configure the Worker-side `BROWSER_RUNTIME_URL` (HTTPS endpoint) and `BROWSER_RUNTIME_TOKEN` (same secret configured as `BROWSER_RUNTIME_TOKEN` on the browser service). Use Cloudflare secrets or the dashboard; never commit the token. Apply the additive browser-session D1 migration through the normal staging process before enabling the endpoints.
 
 No production URL, secret, tunnel or migration is configured or applied by this pull request.
+
+
+## Isolated Docker deployment (local provider)
+
+A separate deployment topology is provided in the repository root as `docker-compose.browser-runtime.yml`. It places the browser-runtime container on an internal-only network and runs the pinned egress proxy as a separate service attached to that internal network plus a dedicated outbound network. The browser container has no public default route; it must use `BROWSER_EGRESS_PROXY_URL` to reach public HTTP/HTTPS destinations.
+
+Use Docker Compose v2.33.1 or newer. Set `BROWSER_RUNTIME_TOKEN` to a random secret of at least 32 characters. Keep `BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED` unset/false until the hosting provider's host firewall and route-table acceptance checks in `docs/architecture/browser-egress-isolation-runbook.md` have been completed and independently reviewed. The compose network topology blocks direct public egress from the browser container, but it does not replace host/provider firewall rules protecting the proxy container, host gateway, and cloud metadata services.
+
+The compose file does not publish either service port. Attach the authenticated control-plane tunnel to the private browser network using the operator's deployment process. Do not expose port 8790 or proxy port 3128 publicly.

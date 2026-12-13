@@ -1,0 +1,68 @@
+services:
+  browser-egress-proxy:
+    build:
+      context: ./apps/browser-runtime
+      dockerfile: Dockerfile.egress-proxy
+    restart: unless-stopped
+    environment:
+      EGRESS_PROXY_HOST: "0.0.0.0"
+      EGRESS_PROXY_PORT: "3128"
+    networks:
+      browser_private: {}
+      browser_egress:
+        gw_priority: 1
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "const s=require('node:net').connect(3128,'127.0.0.1');s.once('connect',()=>{s.end();process.exit(0)});s.once('error',()=>process.exit(1));"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  browser-runtime:
+    build:
+      context: ./apps/browser-runtime
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      browser-egress-proxy:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: "8790"
+      BROWSER_RUNTIME_TOKEN: ${BROWSER_RUNTIME_TOKEN:?Set BROWSER_RUNTIME_TOKEN}
+      BROWSER_RUNTIME_PROVIDER: local
+      BROWSER_EGRESS_PROXY_URL: http://browser-egress-proxy:3128
+      BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED: ${BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED:-false}
+      BROWSER_RUNTIME_TEST_SKIP_BROWSER_START: ${BROWSER_RUNTIME_TEST_SKIP_BROWSER_START:-0}
+    networks:
+      browser_private: {}
+    expose:
+      - "8790"
+    shm_size: "1gb"
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8790/health',{headers:{authorization:'Bearer '+process.env.BROWSER_RUNTIME_TOKEN}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+networks:
+  browser_private:
+    internal: true
+  browser_egress:
+    driver: bridge
