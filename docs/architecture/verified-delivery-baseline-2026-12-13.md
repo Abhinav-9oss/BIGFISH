@@ -23,13 +23,13 @@ These are open draft PRs, stacked in dependency order:
 | PR | Scope | Latest inspected CI |
 |---|---|---|
 | #42 | Shared task repository contract | #846 success |
-| #43 | Shared agent repository contract | #852 success |
-| #44 | User-memory repository adapter | #857 success |
+| #43 | Shared agent repository contract | #986 success |
+| #44 | User-memory repository adapter | #927 success |
 | #45 | Workspace project repository | #866 success |
-| #46 | Task API repository boundary | #883 success |
-| #47 | Usage ledger repository boundary | #887 success |
-| #48 | Agent management repository boundary | #888 success |
-| #49 | Schedule repository boundary | #892 success |
+| #46 | Task API repository boundary | #1063 success |
+| #47 | Usage ledger repository boundary | #984 success |
+| #48 | Agent management repository boundary | #987 success |
+| #49 | Schedule repository boundary | #1064 success |
 
 These PRs must be reviewed and integrated in dependency order. A green check on a draft PR is not the same as merged mainline functionality.
 
@@ -37,16 +37,53 @@ These PRs must be reviewed and integrated in dependency order. A green check on 
 
 | PR | Scope | Latest inspected CI |
 |---|---|---|
-| #14 | Shadow browser environment control plane | #894 success; D1 Reliability #11 success |
-| #16 | Universal checkpoint engine foundation | #895 success; D1 Reliability #12 success |
-| #17 | Checkpoint SDK and workflow recovery engine | #897 success; D1 Reliability #14 success |
-| #18 | Browser/terminal/runtime recovery adapters | #349 success |
-| #20 | Terminal/runtime checkpoint host recovery | #356 success |
-| #22 | Restricted terminal executor and browser console | #374 success |
-| #23 | Authenticated WebSocket terminal transport | #386 success |
-| #25 | Terminal checkpoint recovery integration | #399 success |
+| #14 | Shadow browser environment control plane | #995 success; D1 Reliability #25 success |
+| #16 | Universal checkpoint engine foundation | #996 success; D1 Reliability #26 success |
+| #17 | Checkpoint SDK and workflow recovery engine | #997 success; D1 Reliability #27 success |
+| #18 | Browser/terminal/runtime recovery adapters | #998 success |
+| #20 | Terminal/runtime checkpoint host recovery | #999 success |
+| #22 | Restricted terminal executor and browser console | #1000 success |
+| #23 | Authenticated WebSocket terminal transport | #1001 success |
+| #25 | Terminal checkpoint recovery integration | #1002 success |
 
 These PRs are also open drafts and must be reviewed in dependency order. The restricted terminal is not a general-purpose shell or PTY. Physical Chromebook restart/reopen and live Tunnel checks are still separate acceptance tests.
+
+## 2A. Additional implementation stacks and verified hardening
+
+### Zero-cost compute foundation
+
+- PR #13 (hybrid zero-cost compute foundation) is an open draft based on main; latest inspected CI run #994 passed.
+- A worker upsert guard now preserves paused and revoked compute-node states instead of silently reactivating them on heartbeat. The guard passed CI on the PR #13 branch and the dependent checkpoint/terminal branches.
+
+### Reliability, global chat, status, and provider ports
+
+| PR | Scope | Latest inspected CI |
+|---|---|---|
+| #51 | Idempotency and transactional outbox repositories | #1055 success |
+| #52 | Atomic idempotency for intelligence requests | #1056 success |
+| #53 | Transactional outbox delivery | #1057 success |
+| #54 | Global Chat repository boundary | #1058 success |
+| #55 | Agent OS status repository | #1059 success |
+| #56 | Intelligence request repository | #1060 success |
+| #57 | Platform status repository | #1061 success |
+| #59 | Provider-neutral identity and secret ports | Final key-validation checks pending (#1065/#1066 at last inspection) |
+
+These are open draft PRs. PR #58 is a NEXUS change and is intentionally outside this BIGFISH baseline.
+
+### Additional hardening completed on draft branches
+
+- Shadow-environment listings are scoped to both workspace and authenticated owner.
+- Checkpoint retention limits are enforced in the atomic insert predicate; idempotency replay also binds adapter type/version and task/step metadata.
+- Shadow-state validation is compiled TypeScript and covered by API tests.
+- User-memory deletion, schedule lifecycle changes, and agent creation now write their audit records in the same D1 batch as the state change.
+- Task creation rejects inactive assigned agents; usage settlement rejects invalid token counts and provider identities.
+- Agent status queries guard malformed JSON and clamp displayed concurrency to the supported range.
+- Idempotency and outbox persistence reject secret-like values; canonical request hashing preserves prototype-named JSON keys.
+- Public Global Chat rejects common credential-like values before persistence.
+- Terminal/browser checkpoint text redacts common credential patterns; malformed encoded terminal session identifiers are rejected.
+- AUTHCORE JWKS selection now requires a signing-capable Ed25519 key, and auth health reports unavailable when no usable signing key exists.
+
+All items above remain draft-branch work until reviewed and merged. Green CI on these branches is not production acceptance.
 
 ## 3. Remaining roadmap gates
 
