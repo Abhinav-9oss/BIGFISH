@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type WheelEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent, type WheelEvent } from "react";
 import { Camera, Globe2, Instagram, LoaderCircle, LogIn, Music2, RefreshCw, ShieldCheck, X, Youtube } from "lucide-react";
 
 type AuthStatus = "checking" | "signed-out" | "ready" | "forbidden" | "error";
@@ -185,20 +185,40 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
     void perform({ kind: "click", x, y });
   };
   const handleKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.altKey) return;
+    if (event.ctrlKey || event.metaKey) {
+      const shortcutMap: Record<string, string> = {
+        a: "Control+A", c: "Control+C", x: "Control+X", z: "Control+Z", y: "Control+Y",
+        ArrowLeft: "Control+ArrowLeft", ArrowRight: "Control+ArrowRight",
+        Backspace: "Control+Backspace",
+      };
+      const shortcut = shortcutMap[event.key.length === 1 ? event.key.toLowerCase() : event.key];
+      if (shortcut) { event.preventDefault(); void perform({ kind: "key", key: shortcut }); }
+      return;
+    }
     if (event.key.length === 1) {
       event.preventDefault();
       void perform({ kind: "text", text: event.key });
       return;
     }
     const keyMap: Record<string, string> = {
-      Enter: "Enter", Tab: "Tab", Escape: "Escape", Backspace: "Backspace",
+      Enter: "Enter", Tab: event.shiftKey ? "Shift+Tab" : "Tab", Escape: "Escape", Backspace: "Backspace",
       Delete: "Delete", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown",
       ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", Home: "Home",
       End: "End", PageUp: "PageUp", PageDown: "PageDown", " ": "Space",
     };
     const key = keyMap[event.key];
     if (key) { event.preventDefault(); void perform({ kind: "key", key }); }
+  };
+  const handlePaste = (event: ClipboardEvent<HTMLDivElement>) => {
+    const text = event.clipboardData.getData("text/plain");
+    if (!text) return;
+    event.preventDefault();
+    if (text.length > 2000) {
+      setError("Paste is limited to 2,000 characters at a time.");
+      return;
+    }
+    void perform({ kind: "text", text });
   };
   const handleWheel = (event: WheelEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -234,7 +254,7 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
     <div className="nx-browser-status">{busy ? "Working…" : status}</div>
     {error && <div className="nx-browser-error">{error}</div>}
     {((!sessionId && ["Browser unavailable", "Browser session ended", "Browser session expired"].includes(status)) || status === "Browser connection interrupted") && <button className="nx-browser-restart" onClick={() => setSessionGeneration(value => value + 1)} disabled={busy}><RefreshCw size={13}/> Reconnect browser</button>}
-    <div className="nx-browser-stage" ref={stageRef} tabIndex={0} aria-label="Remote browser viewport. Click to interact and type using your keyboard." onClick={handleClick} onKeyDown={handleKey} onWheel={handleWheel}>
+    <div className="nx-browser-stage" ref={stageRef} tabIndex={0} aria-label="Remote browser viewport. Click to interact and type using your keyboard." onClick={handleClick} onKeyDown={handleKey} onPaste={handlePaste} onWheel={handleWheel}>
       {imageUrl ? <img src={imageUrl} alt="Live NEXUS browser view" draggable={false}/> : <div className="nx-browser-empty"><strong>{sessionId ? "Browser is ready" : "Starting secure browser…"}</strong>{sessionId ? "Choose YouTube, Instagram, TikTok or Snapchat above, or enter a website address." : "The browser session will appear here when the runtime connects."}</div>}
     </div>
     <div className="nx-browser-session-actions"><small><ShieldCheck size={12}/> Private session · temporary storage · max 15 minutes · audio streaming not enabled yet</small><button onClick={() => void endSession()} disabled={!sessionId}><X size={13}/> End session</button></div>
