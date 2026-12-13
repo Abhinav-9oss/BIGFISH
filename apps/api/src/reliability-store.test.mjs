@@ -101,6 +101,7 @@ test("rejects invalid stored responses and expires idempotency records", async (
   const fake = fakeD1({ runChanges: 4 });
   const store = new D1IdempotencyStore(fake.db);
   await assert.rejects(store.complete("workspace-1", "request-1", hash, "not-json"), /INVALID_IDEMPOTENCY_RESPONSE/);
+  await assert.rejects(store.complete("workspace-1", "request-1", hash, JSON.stringify({ access_token: "secret" })), /INVALID_IDEMPOTENCY_RESPONSE/);
   assert.equal(await store.expire(), 4);
   assert.match(fake.prepared[0].sql, /expires_at<=/);
 });
@@ -117,6 +118,9 @@ test("appends only valid bounded versioned outbox events", async () => {
   ]);
   const invalid = fakeD1();
   await assert.rejects(new D1OutboxStore(invalid.db).append({ ...event, eventVersion: 0 }), /INVALID_OUTBOX_EVENT/);
+  await assert.rejects(new D1OutboxStore(invalid.db).append({
+    ...event, payloadJson: JSON.stringify({ nested: { authorization: "Bearer secret" } }),
+  }), /INVALID_OUTBOX_EVENT/);
   assert.equal(invalid.prepared.length, 0);
 });
 

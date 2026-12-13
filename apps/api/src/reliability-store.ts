@@ -25,8 +25,26 @@ interface OutboxRow {
   claim_token: string;
 }
 
-function isJson(value: string): boolean {
-  try { JSON.parse(value); return true; } catch { return false; }
+function isSafeJson(value: string): boolean {
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { return false; }
+  let nodes = 0;
+  const sensitiveKey = /(?:password|passwd|secret|authorization|cookie|api[_-]?key|credential|private[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|(^|[_-])token($|[_-]))/i;
+  const visit = (item: unknown, depth: number): boolean => {
+    nodes += 1;
+    if (nodes > 1000 || depth > 8) return false;
+    if (typeof item === "string") return item.length <= 16000;
+    if (item === null || typeof item === "boolean") return true;
+    if (typeof item === "number") return Number.isFinite(item);
+    if (Array.isArray(item)) return item.every((entry) => visit(entry, depth + 1));
+    if (typeof item === "object") {
+      return Object.entries(item as Record<string, unknown>).every(
+        ([key, child]) => !sensitiveKey.test(key) && visit(child, depth + 1),
+      );
+    }
+    return false;
+  };
+  return visit(parsed, 0);
 }
 
 export class D1IdempotencyStore implements IdempotencyStore {
@@ -62,7 +80,7 @@ export class D1IdempotencyStore implements IdempotencyStore {
   }
 
   async complete(workspaceId: string, key: string, requestHash: string, responseJson: string): Promise<boolean> {
-    if (!/^[a-f0-9]{64}$/i.test(requestHash) || responseJson.length > 32000 || !isJson(responseJson)) {
+    if (!/^[a-f0-9]{64}$/i.test(requestHash) || responseJson.length > 32000 || !isSafeJson(responseJson)) {
       throw new Error("INVALID_IDEMPOTENCY_RESPONSE");
     }
     const result = await this.db.prepare(
@@ -99,7 +117,7 @@ export class D1OutboxStore implements OutboxStore {
         !Number.isInteger(input.eventVersion) || input.eventVersion < 1 ||
         !input.aggregateType || input.aggregateType.length > 80 ||
         !input.aggregateId || input.aggregateId.length > 120 ||
-        input.payloadJson.length > 48000 || !isJson(input.payloadJson)) {
+        input.payloadJson.length > 48000 || !isSafeJson(input.payloadJson)) {
       throw new Error("INVALID_OUTBOX_EVENT");
     }
     const result = await this.db.prepare(
