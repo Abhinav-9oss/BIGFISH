@@ -2,7 +2,7 @@ export type NexusFile = { path: string; content: string; updatedAt: number };
 export type NexusSettings = {
   id: "desktop";
   wallpaper: "aurora" | "violet" | "ocean" | "sunset";
-  windows: Array<{ id: "files" | "code" | "settings" | "system" | "browser"; minimized: boolean; maximized: boolean }>;
+  windows: Array<{ id: "files" | "code" | "settings" | "system" | "browser" | "guide"; minimized: boolean; maximized: boolean }>;
   installedApps: string[];
 };
 const DB_NAME = "nexus-pc-local";
@@ -10,7 +10,7 @@ const DB_VERSION = 2;
 const FILES = "files";
 const SETTINGS = "settings";
 const META = "meta";
-const DEFAULT_SETTINGS: NexusSettings = { id: "desktop", wallpaper: "aurora", windows: [], installedApps: ["files", "code", "settings", "system", "browser"] };
+const DEFAULT_SETTINGS: NexusSettings = { id: "desktop", wallpaper: "aurora", windows: [], installedApps: ["files", "code", "settings", "system", "browser", "guide"] };
 
 function openDatabase(): Promise<IDBDatabase> {
   if (!("indexedDB" in window)) return Promise.reject(new Error("This browser does not support local IndexedDB storage."));
@@ -193,7 +193,7 @@ export async function loadSettings(): Promise<NexusSettings> {
   try {
     const value = await requestResult(db.transaction(SETTINGS, "readonly").objectStore(SETTINGS).get("desktop")) as (Omit<NexusSettings, "windows"> & { windows?: unknown }) | undefined;
     if (!value || !["aurora", "violet", "ocean", "sunset"].includes(value.wallpaper)) return DEFAULT_SETTINGS;
-    const validApps = ["files", "code", "settings", "system", "browser"];
+    const validApps = ["files", "code", "settings", "system", "browser", "guide"];
     const windows = Array.isArray(value.windows) ? value.windows.flatMap(item => {
       if (typeof item === "string" && validApps.includes(item)) return [{ id: item as NexusSettings["windows"][number]["id"], minimized: false, maximized: false }];
       if (item && typeof item === "object" && validApps.includes((item as { id?: string }).id ?? "")) {
