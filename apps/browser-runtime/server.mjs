@@ -427,8 +427,10 @@ async function handle(req, res) {
           await session.page.keyboard.insertText(body.text);
         } else if (body.kind === "key") {
           const allowedKeys = new Set([
-            "Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown",
+            "Enter", "Tab", "Shift+Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown",
             "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Space",
+            "Control+A", "Control+C", "Control+X", "Control+Z", "Control+Y",
+            "Control+ArrowLeft", "Control+ArrowRight", "Control+Backspace",
           ]);
           if (typeof body.key !== "string" || !allowedKeys.has(body.key)) {
             return send(res, 400, { error: "UNSUPPORTED_BROWSER_KEY" });
