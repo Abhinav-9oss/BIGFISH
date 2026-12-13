@@ -23,7 +23,7 @@ The service listens on port 8790 by default. Every endpoint, including health, r
 - `DELETE /v1/sessions/{sessionId}` — close a session and discard its context.
 - `GET /health` — authenticated readiness and capacity information.
 
-JSON request bodies are capped at 64 KiB. At most four sessions can exist per process; the default is two. Capacity is reserved before asynchronous context creation so concurrent requests cannot exceed the limit. Browser operations within one session are serialized; overlapping requests receive `409 SESSION_BUSY` rather than racing the same page. Sessions expire after ten minutes of inactivity and have a hard absolute lifetime of fifteen minutes; activity cannot extend the hard limit. Contexts are isolated and do not persist cookies, local storage, or downloads.
+JSON request bodies are capped at 64 KiB. At most four sessions can exist per process; the default is two. Capacity is reserved before asynchronous context creation so concurrent requests cannot exceed the limit. Sessions expire after ten minutes of inactivity and have a hard absolute lifetime of fifteen minutes; activity cannot extend the hard limit. Contexts are isolated and do not persist cookies, local storage, or downloads.
 
 ## Network and data safeguards
 
@@ -38,7 +38,7 @@ DNS checks reduce SSRF risk but cannot provide a formal network boundary against
 
 ## Current milestone boundary
 
-This is the browser execution foundation, not complete TinyFish parity. Agent orchestration integration, explicit interaction policies, durable session checkpoints, visual reasoning, and end-to-end agent workflows remain subsequent milestones. Any future click/type/submit capability must add policy checks and tests before being enabled.
+This is the browser execution foundation, not complete TinyFish parity. A bounded local Qwen3 Agent OS tool loop now supports navigation, inspection, visible-link following and GET-only search. General click/type/fill actions, confirmation policy for consequential actions, durable session checkpoints, visual reasoning, and production end-to-end verification remain subsequent milestones. Any future side-effecting capability must add policy checks and tests before being enabled.
 
 
 ## BIGFISH API integration
