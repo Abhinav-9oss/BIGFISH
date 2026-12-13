@@ -20,7 +20,7 @@ export function canonicalJson(value: unknown): string {
     if (Array.isArray(item)) return item.map((entry) => normalize(entry, depth + 1));
     if (typeof item === "object") {
       const record = item as Record<string, unknown>;
-      const result: Record<string, unknown> = {};
+      const result = Object.create(null) as Record<string, unknown>;
       for (const key of Object.keys(record).sort()) {
         result[key] = normalize(record[key], depth + 1);
       }
