@@ -62,6 +62,10 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
     if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
     imageUrlRef.current = nextUrl;
     setImageUrl(nextUrl);
+    if (pollFailuresRef.current >= 3) {
+      setError("");
+      setStatus("Browser reconnected");
+    }
     pollFailuresRef.current = 0;
   }, [api]);
 
@@ -71,6 +75,10 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
     const key = "nexus.browser.session." + userId;
     const start = async () => {
       setError("");
+      setSessionId("");
+      if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+      imageUrlRef.current = "";
+      setImageUrl("");
       setStatus("Connecting to secure browser runtime…");
       try {
         let id = sessionStorage.getItem(key) || "";
@@ -224,7 +232,7 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
     </div>
     <div className="nx-browser-status">{busy ? "Working…" : status}</div>
     {error && <div className="nx-browser-error">{error}</div>}
-    {!sessionId && ["Browser unavailable", "Browser session ended", "Browser session expired", "Browser connection interrupted"].includes(status) && <button className="nx-browser-restart" onClick={() => setSessionGeneration(value => value + 1)} disabled={busy}><RefreshCw size={13}/> Start a new browser session</button>}
+    ((!sessionId && ["Browser unavailable", "Browser session ended", "Browser session expired"].includes(status)) || status === "Browser connection interrupted") && <button className="nx-browser-restart" onClick={() => setSessionGeneration(value => value + 1)} disabled={busy}><RefreshCw size={13}/> Reconnect browser</button>
     <div className="nx-browser-stage" ref={stageRef} tabIndex={0} aria-label="Remote browser viewport. Click to interact and type using your keyboard." onClick={handleClick} onKeyDown={handleKey} onWheel={handleWheel}>
       {imageUrl ? <img src={imageUrl} alt="Live NEXUS browser view" draggable={false}/> : <div className="nx-browser-empty"><strong>{sessionId ? "Browser is ready" : "Starting secure browser…"}</strong>{sessionId ? "Choose YouTube, Instagram, TikTok or Snapchat above, or enter a website address." : "The browser session will appear here when the runtime connects."}</div>}
     </div>
