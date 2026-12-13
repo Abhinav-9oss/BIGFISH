@@ -26,6 +26,29 @@ test("runtime adapter restores queue/model metadata, not process memory", () => 
   assert.deepEqual(adapter.restore(adapter.capture(state), { manifest: { ...manifest, adapterType: "runtime" } }), state);
 });
 
+test("browser and terminal checkpoint text redacts secret-like values on capture and restore", () => {
+  const browser = new BrowserCheckpointAdapter();
+  const browserPayload = browser.capture({
+    taskId: "task-1", title: "Search", phase: "result_ready",
+    result: `{"password":"hunter2"} Authorization: Bearer abc123 token=topsecret`,
+  });
+  assert.doesNotMatch(JSON.stringify(browserPayload), /abc123|topsecret|hunter2/);
+
+  const terminal = new TerminalCheckpointAdapter();
+  const terminalPayload = terminal.capture({
+    sessionId: "term-1", workingDirectory: "/workspace", shell: "restricted",
+    outputTail: "API_KEY=supersecret",
+    commandHistory: [{
+      commandId: "command-0001", command: "write notes.txt token=secretvalue",
+      output: "password=hunter2", exitCode: 0, completedAt: 123,
+    }],
+  });
+  const serialized = JSON.stringify(terminalPayload);
+  assert.doesNotMatch(serialized, /supersecret|secretvalue|hunter2/);
+  const restored = terminal.restore(terminalPayload, { manifest: { ...manifest, adapterType: "terminal" } });
+  assert.doesNotMatch(JSON.stringify(restored), /supersecret|secretvalue|hunter2/);
+});
+
 test("browser checkpoints reject unsafe schemes and redact URL credentials", () => {
   const adapter = new BrowserCheckpointAdapter();
   const captured = adapter.capture({
@@ -43,15 +66,4 @@ test("browser checkpoints reject unsafe schemes and redact URL credentials", () 
   const restored = adapter.restore(captured, { manifest });
   assert.equal(restored.tabUrls.length, 3);
   assert.doesNotMatch(JSON.stringify(restored), /javascript:|password|secretvalue|fragmentsecret/);
-});
-
-test("browser checkpoint result redacts credential-like text", () => {
-  const adapter = new BrowserCheckpointAdapter();
-  const captured = adapter.capture({
-    taskId: "task-1", title: "Result", phase: "result_ready",
-    result: "Authorization: Bearer abcdef123456 token=supersecret",
-  });
-  assert.doesNotMatch(JSON.stringify(captured), /abcdef123456|supersecret/);
-  const restored = adapter.restore(captured, { manifest });
-  assert.doesNotMatch(JSON.stringify(restored), /abcdef123456|supersecret/);
 });
