@@ -4,6 +4,7 @@ import { D1ScheduleRepository } from "../.test-dist/schedule-store.js";
 
 function createFakeD1({ scheduleRows = [], agentRow = null, runChanges = 1 } = {}) {
   const prepared = [];
+  const batches = [];
   const db = {
     prepare(sql) {
       const statement = {
@@ -17,8 +18,12 @@ function createFakeD1({ scheduleRows = [], agentRow = null, runChanges = 1 } = {
       prepared.push(statement);
       return statement;
     },
+    async batch(statements) {
+      batches.push(statements);
+      return statements.map((_, index) => ({ success: true, meta: { changes: index === 0 ? runChanges : 1 } }));
+    },
   };
-  return { db, prepared };
+  return { db, prepared, batches };
 }
 
 test("lists schedules only for the requested workspace and maps provider rows", async () => {
@@ -57,11 +62,16 @@ test("creates a schedule only for an active scheduling-enabled agent", async () 
   assert.deepEqual(fake.prepared[0].values, ["agent-1", "workspace-1"]);
   assert.match(fake.prepared[1].sql, /status='active'/);
   assert.match(fake.prepared[1].sql, /configuration_json=\?/);
+  assert.equal(fake.batches.length, 1);
+  assert.equal(fake.batches[0].length, 2);
   assert.deepEqual(fake.prepared[1].values, [
     "schedule-1", "workspace-1", "agent-1", "owner-1", "Daily review",
     JSON.stringify({ instructions: "Review progress" }), 60, 60,
     "agent-1", "workspace-1", config,
   ]);
+  assert.match(fake.prepared[2].sql, /WHERE changes\(\) = 1/);
+  assert.equal(fake.prepared[2].values[2], "owner-1");
+  assert.equal(fake.prepared[2].values[3], "schedule.created");
 });
 
 test("rejects missing or inactive agents", async () => {
@@ -107,6 +117,9 @@ test("rejects malformed agent policy and detects policy changes before insert", 
 
 test("updates schedule status only within the requested workspace", async () => {
   const fake = createFakeD1();
-  assert.equal(await new D1ScheduleRepository(fake.db).setStatus("workspace-1", "schedule-1", "paused"), true);
+  assert.equal(await new D1ScheduleRepository(fake.db).setStatus("workspace-1", "schedule-1", "owner-1", "paused"), true);
   assert.deepEqual(fake.prepared[0].values, ["paused", "schedule-1", "workspace-1"]);
+  assert.equal(fake.prepared[1].values[2], "owner-1");
+  assert.equal(fake.prepared[1].values[3], "schedule.paused");
+  assert.equal(fake.batches.length, 1);
 });
