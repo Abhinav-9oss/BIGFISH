@@ -16,6 +16,7 @@
     "wrangler": "^4.86.0"
   },
   "dependencies": {
-    "@bigfish/contracts": "0.1.0"
+    "@bigfish/contracts": "0.1.0",
+    "@bigfish/checkpoint-sdk": "0.1.0"
   }
 }
