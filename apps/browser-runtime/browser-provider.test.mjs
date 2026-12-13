@@ -113,3 +113,36 @@ test("remote-cdp provider redacts credential-bearing endpoint details from conne
     },
   );
 });
+
+test("cloudflare-browser-run provider is wired through the provider selector", async () => {
+  const accountId = "0123456789abcdef0123456789abcdef";
+  const sessionId = "1909cef7-23e8-4394-bc31-27404bf4348f";
+  const endpoint = `wss://api.cloudflare.com/client/v4/accounts/${accountId}/browser-rendering/devtools/browser/${sessionId}`;
+  const browser = fakeBrowser();
+  const chromium = {
+    launch: async () => { throw new Error("unexpected local launch"); },
+    connectOverCDP: async (url) => {
+      assert.equal(url, endpoint);
+      return browser;
+    },
+  };
+  const fetchImpl = async (_url, options) => ({
+    ok: true,
+    status: options.method === "POST" ? 200 : 200,
+    json: async () => options.method === "POST"
+      ? { sessionId, webSocketDebuggerUrl: endpoint }
+      : { status: "closing" },
+  });
+  const result = await connectBrowser({
+    chromium,
+    env: {
+      BROWSER_PROVIDER: "cloudflare-browser-run",
+      CLOUDFLARE_ACCOUNT_ID: accountId,
+      CLOUDFLARE_API_TOKEN: "cloudflare-provider-test-token",
+    },
+    fetchImpl,
+  });
+  assert.equal(result.provider, "cloudflare-browser-run");
+  await result.close();
+  assert.equal(browser.isConnected(), true);
+});
