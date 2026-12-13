@@ -1,8 +1,8 @@
 import type { CheckpointAdapter, CheckpointManifest } from "./index.js";
 
 const SENSITIVE_VALUE_PATTERNS = [
-  /\\b(password|passwd|secret|token|api[_-]?key|authorization)\\b\\s*[:=]\\s*(?:"[^"]*"|'[^']*'|[^\\s,;]+)/gi,
-  /\\bBearer\\s+[A-Za-z0-9._~+/-]+=*/gi,
+  /\b(password|passwd|secret|token|api[_-]?key|authorization)\b\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,;]+)/gi,
+  /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi,
 ];
 function redactCheckpointText(value: string): string {
   return SENSITIVE_VALUE_PATTERNS.reduce((text, pattern, index) =>
@@ -78,7 +78,7 @@ export class TerminalCheckpointAdapter implements CheckpointAdapter<TerminalSess
       if (typeof item.commandId!=="string" || !/^[a-zA-Z0-9-]{8,80}$/.test(item.commandId) || typeof item.command!=="string" ||
         item.command.length>1000 || typeof item.output!=="string" || item.output.length>8000 || !Number.isInteger(item.exitCode) ||
         typeof item.completedAt!=="number" || !Number.isFinite(item.completedAt)) throw new Error("TERMINAL_CHECKPOINT_HISTORY_INVALID");
-      return {commandId:item.commandId,command:item.command,output:item.output,exitCode:item.exitCode as number,completedAt:item.completedAt};
+      return {commandId:item.commandId,command:redactCheckpointText(item.command),output:redactCheckpointText(item.output),exitCode:item.exitCode as number,completedAt:item.completedAt};
     }) : undefined;
     if(commandHistory && commandHistory.length>100) throw new Error("TERMINAL_CHECKPOINT_HISTORY_INVALID");
     return { sessionId:v.sessionId, workingDirectory:v.workingDirectory, shell:v.shell as TerminalSessionSnapshot["shell"],
