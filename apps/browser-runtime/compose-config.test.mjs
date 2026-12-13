@@ -20,7 +20,7 @@ test("browser runtime Docker image copies every imported provider module", async
     "cloudflare-browser-run.mjs",
     "provider-smoke.mjs",
   ]) {
-    assert.match(dockerfile, new RegExp(`COPY ${module.replace(".", "\\\\.")} \\\\${module}`));
+    assert.ok(dockerfile.includes(`COPY ${module} ./${module}`), `Dockerfile must copy ${module}`);
   }
   const packageJson = JSON.parse(await readFile(new URL("./package.json", import.meta.url), "utf8"));
   assert.equal(packageJson.scripts["smoke:provider"], "node provider-smoke.mjs");
