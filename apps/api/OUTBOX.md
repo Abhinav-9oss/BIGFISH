@@ -1,7 +1,9 @@
 # Transactional outbox delivery
 
-The API writes domain state and its outbox event in one D1 batch transaction. The outbox
-dispatcher is deliberately dormant until both an internal service binding named
+The intelligence-request producer writes the task, task event, idempotency completion (when
+used), and its versioned outbox event in one D1 batch transaction. Other aggregate mutation
+paths do not yet emit outbox events. The outbox dispatcher is deliberately dormant until both
+an internal service binding named
 `OUTBOX_SINK` and a secret named `OUTBOX_DELIVERY_SECRET` are configured.
 
 ## Current event contract

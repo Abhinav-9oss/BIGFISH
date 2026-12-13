@@ -126,3 +126,29 @@ export interface BrowserProviderAdapter<TBrowser = unknown> {
   connect(): Promise<TBrowser>;
   close(browser: TBrowser): Promise<void>;
 }
+
+
+export interface VerifiedIdentity {
+  subject: string;
+  email: string;
+  displayName: string | null;
+  role: string;
+  expiresAt: number;
+}
+
+export type IdentityVerificationResult =
+  | { verified: true; identity: VerifiedIdentity }
+  | { verified: false; reason: string };
+
+/** Provider-neutral access-token verification; provider-specific claims stay in adapters. */
+export interface IdentityProvider {
+  verifyAccessToken(token: string): Promise<IdentityVerificationResult>;
+}
+
+/** Names are intentionally allowlisted; callers cannot enumerate environment secrets. */
+export type SecretName = "local_runtime_token" | "browser_runtime_token" | "outbox_delivery_secret";
+
+/** Read-only secret access. Secret material must never be logged or persisted in source control. */
+export interface SecretProvider {
+  getSecret(name: SecretName): Promise<string | null>;
+}

@@ -159,6 +159,8 @@ export interface AgentListRecord {
 export interface CreateAgentInput {
   id: string;
   workspaceId: string;
+  /** Authenticated workspace member responsible for the creation audit event. */
+  createdBy: string;
   name: string;
   description: string;
   role: string;
