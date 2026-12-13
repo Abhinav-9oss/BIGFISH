@@ -22,7 +22,10 @@ function createFakeD1({ rows = [], deleteChanges = 1 } = {}) {
     },
     async batch(statements) {
       batches.push(statements);
-      return statements.map(() => ({ success: true, meta: { changes: 1 } }));
+      return statements.map((statement, index) => ({
+        success: true,
+        meta: { changes: index === 0 ? deleteChanges : (deleteChanges === 1 ? 1 : 0) },
+      }));
     },
   };
   return { db, prepared, batches };
@@ -100,5 +103,6 @@ test("deletes only within workspace and user scope and writes an audit event aft
 test("does not create an audit event when the scoped memory does not exist", async () => {
   const fake = createFakeD1({ deleteChanges: 0 });
   assert.equal(await new D1MemoryRepository(fake.db).deleteForUser("workspace-1", "user-1", "missing"), false);
-  assert.equal(fake.prepared.length, 1);
+  assert.equal(fake.batches.length, 1);
+  assert.equal(fake.batches[0][1].values[3], "memory.deleted");
 });
