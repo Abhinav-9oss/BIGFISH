@@ -8,7 +8,7 @@ const manifest = { schemaVersion: 1, engineVersion: "1.1.0", adapterType: "brows
 
 test("browser adapter restores portable tab/task state without lease credentials", () => {
   const adapter = new BrowserCheckpointAdapter();
-  const state = { taskId: "task-1", title: "Search", phase: "result_ready", result: "done", tabUrls: ["https://example.com"] };
+  const state = { taskId: "task-1", title: "Search", phase: "result_ready", result: "done", tabUrls: ["https://example.com/"] };
   assert.deepEqual(adapter.restore(adapter.capture(state), { manifest }), state);
   assert.equal("leaseToken" in adapter.capture({ ...state, leaseToken: "must-not-be-persisted" }), false);
 });
