@@ -310,6 +310,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       const project = await new D1ProjectRepository(env.DB).createForWorkspace({
         id,
         workspaceId: session.membership.workspace_id,
+        createdBy: session.membership.id,
         name,
         description,
         createdBy: session.membership.id,
