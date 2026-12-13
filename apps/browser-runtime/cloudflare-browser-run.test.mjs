@@ -159,3 +159,20 @@ test("treats a provider-side session already closed as a successful cleanup", as
   await assert.doesNotReject(connected.close());
   assert.equal(deleteCalls, 1);
 });
+
+test("cleans up a created session when Cloudflare returns an unexpected endpoint", async () => {
+  const calls = [];
+  const chromium = { connectOverCDP: async () => { throw new Error("must not connect"); } };
+  const fetchImpl = async (url, options) => {
+    calls.push({ url, method: options.method });
+    return options.method === "POST"
+      ? response({ sessionId, webSocketDebuggerUrl: "wss://unexpected.example/browser" })
+      : response({ status: "closing" });
+  };
+  await assert.rejects(
+    connectCloudflareBrowserRun({ chromium, env, fetchImpl }),
+    /unexpected WebSocket endpoint/,
+  );
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].method, "DELETE");
+});
