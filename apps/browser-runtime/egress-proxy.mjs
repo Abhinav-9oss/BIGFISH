@@ -154,13 +154,30 @@ export async function createPinnedEgressProxy({
   let closing = false;
   const server = http.createServer({ maxHeaderSize: MAX_HEADER_BYTES }, async (request, response) => {
     let upstream;
+    let clientClosed = request.socket.destroyed || request.aborted || response.destroyed;
+    // Install cancellation listeners before awaiting DNS. A completed request
+    // body does not imply the client socket is still connected.
+    request.socket.once("close", () => {
+      clientClosed = true;
+      upstream?.destroy();
+    });
+    request.once("aborted", () => {
+      clientClosed = true;
+      upstream?.destroy();
+    });
+    response.once("close", () => {
+      if (!response.writableFinished) {
+        clientClosed = true;
+        upstream?.destroy();
+      }
+    });
     try {
       const target = parseHttpTarget(request, allowLoopbackForTests);
       if (request.method !== "GET" && request.method !== "HEAD") {
         throw Object.assign(new Error("EGRESS_HTTP_METHOD_NOT_ALLOWED"), { statusCode: 403 });
       }
       const pinned = await resolvePinnedAddress(target.host, { resolver, allowLoopbackForTests });
-      if (closing || request.aborted || response.destroyed) return;
+      if (closing || clientClosed || request.aborted || request.socket.destroyed || response.destroyed) return;
       const headers = { ...request.headers, host: target.url.host };
       const connectionTokens = String(headers.connection || "").split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
       for (const token of connectionTokens) delete headers[token];
@@ -181,12 +198,7 @@ export async function createPinnedEgressProxy({
       upstream.on("error", (error) => {
         if (!response.destroyed) sendProxyError(response, error);
       });
-      response.once("close", () => {
-        // If the browser disconnects or the proxy shuts down before the
-        // response is complete, stop the outbound request as well.
-        if (!response.writableFinished) upstream?.destroy();
-      });
-      request.on("aborted", () => upstream.destroy());
+      // Cancellation listeners were attached before DNS resolution above.
       request.pipe(upstream);
     } catch (error) {
       upstream?.destroy();
