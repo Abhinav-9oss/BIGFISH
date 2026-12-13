@@ -156,7 +156,6 @@ export async function connectCloudflareBrowserRun({
     sessionId,
     close: async () => {
       if (closed) return;
-      closed = true;
       await browser.close().catch(() => {});
       try {
         await providerRequest(fetchImpl, `${API_ORIGIN}${sessionPath(accountId, sessionId)}`, {
@@ -166,6 +165,7 @@ export async function connectCloudflareBrowserRun({
       } catch (error) {
         if (error?.providerStatus !== 404) throw error;
       }
+      closed = true;
     },
   };
 }
