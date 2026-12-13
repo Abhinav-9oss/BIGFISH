@@ -4,6 +4,7 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { chromium } from "playwright";
 import { connectBrowser } from "./browser-provider.mjs";
+import { watchBrowserConnection } from "./browser-lifecycle.mjs";
 
 const PORT = Number(process.env.PORT || 8790);
 const TOKEN = process.env.BROWSER_RUNTIME_TOKEN || "";
@@ -23,6 +24,7 @@ const sessions = new Map();
 let reservedSessions = 0;
 let browser;
 let browserProvider = "local";
+let browserConnection;
 
 if (TOKEN.length < 32) {
   console.error("BROWSER_RUNTIME_TOKEN must contain at least 32 characters.");
@@ -182,6 +184,9 @@ function releaseSession(session) {
 }
 
 async function createSession() {
+  if (!browserConnection?.isConnected()) {
+    throw Object.assign(new Error("BROWSER_RUNTIME_UNAVAILABLE"), { status: 503 });
+  }
   if (sessions.size + reservedSessions >= MAX_SESSIONS) {
     throw Object.assign(new Error("SESSION_CAPACITY_REACHED"), { status: 429 });
   }
@@ -353,7 +358,7 @@ async function handle(req, res) {
   if (!authorized(req)) return send(res, 401, { error: "UNAUTHORIZED" });
   const url = new URL(req.url || "/", "http://runtime.local");
   if (req.method === "GET" && url.pathname === "/health") {
-    return send(res, 200, { ready: Boolean(browser?.isConnected()), sessions: sessions.size, maxSessions: MAX_SESSIONS });
+    return send(res, browserConnection?.isConnected() ? 200 : 503, { ready: Boolean(browserConnection?.isConnected()), provider: browserProvider, sessions: sessions.size, maxSessions: MAX_SESSIONS });
   }
   try {
     if (req.method === "POST" && url.pathname === "/v1/sessions") {
@@ -500,6 +505,10 @@ async function start() {
   const connected = await connectBrowser({ chromium, env: process.env, testOnlyNoSandbox });
   browser = connected.browser;
   browserProvider = connected.provider;
+  browserConnection = watchBrowserConnection(browser, async () => {
+    console.error("BROWSER_RUNTIME_BROWSER_DISCONNECTED");
+    await Promise.all([...sessions.keys()].map((id) => closeSession(id)));
+  });
   server.listen(PORT, "0.0.0.0", () => {
     console.log(JSON.stringify({
       event: "bigfish.browser_runtime.started",
@@ -518,6 +527,7 @@ async function shutdown() {
   clearInterval(cleanup);
   for (const id of [...sessions.keys()]) await closeSession(id);
   await new Promise((resolve) => server.close(() => resolve()));
+  browserConnection?.dispose();
   await browser?.close().catch(() => {});
 }
 process.on("SIGTERM", () => { void shutdown().finally(() => process.exit(0)); });
