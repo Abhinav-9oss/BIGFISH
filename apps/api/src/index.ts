@@ -992,6 +992,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
     try {
       const eventId = crypto.randomUUID();
+      const taskEventId = crypto.randomUUID();
       const eventPayload = JSON.stringify({ taskId: id, agentId, taskType });
       const taskInsert = env.DB.prepare(
         "INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority) " +
@@ -1001,7 +1002,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       const eventInsert = env.DB.prepare(
         "INSERT INTO task_events (id,workspace_id,task_id,actor_id,event_type,payload_json) " +
         "SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM tasks WHERE id=? AND workspace_id=?)",
-      ).bind(crypto.randomUUID(), session.membership.workspace_id, id, session.membership.id,
+      ).bind(taskEventId, session.membership.workspace_id, id, session.membership.id,
         "intelligence.request_queued", JSON.stringify({ agentId, taskType }), id, session.membership.workspace_id);
       const outboxInsert = env.DB.prepare(
         "INSERT INTO outbox_events (id,workspace_id,event_type,event_version,aggregate_type,aggregate_id,payload_json) " +
@@ -1026,7 +1027,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
             "AND EXISTS (SELECT 1 FROM task_events WHERE id=? AND workspace_id=? AND task_id=?) " +
             "AND EXISTS (SELECT 1 FROM outbox_events WHERE id=? AND workspace_id=? AND aggregate_id=?)",
           ).bind(responseJson, session.membership.workspace_id, idempotencyKey, requestHash,
-            id, session.membership.workspace_id, eventInsert.values[0], session.membership.workspace_id, id,
+            id, session.membership.workspace_id, taskEventId, session.membership.workspace_id, id,
             eventId, session.membership.workspace_id, id),
         ]);
         if (Number(results[0]?.meta.changes ?? 0) !== 1) {
