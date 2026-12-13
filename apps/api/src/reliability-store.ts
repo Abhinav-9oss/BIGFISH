@@ -29,7 +29,10 @@ function isSafeJson(value: string): boolean {
   let parsed: unknown;
   try { parsed = JSON.parse(value); } catch { return false; }
   let nodes = 0;
-  const sensitiveKey = /(?:password|passwd|secret|authorization|cookie|api[_-]?key|credential|private[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|(^|[_-])token($|[_-]))/i;
+  const sensitiveKey = (key: string): boolean => {
+    const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+    return ["password", "passwd", "secret", "authorization", "cookie", "apikey", "credential", "privatekey"].some((part) => normalized.includes(part)) || normalized.endsWith("token");
+  };
   const visit = (item: unknown, depth: number): boolean => {
     nodes += 1;
     if (nodes > 1000 || depth > 8) return false;
@@ -39,7 +42,7 @@ function isSafeJson(value: string): boolean {
     if (Array.isArray(item)) return item.every((entry) => visit(entry, depth + 1));
     if (typeof item === "object") {
       return Object.entries(item as Record<string, unknown>).every(
-        ([key, child]) => !sensitiveKey.test(key) && visit(child, depth + 1),
+        ([key, child]) => !sensitiveKey(key) && visit(child, depth + 1),
       );
     }
     return false;

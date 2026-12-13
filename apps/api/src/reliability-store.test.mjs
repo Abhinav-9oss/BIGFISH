@@ -119,7 +119,7 @@ test("appends only valid bounded versioned outbox events", async () => {
   const invalid = fakeD1();
   await assert.rejects(new D1OutboxStore(invalid.db).append({ ...event, eventVersion: 0 }), /INVALID_OUTBOX_EVENT/);
   await assert.rejects(new D1OutboxStore(invalid.db).append({
-    ...event, payloadJson: JSON.stringify({ nested: { authorization: "Bearer secret" } }),
+    ...event, payloadJson: JSON.stringify({ nested: { sessionToken: "Bearer secret" } }),
   }), /INVALID_OUTBOX_EVENT/);
   assert.equal(invalid.prepared.length, 0);
 });
