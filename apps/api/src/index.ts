@@ -761,7 +761,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       const nodes = (rows.results ?? []).map((node) => {
         let capabilities: Record<string, unknown> = {};
         try { capabilities = JSON.parse(node.capabilities_json) as Record<string, unknown>; } catch { /* malformed metadata is not trusted */ }
-        const fresh = Date.parse(node.last_seen_at) > Date.now() - 120000;
+        const fresh = Date.parse(node.last_seen_at) > Date.now() - 7 * 60 * 1000;
         return {
           id: node.id, ownerId: node.owner_id, type: node.node_type,
           state: node.status === "paused" ? "paused" : fresh && node.status === "online" ? "online" : "offline",
