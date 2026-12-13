@@ -94,8 +94,13 @@ export default function NexusPCApp() {
     const name = entered.trim();
     const markerPath = name + "/nexus-folder-marker.txt";
     if (!validPath(markerPath) || files.some(file => file.path === name || file.path === markerPath || file.path.startsWith(name + "/") || name.startsWith(file.path + "/"))) { setError("Choose a valid folder name without file or folder collisions."); return; }
-    await updateFile(markerPath, "");
-    setStatus("Folder created locally");
+    try {
+      await updateFile(markerPath, "");
+      setStatus("Folder created locally");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not create this folder.");
+      setStatus("Folder creation failed");
+    }
   };
   const removeFolder = async (folder: string) => {
     if (!window.confirm("Delete folder " + folder + " and all its files?")) return;
@@ -115,8 +120,13 @@ export default function NexusPCApp() {
     if (entered === null) return;
     const path = entered.trim();
     if (!validPath(path) || files.some(file => file.path === path || file.path.startsWith(path + "/") || path.startsWith(file.path + "/"))) { setError("Choose a valid path that does not collide with an existing file or folder."); return; }
-    await updateFile(path, "// New NEXUS file\n");
-    setSelectedPath(path); setSource("// New NEXUS file\n"); openApp("code");
+    try {
+      await updateFile(path, "// New NEXUS file\n");
+      setSelectedPath(path); setSource("// New NEXUS file\n"); openApp("code");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not create this file.");
+      setStatus("File creation failed");
+    }
   };
   const renameFile = async (file: NexusFile) => {
     const entered = window.prompt("Rename file", file.path);
@@ -139,11 +149,16 @@ export default function NexusPCApp() {
   };
   const removeFile = async (path: string) => {
     if (!window.confirm("Delete " + path + " from this browser?")) return;
-    await deleteFile(path);
-    const next = files.filter(file => file.path !== path); setFiles(next);
-    delete draftsRef.current[path];
-    if (selectedPath === path) { const nextFile = next[0]; setSelectedPath(nextFile?.path ?? ""); setSource(nextFile ? (draftsRef.current[nextFile.path] ?? nextFile.content) : ""); }
-    setStatus("File deleted locally");
+    try {
+      await deleteFile(path);
+      const next = files.filter(file => file.path !== path); setFiles(next);
+      delete draftsRef.current[path];
+      if (selectedPath === path) { const nextFile = next[0]; setSelectedPath(nextFile?.path ?? ""); setSource(nextFile ? (draftsRef.current[nextFile.path] ?? nextFile.content) : ""); }
+      setStatus("File deleted locally");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not delete this file.");
+      setStatus("File deletion failed");
+    }
   };
   const chooseFile = (file: NexusFile) => { setSelectedPath(file.path); setSource(draftsRef.current[file.path] ?? file.content); openApp("code"); };
   const uploadFiles = async (event: ChangeEvent<HTMLInputElement>) => {
