@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { selectModelRoute, canExecuteTool, mayUseForTraining, CloudflareWorkersAIAdapter, LocalModelRuntimeAdapter, OpenAICompatibleAdapter, IntelligenceOrchestrator, AgentExecutionEngine } from "../dist/index.js";
+import { selectModelRoute, estimateCostUsd, canExecuteTool, mayUseForTraining, CloudflareWorkersAIAdapter, LocalModelRuntimeAdapter, OpenAICompatibleAdapter, IntelligenceOrchestrator, AgentExecutionEngine } from "../dist/index.js";
 
 const capabilities = { streaming: true, tools: true, vision: false, embeddings: false };
 const request = { messages: [], taskType: "chat", preferredMode: "automatic" };
