@@ -66,8 +66,6 @@ jobs:
         run: python .github/scripts/test_browser_sessions.py
       - name: Test compute-node revocation and registration isolation
         run: python .github/scripts/test_compute_node_registration.py
-      - name: Test compute-node revocation and registration isolation
-        run: python .github/scripts/test_compute_node_registration.py
       - name: Validate isolated production Agent OS migration
         run: |
           python3 - <<'PY'
