@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { D1WorkspaceRepository } from "./d1-workspace-repository.ts";
+import { D1WorkspaceRepository } from "../.test-dist/d1-workspace-repository.js";
 
 function createFakeD1() {
   const prepared = [];
