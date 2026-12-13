@@ -1,3 +1,5 @@
+import { validateWorkspaceFiles } from "./nexus-workspace-validation.mjs";
+export { validateBackup } from "./nexus-workspace-validation.mjs";
 export type NexusFile = { path: string; content: string; updatedAt: number };
 export type NexusSettings = {
   id: "desktop";
@@ -202,12 +204,15 @@ export async function deleteFiles(paths: string[]): Promise<void> {
   }
 }
 export async function replaceFiles(files: NexusFile[]): Promise<void> {
+  // Enforce all workspace invariants at the persistence boundary as well as
+  // in the UI. Callers must never be able to bypass backup/import limits.
+  const safeFiles = validateWorkspaceFiles(files);
   const db = await openDatabase();
   try {
     const tx = db.transaction(FILES, "readwrite");
     const store = tx.objectStore(FILES);
     store.clear();
-    for (const file of files) store.put(file);
+    for (const file of safeFiles) store.put(file);
     await new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error("Could not save imported workspace."));
@@ -267,27 +272,4 @@ export async function seedWorkspace(): Promise<NexusFile[]> {
     });
   } finally { db.close(); }
   return listFiles();
-}
-export function validateBackup(value: unknown): NexusFile[] {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Backup must be a NEXUS workspace JSON object.");
-  const backup = value as { format?: unknown; files?: unknown };
-  if (backup.format !== "nexus-local-workspace-v1" || !Array.isArray(backup.files)) throw new Error("Unsupported backup format.");
-  if (backup.files.length > 500) throw new Error("Backup contains more than 500 files.");
-  const seen = new Set<string>();
-  let total = 0;
-  const files = backup.files.map((item): NexusFile => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Backup contains an invalid file entry.");
-    const file = item as Record<string, unknown>;
-    const path = typeof file.path === "string" ? file.path : "";
-    const content = typeof file.content === "string" ? file.content : null;
-    const segments = path.split("/");
-    if (!path || path.length > 240 || segments.length > 8 || segments.some(part => !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(part)) || path.startsWith("/") || path.includes("..")) throw new Error("Backup contains an unsafe file path.");
-    if (seen.has(path)) throw new Error("Backup contains duplicate file paths.");
-    if ([...seen].some(existing => existing.startsWith(path + "/") || path.startsWith(existing + "/"))) throw new Error("Backup contains file and folder path collisions.");
-    if (content === null || content.length > 250000) throw new Error("A backup file is too large or has invalid content.");
-    seen.add(path); total += new TextEncoder().encode(content).byteLength;
-    return { path, content, updatedAt: typeof file.updatedAt === "number" ? file.updatedAt : Date.now() };
-  });
-  if (total > 5_000_000) throw new Error("Backup exceeds the 5 MB workspace limit.");
-  return files;
 }
