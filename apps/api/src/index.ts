@@ -126,10 +126,6 @@ async function verifyBearer(request: Request, env: Env, onFailure?: (reason: str
   }
 }
 
-function workspaceIdFor(userId: string): string {
-  return "personal_" + userId;
-}
-
 async function ensureWorkspace(env: Env, claims: AuthClaims) {
   const displayName = typeof claims.name === "string" ? claims.name.slice(0, 100) : null;
   const result = await new D1WorkspaceRepository(env.DB).ensurePersonalWorkspace({
