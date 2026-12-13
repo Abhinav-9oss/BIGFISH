@@ -351,3 +351,38 @@ export interface ScheduleRepository {
   createForWorkspace(input: CreateScheduleInput): Promise<ScheduleCreationResult>;
   setStatus(workspaceId: string, scheduleId: string, status: "active" | "paused"): Promise<boolean>;
 }
+
+
+export interface BrowserSessionRecord {
+  id: string;
+  runtimeSessionId: string;
+  expiresAt: string;
+  hardExpiresAt: string;
+}
+
+export interface ReserveBrowserSessionInput {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  provisionalRuntimeSessionId: string;
+  expiresAt: string;
+  hardExpiresAt: string;
+  maxActiveSessions: number;
+}
+
+/** Tenant-scoped durable metadata for isolated remote browser sessions. */
+export interface BrowserSessionRepository {
+  pruneExpired(): Promise<number>;
+  reserveForUser(input: ReserveBrowserSessionInput): Promise<boolean>;
+  setRuntimeSession(
+    workspaceId: string,
+    userId: string,
+    sessionId: string,
+    runtimeSessionId: string,
+    expiresAt: string,
+    hardExpiresAt: string,
+  ): Promise<boolean>;
+  getForUser(workspaceId: string, userId: string, sessionId: string): Promise<BrowserSessionRecord | null>;
+  deleteForUser(workspaceId: string, userId: string, sessionId: string): Promise<boolean>;
+  touchForUser(workspaceId: string, userId: string, sessionId: string, idleExpiresAt: string): Promise<boolean>;
+}
