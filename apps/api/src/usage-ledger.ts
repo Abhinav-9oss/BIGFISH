@@ -57,6 +57,15 @@ export class D1UsageLedger implements UsageLedger {
     actualCostUsd: number,
   ): Promise<void> {
     if (!Number.isFinite(actualCostUsd) || actualCostUsd < 0) throw new Error("Invalid actual provider cost");
+    if (!workspaceId || !reservationId || !model ||
+        typeof model.providerId !== "string" || !model.providerId.trim() || model.providerId.length > 120 ||
+        typeof model.modelId !== "string" || !model.modelId.trim() || model.modelId.length > 160) {
+      throw new Error("Invalid usage identity");
+    }
+    if (!Number.isSafeInteger(inputTokens) || inputTokens < 0 ||
+        !Number.isSafeInteger(outputTokens) || outputTokens < 0) {
+      throw new Error("Invalid token usage");
+    }
     const usageId = crypto.randomUUID();
     const now = new Date().toISOString();
     await this.db.batch([
