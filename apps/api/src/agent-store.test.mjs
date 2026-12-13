@@ -40,6 +40,17 @@ function createFakeD1({
   return { db, prepared, batches };
 }
 
+test("rejects agent creation without an authenticated audit actor before writing", async () => {
+  const fake = createFakeD1();
+  await assert.rejects(() => new D1AgentRepository(fake.db).createForWorkspace({
+    id: "agent-1", workspaceId: "workspace-1", createdBy: "", name: "Research",
+    description: "", role: "research", managerAgentId: null,
+    allowDelegation: false, allowScheduling: false, maxConcurrency: 1,
+  }), /INVALID_AGENT/);
+  assert.equal(fake.batches.length, 0);
+  assert.equal(fake.prepared.length, 0);
+});
+
 test("loads a workspace-scoped agent and safely normalizes configuration", async () => {
   const fake = createFakeD1({ agentRow: {
     id: "agent-1", workspace_id: "workspace-1", name: "Research",
