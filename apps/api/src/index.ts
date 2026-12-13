@@ -419,6 +419,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       const agent = await new D1AgentRepository(env.DB).createForWorkspace({
         id,
         workspaceId: session.membership.workspace_id,
+        createdBy: session.membership.id,
         name,
         description,
         role,
