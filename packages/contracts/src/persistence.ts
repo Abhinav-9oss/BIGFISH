@@ -435,8 +435,9 @@ export interface ClaimedOutboxEvent {
 
 /**
  * Durable at-least-once outbox delivery. Consumers must be idempotent.
- * Domain repositories must append their event in the same provider transaction
- * as the aggregate mutation; standalone append is for independent events only.
+ * append() writes an independent event. Aggregate adapters must include their
+ * outbox insert in the same provider transaction as the aggregate mutation;
+ * wiring those producers is a separate integration step.
  */
 export interface OutboxStore {
   append(input: AppendOutboxEventInput): Promise<boolean>;
