@@ -3,7 +3,7 @@ import { Cpu, LoaderCircle, Play, RefreshCw, ShieldCheck, Square } from "lucide-
 import { takeTaskClaim, releaseTaskTerminalOperation, createBrowserSessionForClaim, isCurrentTaskClaim } from "./task-claim-lifecycle.mjs";
 import { loadBrowserCheckpoint, saveBrowserCheckpoint, deleteBrowserCheckpoint } from "./browser-checkpoint.mjs";
 import { clearRuntimeCheckpoint, loadRuntimeCheckpoint, loadRuntimeSettings, markRuntimeInterrupted, saveRuntimeCheckpoint, saveRuntimeSettings } from "./runtime-persistence.mjs";
-import { registerBrowserComputeNode, sendComputeNodeAction } from "./compute-node-manager";
+import { ComputeNodeActionError, registerBrowserComputeNode, sendComputeNodeAction } from "./compute-node-manager";
 
 type DeviceMode = "webgpu" | "wasm";
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
@@ -445,7 +445,20 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
       setComputeNodeId(registeredId);
       setStatus("Browser compute node registered · local runtime active");
       timer = window.setInterval(() => {
-        void sendComputeNodeAction(apiBase, token, registeredId, "heartbeat").catch(() => {
+        void sendComputeNodeAction(apiBase, token, registeredId, "heartbeat").catch((heartbeatError: unknown) => {
+          if (heartbeatError instanceof ComputeNodeActionError && heartbeatError.code === "COMPUTE_NODE_NOT_ACTIVE") {
+            runningRef.current = false;
+            setRunning(false);
+            setReady(false);
+            setLoading(false);
+            stopHeartbeat();
+            workerRef.current?.terminate();
+            workerRef.current = null;
+            setStatus("Browser runtime stopped because this compute node was paused or revoked.");
+            setError("This node was paused or revoked from another session. Local inference has been stopped.");
+            void failCurrentTask("COMPUTE_NODE_NOT_ACTIVE");
+            return;
+          }
           setError("Compute-node heartbeat failed; this node may appear offline until it reconnects.");
         });
       }, 45000);
@@ -458,7 +471,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
       setComputeNodeId("");
       if (nodeId) void sendComputeNodeAction(apiBase, token, nodeId, "pause").catch(() => undefined);
     };
-  }, [apiBase, token, running]);
+  }, [apiBase, token, running, failCurrentTask]);
 
   useEffect(() => {
     if (!ready || !running || !computeNodeId) return;
