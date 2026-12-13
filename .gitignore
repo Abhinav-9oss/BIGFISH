@@ -8,3 +8,4 @@ coverage/
 .wrangler/
 .DS_Store
 *.log
+apps/api/.test-dist/

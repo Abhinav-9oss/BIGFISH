@@ -1,6 +1,8 @@
 import { createPinnedEgressProxy } from "./egress-proxy.mjs";
+import { createBrowserProviderRegistry } from "./provider-registry.mjs";
 
 const proxiesByBrowser = new WeakMap();
+const adaptersByBrowser = new WeakMap();
 
 function parseEgressProxyUrl(raw) {
   if (!raw) return null;
@@ -88,42 +90,79 @@ export function getBrowserProviderConfig(env = process.env) {
   throw new Error("Unsupported BROWSER_RUNTIME_PROVIDER: " + provider);
 }
 
+/**
+ * Build adapters for the available runtime implementations. Adding a provider
+ * means implementing this contract; session management does not change.
+ */
+export function createBrowserProviderAdapters(chromium, config, env = process.env) {
+  const local = {
+    id: "local",
+    async connect() {
+      const testOnlyNoSandbox = env.NODE_ENV === "test" && env.BROWSER_RUNTIME_TEST_ALLOW_NO_SANDBOX === "1";
+      const proxy = config.egressProxyUrl ? null : await createPinnedEgressProxy({
+        allowLoopbackForTests: env.NODE_ENV === "test" && env.BROWSER_RUNTIME_TEST_ALLOW_LOCALHOST === "1",
+      });
+      try {
+        const browser = await chromium.launch({
+          headless: true,
+          chromiumSandbox: !testOnlyNoSandbox,
+          proxy: { server: config.egressProxyUrl || proxy.url, bypass: "<-loopback>" },
+          args: [
+            "--disable-dev-shm-usage",
+            "--disable-quic",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+          ],
+        });
+        if (proxy) proxiesByBrowser.set(browser, proxy);
+        browser.on?.("disconnected", () => { void proxy?.close().catch(() => {}); });
+        return browser;
+      } catch (error) {
+        await proxy?.close();
+        throw error;
+      }
+    },
+    async close(browser) {
+      const proxy = proxiesByBrowser.get(browser);
+      proxiesByBrowser.delete(browser);
+      try {
+        await browser.close();
+      } finally {
+        await proxy?.close();
+      }
+    },
+  };
+
+  const remoteAdapter = (id) => ({
+    id,
+    async connect() {
+      return chromium.connectOverCDP(config.endpoint, { headers: config.headers });
+    },
+    async close(browser) {
+      await browser?.close();
+    },
+  });
+
+  return [local, remoteAdapter("cdp"), remoteAdapter("cloudflare-browser-run")];
+}
+
 export async function connectBrowser(chromium, env = process.env) {
   const config = getBrowserProviderConfig(env);
-  if (!config.remote) {
-    const testOnlyNoSandbox = env.NODE_ENV === "test" && env.BROWSER_RUNTIME_TEST_ALLOW_NO_SANDBOX === "1";
-    const proxy = config.egressProxyUrl ? null : await createPinnedEgressProxy({
-      allowLoopbackForTests: env.NODE_ENV === "test" && env.BROWSER_RUNTIME_TEST_ALLOW_LOCALHOST === "1",
-    });
-    try {
-      const browser = await chromium.launch({
-        headless: true,
-        chromiumSandbox: !testOnlyNoSandbox,
-        proxy: { server: config.egressProxyUrl || proxy.url, bypass: "<-loopback>" },
-        args: [
-          "--disable-dev-shm-usage",
-          "--disable-quic",
-          "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-        ],
-      });
-      if (proxy) proxiesByBrowser.set(browser, proxy);
-      browser.on?.("disconnected", () => { void proxy?.close().catch(() => {}); });
-      return browser;
-    } catch (error) {
-      await proxy?.close();
-      throw error;
-    }
+  const registry = createBrowserProviderRegistry(createBrowserProviderAdapters(chromium, config, env));
+  const adapter = registry.get(config.provider);
+  const browser = await adapter.connect();
+  if (browser && (typeof browser === "object" || typeof browser === "function")) {
+    adaptersByBrowser.set(browser, adapter);
   }
-  return chromium.connectOverCDP(config.endpoint, { headers: config.headers });
+  return browser;
 }
 
 export async function closeBrowser(browser) {
   if (!browser) return;
-  const proxy = proxiesByBrowser.get(browser);
-  proxiesByBrowser.delete(browser);
-  try {
-    await browser.close();
-  } finally {
-    await proxy?.close();
+  const adapter = adaptersByBrowser.get(browser);
+  adaptersByBrowser.delete(browser);
+  if (adapter) {
+    await adapter.close(browser);
+    return;
   }
+  await browser.close();
 }
