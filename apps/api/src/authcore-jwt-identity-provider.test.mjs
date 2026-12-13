@@ -7,7 +7,7 @@ const toBase64Url = (bytes) => Buffer.from(bytes).toString("base64url");
 const encodeJson = (value) => toBase64Url(encoder.encode(JSON.stringify(value)));
 const now = 1_800_000_000_000;
 
-async function fixture({ claims = {}, header = {}, signWithOtherKey = false, responseStatus = 200 } = {}) {
+async function fixture({ claims = {}, header = {}, signWithOtherKey = false, responseStatus = 200, jwkUse = "sig" } = {}) {
   const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const other = signWithOtherKey
     ? await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])
@@ -31,7 +31,7 @@ async function fixture({ claims = {}, header = {}, signWithOtherKey = false, res
   const token = signingInput + "." + toBase64Url(new Uint8Array(signature));
   const url = "https://jwks.example.test/" + kid;
   const fetcher = async () => new Response(JSON.stringify({
-    keys: [{ ...jwk, kid, alg: "EdDSA", use: "sig" }],
+    keys: [{ ...jwk, kid, alg: "EdDSA", use: jwkUse }],
   }), { status: responseStatus, headers: { "Content-Type": "application/json" } });
   return { token, url, fetcher };
 }
@@ -81,6 +81,13 @@ test("rejects expired, overlong-lived and not-yet-valid tokens", async () => {
       .verifyAccessToken(value.token);
     assert.deepEqual(result, { verified: false, reason: claims.nbf ? "token_not_yet_valid" : claims.iat ? "token_issued_in_future" : "token_expired_or_invalid_exp" });
   }
+});
+
+test("rejects a JWKS key that is not authorized for signatures", async () => {
+  const value = await fixture({ jwkUse: "enc" });
+  const result = await new AuthCoreJwtIdentityProvider("https://auth.example.test", value.url, value.fetcher, () => now)
+    .verifyAccessToken(value.token);
+  assert.deepEqual(result, { verified: false, reason: "signing_key_not_found" });
 });
 
 test("rejects bad signatures and unavailable or malformed JWKS", async () => {
