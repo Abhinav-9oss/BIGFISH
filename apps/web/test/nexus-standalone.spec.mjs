@@ -7,19 +7,27 @@ test("NEXUS starts independently without BIGFISH authentication or API calls", a
     if (/authcore|bigfish-api/i.test(request.url())) externalRequests.push(request.url());
   });
   await page.goto("/nexus.html");
-  await expect(page.getByText("LOCAL WORKSPACE · SECURE BROWSER SIGN-IN")).toBeVisible();
+  await expect(page.getByText("100% LOCAL WORKSPACE · NO CLOUD BROWSER")).toBeVisible();
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
   await expect(page.getByText(/Continue to secure sign-in|Sign in with AUTHCORE/i)).toHaveCount(0);
   expect(externalRequests).toEqual([]);
 });
 
-test("NEXUS Browser is available inside the desktop and keeps local mode independent", async ({ page }) => {
+test("NEXUS Browser runs locally without a remote browser service", async ({ page }) => {
+  await page.route("https://www.google.com/**", route => route.fulfill({
+    status: 200,
+    contentType: "text/html",
+    body: "<!doctype html><title>Local iframe fixture</title><p>Embedded fixture</p>",
+  }));
   await page.goto("/nexus.html");
-  await expect(page.getByText("LOCAL WORKSPACE · SECURE BROWSER SIGN-IN")).toBeVisible();
+  await expect(page.getByText("100% LOCAL WORKSPACE · NO CLOUD BROWSER")).toBeVisible();
   await page.getByRole("button", { name: "NEXUS Browser" }).first().click();
-  await expect(page.getByRole("heading", { name: "Sign in to NEXUS Browser" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Secure sign-in/ })).toBeVisible();
-  await expect(page.getByText("Your local files and desktop stay available without an account.")).toBeVisible();
+  const frame = page.getByTitle("NEXUS local web browser");
+  await expect(frame).toHaveAttribute("src", "https://www.google.com/");
+  await page.getByRole("button", { name: "YouTube" }).click();
+  await expect(frame).toHaveAttribute("src", "https://www.youtube.com/");
+  await expect(page.getByText(/no cloud computer|no paid browser service/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Open tab/ })).toBeVisible();
 });
 
 test("local files survive reload through IndexedDB", async ({ page }) => {
@@ -221,7 +229,7 @@ test("standalone desktop fits desktop and Chromebook-sized viewports", async ({ 
   for (const viewport of [{ width: 1440, height: 900 }, { width: 1365, height: 768 }]) {
     await page.setViewportSize(viewport);
     await page.goto("/nexus.html");
-    await expect(page.getByText("LOCAL WORKSPACE · SECURE BROWSER SIGN-IN")).toBeVisible();
+    await expect(page.getByText("100% LOCAL WORKSPACE · NO CLOUD BROWSER")).toBeVisible();
     const dimensions = await page.evaluate(() => ({
       width: document.documentElement.clientWidth,
       scrollWidth: document.documentElement.scrollWidth,
