@@ -147,3 +147,35 @@ export interface UserMemoryRepository {
   createForUser(input: CreateUserMemoryInput): Promise<CreatedUserMemory>;
   deleteForUser(workspaceId: string, userId: string, memoryId: string): Promise<boolean>;
 }
+
+
+export interface ProjectRecord {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateProjectInput {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string;
+  createdBy: string;
+}
+
+export interface CreatedProject {
+  id: string;
+  name: string;
+  description: string;
+  status: "active";
+}
+
+/** Workspace-scoped project persistence with creation audit evidence. */
+export interface ProjectRepository {
+  listForWorkspace(workspaceId: string): Promise<ProjectRecord[]>;
+  createForWorkspace(input: CreateProjectInput): Promise<CreatedProject>;
+}

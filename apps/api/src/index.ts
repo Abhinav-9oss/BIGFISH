@@ -3,6 +3,7 @@ import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrow
 import { BrowserRuntimeError, HttpBrowserRuntime } from "./browser-execution-client.js";
 import { D1WorkspaceRepository } from "./d1-workspace-repository.js";
 import { D1MemoryRepository } from "./d1-memory-repository.js";
+import { D1ProjectRepository } from "./d1-project-repository.js";
 
 interface Env {
   DB: D1Database;
@@ -338,10 +339,17 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   if (url.pathname === "/v1/projects" && request.method === "GET") {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
-    const rows = await env.DB.prepare(
-      "SELECT id,name,description,status,created_at,updated_at FROM projects WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 100",
-    ).bind(session.membership.workspace_id).all();
-    return json({ projects: rows.results ?? [] }, 200, corsOrigin);
+    const rows = await new D1ProjectRepository(env.DB).listForWorkspace(session.membership.workspace_id);
+    return json({
+      projects: rows.map((project) => ({
+        id: project.id,
+        name: project.name,
+        description: project.description,
+        status: project.status,
+        created_at: project.createdAt,
+        updated_at: project.updatedAt,
+      })),
+    }, 200, corsOrigin);
   }
 
   if (url.pathname === "/v1/projects" && request.method === "POST") {
@@ -354,13 +362,14 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (!name || name.length > 80 || description.length > 500) return json({ error: "INVALID_PROJECT" }, 400, corsOrigin);
     const id = crypto.randomUUID();
     try {
-      await env.DB.batch([
-        env.DB.prepare("INSERT INTO projects (id,workspace_id,name,description,created_by) VALUES (?,?,?,?,?)")
-          .bind(id, session.membership.workspace_id, name, description, session.membership.id),
-        env.DB.prepare("INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)")
-          .bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "project.created", "project", id),
-      ]);
-      return json({ project: { id, name, description, status: "active" } }, 201, corsOrigin);
+      const project = await new D1ProjectRepository(env.DB).createForWorkspace({
+        id,
+        workspaceId: session.membership.workspace_id,
+        name,
+        description,
+        createdBy: session.membership.id,
+      });
+      return json({ project }, 201, corsOrigin);
     } catch {
       return json({ error: "PROJECT_CREATE_FAILED" }, 503, corsOrigin);
     }
