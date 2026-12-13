@@ -41,8 +41,12 @@ export async function handleShadowEnvironmentRequest(request:Request,db:D1Databa
   const payloadJson=serializeCheckpointPayload(body.payload);if(payloadJson===null)return respond({error:"UNSAFE_OR_OVERSIZED_CHECKPOINT_PAYLOAD",maxBytes:48*1024},413,origin);
   const digest=await sha256Hex(payloadJson);
   try{
-   const prior=await db.prepare("SELECT id,payload_sha256,sequence,created_at FROM universal_checkpoints WHERE environment_id=? AND idempotency_key=? LIMIT 1").bind(environmentId,body.idempotencyKey).first<{id:string;payload_sha256:string;sequence:number;created_at:string}>();
-   if(prior){if(prior.payload_sha256!==digest)return respond({error:"IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD"},409,origin);return respond({saved:true,replayed:true,id:prior.id,sequence:prior.sequence,createdAt:prior.created_at,payloadSha256:digest},200,origin);}
+   const prior=await db.prepare("SELECT id,adapter_type,adapter_version,task_id,step_id,payload_sha256,sequence,created_at FROM universal_checkpoints WHERE environment_id=? AND idempotency_key=? LIMIT 1").bind(environmentId,body.idempotencyKey).first<{id:string;adapter_type:string;adapter_version:string;task_id:string|null;step_id:string|null;payload_sha256:string;sequence:number;created_at:string}>();
+   if(prior){
+    const sameRequest=prior.payload_sha256===digest&&prior.adapter_type===body.adapterType&&prior.adapter_version===body.adapterVersion&&prior.task_id===taskId&&prior.step_id===stepId;
+    if(!sameRequest)return respond({error:"IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST"},409,origin);
+    return respond({saved:true,replayed:true,id:prior.id,sequence:prior.sequence,createdAt:prior.created_at,payloadSha256:digest},200,origin);
+   }
    const latest=await db.prepare("SELECT id,sequence FROM universal_checkpoints WHERE environment_id=? ORDER BY sequence DESC LIMIT 1").bind(environmentId).first<{id:string;sequence:number}>();
    const latestSeq=Number(latest?.sequence??0);if(latestSeq!==body.expectedLatestSequence)return respond({error:"CHECKPOINT_SEQUENCE_CONFLICT",latestSequence:latestSeq},409,origin);
    const count=await db.prepare("SELECT COUNT(*) AS total FROM universal_checkpoints WHERE environment_id=?").bind(environmentId).first<{total:number}>();
@@ -55,9 +59,10 @@ export async function handleShadowEnvironmentRequest(request:Request,db:D1Databa
    return respond({saved:true,replayed:false,id,sequence,manifest:manifest(saved)},201,origin);
   }catch{
    try{
-    const replay=await db.prepare("SELECT id,payload_sha256,sequence,created_at FROM universal_checkpoints WHERE environment_id=? AND idempotency_key=? LIMIT 1").bind(environmentId,body.idempotencyKey).first<{id:string;payload_sha256:string;sequence:number;created_at:string}>();
+    const replay=await db.prepare("SELECT id,adapter_type,adapter_version,task_id,step_id,payload_sha256,sequence,created_at FROM universal_checkpoints WHERE environment_id=? AND idempotency_key=? LIMIT 1").bind(environmentId,body.idempotencyKey).first<{id:string;adapter_type:string;adapter_version:string;task_id:string|null;step_id:string|null;payload_sha256:string;sequence:number;created_at:string}>();
     if(replay){
-     if(replay.payload_sha256!==digest)return respond({error:"IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD"},409,origin);
+     const sameRequest=replay.payload_sha256===digest&&replay.adapter_type===body.adapterType&&replay.adapter_version===body.adapterVersion&&replay.task_id===taskId&&replay.step_id===stepId;
+     if(!sameRequest)return respond({error:"IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_REQUEST"},409,origin);
      return respond({saved:true,replayed:true,id:replay.id,sequence:replay.sequence,createdAt:replay.created_at,payloadSha256:digest},200,origin);
     }
     const current=await db.prepare("SELECT COALESCE(MAX(sequence),0) AS sequence FROM universal_checkpoints WHERE environment_id=?").bind(environmentId).first<{sequence:number}>();
