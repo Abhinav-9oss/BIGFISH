@@ -34,7 +34,7 @@ test("local provider only disables sandbox when the caller explicitly marks a te
   assert.equal(options.chromiumSandbox, false);
 });
 
-test("remote-cdp provider connects using the configured secure endpoint without logging it", async () => {
+test("remote-cdp provider connects using the configured secure endpoint", async () => {
   const endpoint = "wss://brapi.remote-browser.dev/connect?apiKey=example-secret&region=auto";
   let receivedEndpoint;
   let receivedOptions;
@@ -90,5 +90,26 @@ test("unknown providers fail closed", async () => {
   await assert.rejects(
     connectBrowser({ chromium, env: { BROWSER_PROVIDER: "unknown" } }),
     /Unsupported BROWSER_PROVIDER/,
+  );
+});
+
+
+test("remote-cdp provider redacts credential-bearing endpoint details from connection errors", async () => {
+  const endpoint = "wss://brapi.remote-browser.dev/connect?apiKey=must-not-leak&region=auto";
+  const chromium = {
+    launch: async () => { throw new Error("unexpected local launch"); },
+    connectOverCDP: async () => { throw new Error(`connection failed for ${endpoint}`); },
+  };
+  await assert.rejects(
+    connectBrowser({
+      chromium,
+      env: { BROWSER_PROVIDER: "remote-cdp", BROWSER_RUNTIME_CDP_URL: endpoint },
+    }),
+    (error) => {
+      assert.match(error.message, /Remote Chromium connection failed/);
+      assert.equal(error.message.includes("must-not-leak"), false);
+      assert.equal(error.message.includes("brapi.remote-browser.dev"), false);
+      return true;
+    },
   );
 });
