@@ -1,4 +1,5 @@
 import { runAgentWorker } from "./agent-worker.js";
+import { handleOutboundWorkerRequest } from "./outbound-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
 import { BrowserRuntimeError, HttpBrowserRuntime } from "./browser-execution-client.js";
 import { D1WorkspaceRepository } from "./d1-workspace-repository.js";
@@ -14,6 +15,8 @@ interface Env {
   LOCAL_MODEL_ID?: string;
   BROWSER_RUNTIME_URL?: string;
   BROWSER_RUNTIME_TOKEN?: string;
+  WORKER_AGENT_TOKEN?: string;
+  WORKER_AGENT_WORKSPACE_ID?: string;
 }
 
 interface AuthClaims {
@@ -180,6 +183,10 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       },
     });
   }
+
+  // Service-to-service worker routes use separate shared-token and workspace-scope authentication.
+  const outboundWorkerResponse = await handleOutboundWorkerRequest(request, env);
+  if (outboundWorkerResponse) return outboundWorkerResponse;
 
   if (request.method === "GET" && url.pathname === "/health") {
     try {

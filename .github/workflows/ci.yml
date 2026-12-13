@@ -22,6 +22,8 @@ jobs:
       - name: Run test suites (15-minute limit)
         run: npm run test
         timeout-minutes: 15
+      - name: Test outbound worker API with local D1
+        run: node apps/api/test/outbound-worker.integration.mjs
       - name: Validate browser runtime syntax
         run: node --check apps/browser-runtime/server.mjs
       - name: Validate local runtime bridge syntax
@@ -45,7 +47,10 @@ jobs:
           assert {"workspaces", "users", "projects", "agents", "tasks", "memories",
                   "global_chat_messages", "global_chat_reports", "usage_budgets",
                   "usage_reservations", "task_events", "agent_schedules",
-                  "agent_runtime_heartbeats", "browser_sessions"} <= tables
+                  "agent_runtime_heartbeats", "browser_sessions", "runtime_checkpoints"} <= tables
+          checkpoint_columns = {row[1] for row in db.execute("PRAGMA table_info(runtime_checkpoints)")}
+          assert {"workspace_id", "task_id", "version", "completed_step_ids_json",
+                  "state_json", "updated_at"} <= checkpoint_columns
           task_columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
           assert {"attempt_count", "max_attempts", "scheduled_at", "locked_until",
                   "worker_id", "last_error", "parent_task_id", "delegated_by_agent_id",
@@ -72,13 +77,20 @@ jobs:
               db.executescript((legacy / name).read_text())
           production_migration = Path("apps/api/agent-os-migrations/0001_agent_os_execution.sql")
           db.executescript(production_migration.read_text())
+          reliability_migration = Path("apps/api/agent-os-migrations/0002_phase0_reliability.sql")
+          db.executescript(reliability_migration.read_text())
           browser_session_migration = Path("apps/api/agent-os-migrations/0003_browser_sessions.sql")
           db.executescript(browser_session_migration.read_text())
+          checkpoint_migration = Path("apps/api/agent-os-migrations/0004_runtime_checkpoints.sql")
+          db.executescript(checkpoint_migration.read_text())
+          checkpoint_columns = {row[1] for row in db.execute("PRAGMA table_info(runtime_checkpoints)")}
+          assert {"workspace_id", "task_id", "version", "completed_step_ids_json",
+                  "state_json", "updated_at"} <= checkpoint_columns
           columns = {row[1] for row in db.execute("PRAGMA table_info(tasks)")}
           assert {"parent_task_id", "delegated_by_agent_id", "delegation_depth",
                   "delegation_key", "schedule_id"} <= columns
           tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-          assert {"agent_schedules", "agent_runtime_heartbeats", "browser_sessions"} <= tables
+          assert {"agent_schedules", "agent_runtime_heartbeats", "browser_sessions", "runtime_checkpoints"} <= tables
           browser_columns = {row[1] for row in db.execute("PRAGMA table_info(browser_sessions)")}
           assert {"runtime_session_id", "expires_at", "hard_expires_at"} <= browser_columns
           assert db.execute("PRAGMA foreign_key_check").fetchall() == []
