@@ -36,6 +36,13 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
     request.onerror = () => reject(request.error ?? new Error("Local storage request failed."));
   });
 }
+function transactionDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error("Local storage transaction failed."));
+    tx.onabort = () => reject(tx.error ?? new Error("Local storage transaction was cancelled."));
+  });
+}
 export async function listFiles(): Promise<NexusFile[]> {
   const db = await openDatabase();
   try { return await requestResult(db.transaction(FILES, "readonly").objectStore(FILES).getAll()) as NexusFile[]; }
@@ -171,8 +178,11 @@ async function writeFiles(files: NexusFile[], allowOverwrite: boolean): Promise<
 }
 export async function deleteFile(path: string): Promise<void> {
   const db = await openDatabase();
-  try { await requestResult(db.transaction(FILES, "readwrite").objectStore(FILES).delete(path)); }
-  finally { db.close(); }
+  try {
+    const tx = db.transaction(FILES, "readwrite");
+    tx.objectStore(FILES).delete(path);
+    await transactionDone(tx);
+  } finally { db.close(); }
 }
 export async function deleteFiles(paths: string[]): Promise<void> {
   const uniquePaths = [...new Set(paths)];
@@ -224,8 +234,11 @@ export async function loadSettings(): Promise<NexusSettings> {
 }
 export async function saveSettings(settings: NexusSettings): Promise<void> {
   const db = await openDatabase();
-  try { await requestResult(db.transaction(SETTINGS, "readwrite").objectStore(SETTINGS).put(settings)); }
-  finally { db.close(); }
+  try {
+    const tx = db.transaction(SETTINGS, "readwrite");
+    tx.objectStore(SETTINGS).put(settings);
+    await transactionDone(tx);
+  } finally { db.close(); }
 }
 export async function seedWorkspace(): Promise<NexusFile[]> {
   const now = Date.now();
