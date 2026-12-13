@@ -1,17 +1,8 @@
-export interface ClaimedTask {
-  id: string;
-  workspace_id: string;
-  agent_id: string | null;
-  title: string;
-  input_json: string;
-  attempt_count: number;
-  max_attempts: number;
-  worker_id: string;
-  delegation_depth: number;
-  parent_task_id: string | null;
-}
+import type { ClaimedTask, TaskRepository } from "@bigfish/contracts";
 
-export class D1TaskStore {
+export type { ClaimedTask } from "@bigfish/contracts";
+
+export class D1TaskStore implements TaskRepository {
   constructor(private readonly db: D1Database) {}
 
   async claimNext(workspaceId: string, workerId: string, leaseSeconds = 90): Promise<ClaimedTask | null> {
