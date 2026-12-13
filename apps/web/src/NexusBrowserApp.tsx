@@ -70,7 +70,7 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
         }
         if (cancelled) return;
         setSessionId(id);
-        setStatus("Browser ready · click the page and type normally");
+        setStatus("Browser ready · screenshot view · click and type");
         await refreshFrame(id);
       } catch (reason) {
         if (!cancelled) {
@@ -198,6 +198,6 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
     <div className="nx-browser-stage" ref={stageRef} tabIndex={0} aria-label="Remote browser viewport. Click to interact and type using your keyboard." onClick={handleClick} onKeyDown={handleKey} onWheel={handleWheel}>
       {imageUrl ? <img src={imageUrl} alt="Live NEXUS browser view" draggable={false}/> : <div className="nx-browser-empty"><strong>{sessionId ? "Browser is ready" : "Starting secure browser…"}</strong>{sessionId ? "Choose YouTube, Instagram, TikTok or Snapchat above, or enter a website address." : "The browser session will appear here when the runtime connects."}</div>}
     </div>
-    <div className="nx-browser-session-actions"><small><ShieldCheck size={12}/> Private session · temporary browser storage · max 15 minutes</small><button onClick={() => void endSession()} disabled={!sessionId}><X size={13}/> End session</button></div>
+    <div className="nx-browser-session-actions"><small><ShieldCheck size={12}/> Private session · temporary storage · max 15 minutes · audio streaming not enabled yet</small><button onClick={() => void endSession()} disabled={!sessionId}><X size={13}/> End session</button></div>
   </div>;
 }

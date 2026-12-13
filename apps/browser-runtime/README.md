@@ -39,7 +39,7 @@ DNS checks reduce SSRF risk but cannot provide a formal network boundary against
 
 ## Current milestone boundary
 
-This is the browser execution foundation, not complete TinyFish parity. Agent orchestration integration, explicit interaction policies, durable session checkpoints, visual reasoning, and end-to-end agent workflows remain subsequent milestones. The NEXUS desktop now provides an in-app remote-browser window with screenshot refresh, mouse clicks, keyboard text/keys, and scrolling. It is screenshot-polling rather than low-latency video streaming; sessions remain temporary and are not restored after expiry. Login and site interactions must be manually initiated by the user; platform restrictions and browser security controls are not bypassed.
+This is the browser execution foundation, not complete TinyFish parity. Agent orchestration integration, explicit interaction policies, durable session checkpoints, visual reasoning, and end-to-end agent workflows remain subsequent milestones. The NEXUS desktop now provides an in-app remote-browser window with screenshot refresh, mouse clicks, keyboard text/keys, and scrolling. It is screenshot-polling rather than low-latency video streaming, and remote audio is not streamed yet; video-heavy sites therefore have limited playback usefulness until the media-streaming milestone. Sessions remain temporary and are not restored after expiry. Login and site interactions must be manually initiated by the user; platform restrictions and browser security controls are not bypassed.
 
 
 ## BIGFISH API integration
