@@ -13,7 +13,7 @@ function isSafeReplayResponse(raw: string): boolean {
   const visit = (value: unknown, depth: number): boolean => {
     nodes += 1;
     if (nodes > 1000 || depth > 8) return false;
-    if (typeof value === "string") return value.length <= 16000;
+    if (typeof value === "string") return value.length <= 16000 && !/(?:\bBearer\s+[A-Za-z0-9._~+/-]{8,}|(["']?(?:password|passwd|secret|token|api[_-]?key|authorization)["']?\s*[:=]\s*["']?)[^"'\s,;}]+)/i.test(value);
     if (value === null || typeof value === "boolean") return true;
     if (typeof value === "number") return Number.isFinite(value);
     if (Array.isArray(value)) return value.every((item) => visit(item, depth + 1));
