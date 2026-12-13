@@ -273,3 +273,35 @@ export interface UserMemoryRepository {
 }
 
 
+
+
+export interface UsageModelIdentity {
+  providerId: string;
+  modelId: string;
+}
+
+export interface UsageBudgetSnapshot {
+  enabled: boolean;
+  dailyLimitUsd: number;
+  perRequestLimitUsd: number;
+  spendTodayUsd: number;
+  reservedTodayUsd: number;
+}
+
+/** Provider-neutral usage and budget ledger. */
+export interface UsageLedger {
+  getWorkspaceUsage(workspaceId: string): Promise<{ spendTodayUsd: number }>;
+  getBudgetSnapshot(workspaceId: string): Promise<UsageBudgetSnapshot>;
+  reserve(workspaceId: string, reservationId: string, maximumCostUsd: number): Promise<boolean>;
+  settle(
+    workspaceId: string,
+    reservationId: string,
+    model: UsageModelIdentity,
+    inputTokens: number,
+    outputTokens: number,
+    actualCostUsd: number,
+  ): Promise<void>;
+  release(workspaceId: string, reservationId: string): Promise<void>;
+}
+
+
