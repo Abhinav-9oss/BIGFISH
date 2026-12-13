@@ -147,9 +147,9 @@ export async function createPinnedEgressProxy({
   connect = net.connect,
   httpRequest = http.request,
   allowLoopbackForTests = false,
+  onClientDisconnect,
   listenHost = "127.0.0.1",
   listenPort = 0,
-  onClientSocketClose = () => {},
 } = {}) {
   const clientSockets = new Set();
   let closing = false;
@@ -209,10 +209,7 @@ export async function createPinnedEgressProxy({
 
   server.on("connection", (socket) => {
     clientSockets.add(socket);
-    socket.once("close", () => {
-      clientSockets.delete(socket);
-      onClientSocketClose(socket);
-    });
+    socket.once("close", () => clientSockets.delete(socket));
   });
 
   server.on("upgrade", (_request, clientSocket) => {
@@ -226,6 +223,7 @@ export async function createPinnedEgressProxy({
     // destroyed flag alone can lag a peer disconnect while DNS is pending.
     clientSocket.once("close", () => {
       clientClosed = true;
+      onClientDisconnect?.();
       upstream?.destroy();
     });
     try {
