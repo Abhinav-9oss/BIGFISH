@@ -16,9 +16,10 @@ services:
       ollama:
         condition: service_started
     entrypoint: ["/bin/sh", "-c"]
-    command: ["until ollama list >/dev/null 2>&1; do sleep 2; done; ollama pull ${OLLAMA_MODEL:-qwen2.5:3b}"]
+    command: ["until ollama list >/dev/null 2>&1; do sleep 2; done; ollama pull \"$OLLAMA_MODEL\""]
     environment:
       OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
     restart: "no"
 
   runtime:
@@ -34,15 +35,33 @@ services:
       LOCAL_MODEL_IDS: ${OLLAMA_MODEL:-qwen2.5:3b}
       LOCAL_RUNTIME_TOKEN: ${LOCAL_RUNTIME_TOKEN:?Set LOCAL_RUNTIME_TOKEN in .env}
       MAX_CONCURRENCY: ${MAX_CONCURRENCY:-1}
+      CHECKPOINT_DIR: /var/lib/bigfish
     expose:
       - "8788"
+    volumes:
+      - bigfish_runtime_state:/var/lib/bigfish
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8788/health',{headers:{authorization:'Bearer '+process.env.LOCAL_RUNTIME_TOKEN}}).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
     command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in .env}
     depends_on:
-      - runtime
+      runtime:
+        condition: service_healthy
 
 volumes:
   ollama_data:
+  bigfish_runtime_state:

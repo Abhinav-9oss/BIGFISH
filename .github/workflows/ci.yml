@@ -28,6 +28,8 @@ jobs:
         run: node --check apps/browser-runtime/server.mjs
       - name: Validate local runtime bridge syntax
         run: node --check apps/runtime/server.mjs
+      - name: Validate local runtime Compose configuration
+        run: LOCAL_RUNTIME_TOKEN=ci-local-token CLOUDFLARE_TUNNEL_TOKEN=ci-tunnel-token TERMINAL_TICKET_SECRET=ci-ticket-secret docker compose -f docker-compose.runtime.yml config --quiet
       - name: Test local runtime request validation and concurrency
         run: node --test apps/runtime/server.test.mjs
       - name: Validate Agent OS D1 migrations
