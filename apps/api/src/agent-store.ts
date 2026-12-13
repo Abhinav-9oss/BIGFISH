@@ -95,7 +95,7 @@ export class D1AgentRepository implements AgentRepository {
   }
 
   async createForWorkspace(input: CreateAgentInput): Promise<CreatedAgent | null> {
-    if (!input.id || !input.workspaceId || !input.name.trim() || input.name.length > 60 ||
+    if (!input.id || !input.workspaceId || !input.createdBy || !input.name.trim() || input.name.length > 60 ||
         input.description.length > 500 || !/^[a-z0-9_-]{2,30}$/i.test(input.role) ||
         !Number.isInteger(input.maxConcurrency) || input.maxConcurrency < 1 || input.maxConcurrency > 5) {
       throw new Error("INVALID_AGENT");
@@ -106,15 +106,25 @@ export class D1AgentRepository implements AgentRepository {
       allowScheduling: input.allowScheduling,
       maxConcurrency: input.maxConcurrency,
     });
-    const result = await this.db.prepare(
-      "INSERT INTO agents (id,workspace_id,name,description,role,configuration_json,status) " +
-      "SELECT ?,?,?,?,?,?,'draft' WHERE ? IS NULL OR EXISTS " +
-      "(SELECT 1 FROM agents WHERE id = ? AND workspace_id = ?)",
-    ).bind(
-      input.id, input.workspaceId, input.name, input.description, input.role, configuration,
-      input.managerAgentId, input.managerAgentId, input.workspaceId,
-    ).run();
-    if (result.meta.changes !== 1) return null;
+    const results = await this.db.batch([
+      this.db.prepare(
+        "INSERT INTO agents (id,workspace_id,name,description,role,configuration_json,status) " +
+        "SELECT ?,?,?,?,?,?,'draft' WHERE ? IS NULL OR EXISTS " +
+        "(SELECT 1 FROM agents WHERE id = ? AND workspace_id = ?)",
+      ).bind(
+        input.id, input.workspaceId, input.name, input.description, input.role, configuration,
+        input.managerAgentId, input.managerAgentId, input.workspaceId,
+      ),
+      this.db.prepare(
+        "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) " +
+        "SELECT ?,?,?,?,?,? WHERE changes() = 1 AND EXISTS " +
+        "(SELECT 1 FROM agents WHERE id=? AND workspace_id=?)",
+      ).bind(
+        crypto.randomUUID(), input.workspaceId, input.createdBy, "agent.created",
+        "agent", input.id, input.id, input.workspaceId,
+      ),
+    ]);
+    if (results[0]?.meta.changes !== 1) return null;
 
     return {
       id: input.id,
