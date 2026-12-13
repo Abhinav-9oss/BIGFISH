@@ -1,4 +1,4 @@
-import type { ModelDescriptor, UsageLedger } from "@bigfish/intelligence";
+import type { UsageLedger, UsageModelIdentity, UsageBudgetSnapshot } from "@bigfish/contracts";
 
 export class D1UsageLedger implements UsageLedger {
   constructor(private readonly db: D1Database) {}
@@ -8,6 +8,25 @@ export class D1UsageLedger implements UsageLedger {
       "SELECT COALESCE(SUM(actual_cost_usd),0) AS spend FROM usage_records WHERE workspace_id = ? AND date(created_at) = date('now')",
     ).bind(workspaceId).first<{ spend: number }>();
     return { spendTodayUsd: Number(row?.spend ?? 0) };
+  }
+
+  async getBudgetSnapshot(workspaceId: string): Promise<UsageBudgetSnapshot> {
+    const [budget, totals] = await Promise.all([
+      this.db.prepare(
+        "SELECT enabled,daily_limit_usd,per_request_limit_usd FROM usage_budgets WHERE workspace_id = ?",
+      ).bind(workspaceId).first<{ enabled: number; daily_limit_usd: number; per_request_limit_usd: number }>(),
+      this.db.prepare(
+        "SELECT COALESCE((SELECT SUM(actual_cost_usd) FROM usage_records WHERE workspace_id = ? AND date(created_at) = date('now')),0) AS spent, " +
+        "COALESCE((SELECT SUM(reserved_usd) FROM usage_reservations WHERE workspace_id = ? AND status = 'reserved' AND date(created_at) = date('now')),0) AS reserved",
+      ).bind(workspaceId, workspaceId).first<{ spent: number; reserved: number }>(),
+    ]);
+    return {
+      enabled: budget?.enabled === 1,
+      dailyLimitUsd: Number(budget?.daily_limit_usd ?? 0),
+      perRequestLimitUsd: Number(budget?.per_request_limit_usd ?? 0),
+      spendTodayUsd: Number(totals?.spent ?? 0),
+      reservedTodayUsd: Number(totals?.reserved ?? 0),
+    };
   }
 
   async reserve(workspaceId: string, reservationId: string, maximumCostUsd: number): Promise<boolean> {
@@ -32,7 +51,7 @@ export class D1UsageLedger implements UsageLedger {
   async settle(
     workspaceId: string,
     reservationId: string,
-    model: ModelDescriptor,
+    model: UsageModelIdentity,
     inputTokens: number,
     outputTokens: number,
     actualCostUsd: number,
