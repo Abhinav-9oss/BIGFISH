@@ -77,3 +77,27 @@ export interface TaskRepository {
   cancel(workspaceId: string, taskId: string, actorId: string): Promise<boolean>;
   retry(workspaceId: string, taskId: string, actorId: string): Promise<boolean>;
 }
+
+
+/** Agent data exposed to domain services; provider-specific JSON is normalized by adapters. */
+export interface AgentRecord {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string;
+  role: string;
+  status: "draft" | "active" | "paused";
+  managerAgentId: string | null;
+  allowDelegation: boolean;
+}
+
+export interface AgentDirectReport {
+  id: string;
+  name: string;
+}
+
+/** Provider-neutral reads required by the agent execution engine. */
+export interface AgentRepository {
+  get(workspaceId: string, agentId: string): Promise<AgentRecord | null>;
+  listDirectReports(workspaceId: string, managerAgentId: string): Promise<AgentDirectReport[]>;
+}
