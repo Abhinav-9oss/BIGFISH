@@ -96,6 +96,7 @@ The runtime now separates its HTTP/session policy from the Chromium connection. 
 - Unknown provider names, missing endpoints, insecure WebSocket schemes, URL credentials, and URL fragments fail closed before the runtime starts.
 - The runtime logs only the selected provider name, never the configured endpoint.
 - The runtime continues to create a fresh Playwright browser context for each NEXUS session. Keep `BROWSER_MAX_SESSIONS` within the concurrency allowed by the selected provider.
-- In `remote-cdp` mode, the provider session must already exist and remain available. This adapter does not create, renew, or terminate provider-side sessions; runtime shutdown disconnects the Playwright client. Provider lifecycle automation is a separate integration milestone and must use the provider's documented API.
+- In `remote-cdp` mode, the provider session must already exist and remain available. This adapter does not create, renew, or terminate provider-side sessions; runtime shutdown closes NEXUS-created contexts and disconnects the Playwright client.
+- If the connected Chromium browser disconnects, the runtime marks itself unready, rejects new sessions with `503`, and closes all NEXUS session contexts. It does not silently reuse stale session IDs or retry with potentially expired credentials. A process restart and a fresh provider-issued endpoint are required to recover; automatic provider session provisioning/renewal remains a future provider-specific integration.
 
 The adapter is provider-neutral at the connection boundary; `remote-cdp` is a generic protocol mode, not a hard dependency on one vendor. No provider URL, API key, account, or hosted session is configured by this change. Local mode remains the default and does not require cloud credentials.
