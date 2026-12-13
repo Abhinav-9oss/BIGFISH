@@ -3,6 +3,7 @@ import { handleOutboundWorkerRequest } from "./outbound-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
 import { BrowserRuntimeError, HttpBrowserRuntime } from "./browser-execution-client.js";
 import { D1WorkspaceRepository } from "./d1-workspace-repository.js";
+import { D1ScheduleRepository } from "./schedule-store.js";
 import { D1AgentRepository } from "./agent-store.js";
 import { D1ProjectRepository } from "./d1-project-repository.js";
 import { getWorkspaceMetrics } from "./status-metrics.js";
@@ -524,10 +525,20 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     let session;
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
-    const rows = await env.DB.prepare(
-      "SELECT s.id,s.agent_id,a.name AS agent_name,s.title,s.interval_minutes,s.next_run_at,s.last_run_at,s.status,s.created_at FROM agent_schedules s JOIN agents a ON a.id=s.agent_id AND a.workspace_id=s.workspace_id WHERE s.workspace_id=? ORDER BY s.next_run_at ASC LIMIT 100",
-    ).bind(session.membership.workspace_id).all();
-    return json({ schedules: rows.results ?? [] }, 200, corsOrigin);
+    const rows = await new D1ScheduleRepository(env.DB).listForWorkspace(session.membership.workspace_id);
+    return json({
+      schedules: rows.map((schedule) => ({
+        id: schedule.id,
+        agent_id: schedule.agentId,
+        agent_name: schedule.agentName,
+        title: schedule.title,
+        interval_minutes: schedule.intervalMinutes,
+        next_run_at: schedule.nextRunAt,
+        last_run_at: schedule.lastRunAt,
+        status: schedule.status,
+        created_at: schedule.createdAt,
+      })),
+    }, 200, corsOrigin);
   }
 
   if (url.pathname === "/v1/schedules" && request.method === "POST") {
@@ -545,19 +556,30 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         !Number.isInteger(intervalMinutes) || intervalMinutes < 5 || intervalMinutes > 10080) {
       return json({error:"INVALID_SCHEDULE"},400,corsOrigin);
     }
-    const agent = await env.DB.prepare(
-      "SELECT id,configuration_json FROM agents WHERE id=? AND workspace_id=? AND status='active'",
-    ).bind(agentId,session.membership.workspace_id).first<{id:string;configuration_json:string}>();
-    if (!agent) return json({error:"ACTIVE_AGENT_NOT_FOUND"},404,corsOrigin);
-    let config:Record<string,unknown>={};
-    try { config=JSON.parse(agent.configuration_json) as Record<string,unknown>; } catch { /* deny on malformed config */ }
-    if (config.allowScheduling !== true) return json({error:"AGENT_SCHEDULING_NOT_ALLOWED"},403,corsOrigin);
     const id=crypto.randomUUID();
     try {
-      await env.DB.prepare(
-        "INSERT INTO agent_schedules (id,workspace_id,agent_id,created_by,title,input_json,interval_minutes,next_run_at) VALUES (?,?,?,?,?,?,?,datetime('now','+' || ? || ' minutes'))",
-      ).bind(id,session.membership.workspace_id,agentId,session.membership.id,title,JSON.stringify({instructions}),intervalMinutes,intervalMinutes).run();
-      return json({schedule:{id,agent_id:agentId,title,interval_minutes:intervalMinutes,status:"active"},message:"The first run is scheduled after the selected interval."},201,corsOrigin);
+      const result = await new D1ScheduleRepository(env.DB).createForWorkspace({
+        id,
+        workspaceId: session.membership.workspace_id,
+        agentId,
+        createdBy: session.membership.id,
+        title,
+        instructions,
+        intervalMinutes,
+      });
+      if (result.status === "active_agent_not_found") return json({error:"ACTIVE_AGENT_NOT_FOUND"},404,corsOrigin);
+      if (result.status === "scheduling_not_allowed") return json({error:"AGENT_SCHEDULING_NOT_ALLOWED"},403,corsOrigin);
+      if (result.status === "agent_changed") return json({error:"AGENT_SCHEDULE_POLICY_CHANGED"},409,corsOrigin);
+      return json({
+        schedule: {
+          id: result.schedule.id,
+          agent_id: result.schedule.agentId,
+          title: result.schedule.title,
+          interval_minutes: result.schedule.intervalMinutes,
+          status: result.schedule.status,
+        },
+        message: "The first run is scheduled after the selected interval.",
+      },201,corsOrigin);
     } catch { return json({error:"SCHEDULE_CREATE_FAILED"},503,corsOrigin); }
   }
 
@@ -569,9 +591,10 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (session.membership.role !== "owner" && session.membership.role !== "admin") return json({error:"FORBIDDEN"},403,corsOrigin);
     const scheduleId=decodeURIComponent(scheduleActionMatch[1]);
     const status=scheduleActionMatch[2]==="pause"?"paused":"active";
-    const updated=await env.DB.prepare("UPDATE agent_schedules SET status=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=?")
-      .bind(status,scheduleId,session.membership.workspace_id).run();
-    if (updated.meta.changes!==1) return json({error:"SCHEDULE_NOT_FOUND"},404,corsOrigin);
+    const updated=await new D1ScheduleRepository(env.DB).setStatus(
+      session.membership.workspace_id, scheduleId, status,
+    );
+    if (!updated) return json({error:"SCHEDULE_NOT_FOUND"},404,corsOrigin);
     return json({id:scheduleId,status},200,corsOrigin);
   }
 
