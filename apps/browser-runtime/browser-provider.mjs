@@ -1,9 +1,11 @@
+import { connectCloudflareBrowserRun } from "./cloudflare-browser-run.mjs";
+
 /**
  * Browser process adapter.
  *
  * The HTTP runtime owns session policy; this module owns only the connection
- * to the underlying Chromium process. Remote CDP endpoints are credentials and
- * must be supplied through the runtime secret manager, never source control.
+ * to the underlying Chromium process. Provider credentials are read from
+ * runtime secrets and are never committed to source control.
  */
 export async function connectBrowser({ chromium, env = process.env, testOnlyNoSandbox = false }) {
   if (!chromium || typeof chromium.launch !== "function" || typeof chromium.connectOverCDP !== "function") {
@@ -19,6 +21,10 @@ export async function connectBrowser({ chromium, env = process.env, testOnlyNoSa
       args: ["--disable-dev-shm-usage"],
     });
     return { browser, provider };
+  }
+
+  if (provider === "cloudflare-browser-run") {
+    return connectCloudflareBrowserRun({ chromium, env });
   }
 
   if (provider === "remote-cdp") {
@@ -53,5 +59,5 @@ export async function connectBrowser({ chromium, env = process.env, testOnlyNoSa
     return { browser, provider };
   }
 
-  throw new Error(`Unsupported BROWSER_PROVIDER "${provider}". Use "local" or "remote-cdp".`);
+  throw new Error(`Unsupported BROWSER_PROVIDER "${provider}". Use "local", "remote-cdp", or "cloudflare-browser-run".`);
 }
