@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { AppWindow, BookOpen, Code2, FilePlus2, FileText, Folder, FolderPlus, Globe2, HardDrive, LayoutGrid, Maximize2, Minus, Monitor, Play, Save, Settings2, Square, Trash2, Upload, Download, X } from "lucide-react";
-import { deleteFile, loadSettings, moveFile, putFile, putFiles, replaceFiles, saveSettings, seedWorkspace, validateBackup, type NexusFile, type NexusSettings } from "./nexus-local-store";
+import { deleteFile, deleteFiles, loadSettings, moveFile, putFile, putFiles, replaceFiles, saveSettings, seedWorkspace, validateBackup, type NexusFile, type NexusSettings } from "./nexus-local-store";
 import NexusBrowserApp from "./NexusBrowserApp";
 import NexusGuideApp from "./NexusGuideApp";
 
@@ -99,10 +99,16 @@ export default function NexusPCApp() {
   };
   const removeFolder = async (folder: string) => {
     if (!window.confirm("Delete folder " + folder + " and all its files?")) return;
-    const removed = files.filter(file => file.path.startsWith(folder + "/"));
-    for (const file of removed) await deleteFile(file.path);
-    setFiles(current => current.filter(file => !removed.some(item => item.path === file.path)));
-    setStatus("Folder deleted locally");
+    const removedPaths = new Set(files.filter(file => file.path.startsWith(folder + "/")).map(file => file.path));
+    setError("");
+    try {
+      await deleteFiles([...removedPaths]);
+      setFiles(current => current.filter(file => !removedPaths.has(file.path)));
+      setStatus("Folder deleted locally");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not delete this folder.");
+      setStatus("Folder deletion failed");
+    }
   };
   const createFile = async () => {
     const entered = window.prompt("New file name", "untitled.js");
