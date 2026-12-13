@@ -121,7 +121,7 @@ Lifecycle implemented from Cloudflare's documented HTTP/CDP API:
 5. On runtime shutdown, the adapter closes the Playwright browser and calls `DELETE /devtools/browser/{session_id}`. A provider session already closed is treated as cleaned up.
 6. If the browser unexpectedly disconnects, all NEXUS contexts are invalidated, the runtime becomes unready, and it makes up to five bounded-backoff attempts to provision a fresh provider session. Old NEXUS session IDs are never revived.
 
-**Free-tier suitability warning:** Cloudflare currently documents Workers Free limits of 10 browser minutes per day, three concurrent browser sessions, one new browser instance every 20 seconds, and a 60-second inactivity timeout extendable to 10 minutes. Browser time is an account-level daily quota, not ten minutes per NEXUS user. This is not sufficient for an always-on Cloud PC. The adapter therefore remains opt-in; local mode stays the default, and this PR does not enable a paid plan, create provider resources, or deploy credentials.
+**Free-tier suitability warning:** Cloudflare currently documents Workers Free limits of 10 browser minutes per day, three concurrent browser sessions, one new browser instance every 20 seconds, and a 60-second inactivity timeout extendable to 20 minutes. Browser time is an account-level daily quota, not ten minutes per NEXUS user. This is not sufficient for an always-on Cloud PC. The adapter therefore remains opt-in; local mode stays the default, and this PR does not enable a paid plan, create provider resources, or deploy credentials.
 
 Official API references:
 - https://developers.cloudflare.com/browser-run/cdp/session-management/
