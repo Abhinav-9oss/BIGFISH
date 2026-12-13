@@ -5,6 +5,35 @@ import type {
   IntelligenceRequestRepository,
 } from "@bigfish/contracts";
 
+function isSafeReplayResponse(raw: string): boolean {
+  if (raw.length > 32000) return false;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return false; }
+  let nodes = 0;
+  const visit = (value: unknown, depth: number): boolean => {
+    nodes += 1;
+    if (nodes > 1000 || depth > 8) return false;
+    if (typeof value === "string") return value.length <= 16000;
+    if (value === null || typeof value === "boolean") return true;
+    if (typeof value === "number") return Number.isFinite(value);
+    if (Array.isArray(value)) return value.every((item) => visit(item, depth + 1));
+    if (typeof value === "object") {
+      return Object.entries(value as Record<string, unknown>).every(([key, child]) => {
+        const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+        const sensitive = ["password", "passwd", "secret", "authorization", "cookie", "apikey", "credential", "privatekey"]
+          .some((part) => normalized.includes(part)) || normalized.endsWith("token");
+        return !sensitive && visit(child, depth + 1);
+      });
+    }
+    return false;
+  };
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  const envelope = parsed as Record<string, unknown>;
+  return Number.isInteger(envelope.status) && Number(envelope.status) >= 200 &&
+    Number(envelope.status) <= 299 && Boolean(envelope.body) &&
+    typeof envelope.body === "object" && !Array.isArray(envelope.body) && visit(parsed, 0);
+}
+
 interface IntelligenceTaskRow {
   id: string;
   status: string;
@@ -42,12 +71,9 @@ export class D1IntelligenceRequestRepository implements IntelligenceRequestRepos
       throw new Error("INVALID_INTELLIGENCE_REQUEST");
     }
     if (input.idempotency) {
-      let response: unknown;
-      try { response = JSON.parse(input.idempotency.responseJson); } catch { throw new Error("INVALID_IDEMPOTENCY_RESPONSE"); }
       if (!input.idempotency.key.trim() || input.idempotency.key.length > 255 ||
           !/^[a-f0-9]{64}$/i.test(input.idempotency.requestHash) ||
-          input.idempotency.responseJson.length > 32000 ||
-          !response || typeof response !== "object" || Array.isArray(response)) {
+          !isSafeReplayResponse(input.idempotency.responseJson)) {
         throw new Error("INVALID_IDEMPOTENCY_REQUEST");
       }
     }
