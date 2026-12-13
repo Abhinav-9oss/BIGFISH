@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { closeBrowser, connectBrowser, getBrowserProviderConfig } from "./browser-provider.mjs";
+import { closeBrowser, connectBrowser, createBrowserProviderAdapters, getBrowserProviderConfig } from "./browser-provider.mjs";
 
 test("production local browser refuses startup without host egress isolation confirmation", async () => {
   assert.throws(() => getBrowserProviderConfig({ NODE_ENV: "production" }), /EGRESS_ISOLATION_GUARD/);
@@ -263,8 +263,7 @@ test("all registered provider adapters satisfy the shared connect/close lifecycl
 
   for (const providerCase of cases) {
     const config = getBrowserProviderConfig(providerCase.env);
-    const adapters = (await import("./browser-provider.mjs"))
-      .createBrowserProviderAdapters(chromium, config, providerCase.env);
+    const adapters = createBrowserProviderAdapters(chromium, config, providerCase.env);
     const adapter = adapters.find((candidate) => candidate.id === providerCase.id);
 
     assert.ok(adapter, "missing adapter: " + providerCase.id);
@@ -299,7 +298,6 @@ test("remote adapter close preserves provider shutdown errors", async () => {
       },
     }),
   };
-  const { createBrowserProviderAdapters } = await import("./browser-provider.mjs");
   const adapter = createBrowserProviderAdapters(chromium, getBrowserProviderConfig(env), env)
     .find((candidate) => candidate.id === "cdp");
   const browser = await adapter.connect();
