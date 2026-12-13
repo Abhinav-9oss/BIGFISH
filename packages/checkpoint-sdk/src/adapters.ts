@@ -16,6 +16,12 @@ function sanitizeCheckpointUrl(value: unknown): string | null {
   } catch { return null; }
 }
 
+function redactCheckpointText(value: string): string {
+  return value
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]")
+    .replace(/(["']?(?:password|passwd|secret|token|api[_-]?key|authorization)["']?\s*[:=]\s*["']?)[^"'\s,;}]+/gi, "$1[REDACTED]");
+}
+
 export interface BrowserSessionSnapshot {
   taskId: string;
   title: string;
@@ -32,7 +38,7 @@ export class BrowserCheckpointAdapter implements CheckpointAdapter<BrowserSessio
       throw new Error("BROWSER_CHECKPOINT_INVALID");
     return {
       taskId: state.taskId, title: state.title.slice(0, 500), phase: state.phase,
-      ...(typeof state.result === "string" ? { result: state.result.slice(0, 12000) } : {}),
+      ...(typeof state.result === "string" ? { result: redactCheckpointText(state.result.slice(0, 12000)) } : {}),
       ...(Array.isArray(state.tabUrls) ? { tabUrls: state.tabUrls.map(sanitizeCheckpointUrl).filter((url): url is string => url !== null).slice(0, 20) } : {}),
       ...(Number.isFinite(state.savedAt) ? { savedAt: state.savedAt } : {}),
     };
@@ -43,7 +49,7 @@ export class BrowserCheckpointAdapter implements CheckpointAdapter<BrowserSessio
     if (typeof v.taskId !== "string" || typeof v.title !== "string" || !["claimed", "result_ready"].includes(String(v.phase)))
       throw new Error("BROWSER_CHECKPOINT_INVALID");
     return { taskId: v.taskId, title: v.title, phase: v.phase as BrowserSessionSnapshot["phase"],
-      ...(typeof v.result === "string" ? { result: v.result } : {}),
+      ...(typeof v.result === "string" ? { result: redactCheckpointText(v.result) } : {}),
       ...(Array.isArray(v.tabUrls) ? { tabUrls: v.tabUrls.map(sanitizeCheckpointUrl).filter((url): url is string => url !== null).slice(0, 20) } : {}),
       ...(typeof v.savedAt === "number" ? { savedAt: v.savedAt } : {}) };
   }
