@@ -35,7 +35,7 @@ export interface UsageSnapshot {
 }
 
 export type RouteDecision =
-  | { status: "selected"; model: ModelDescriptor; estimatedCostUsd: number; fallbackModelIds: string[]; reason: string }
+  | { status: "selected"; model: ModelDescriptor; estimatedCostUsd: number; fallbackModelIds: string[]; fallbackUsed: boolean; reason: string }
   | { status: "unavailable"; code: "NO_ELIGIBLE_MODEL" | "COST_UNKNOWN" | "REQUEST_BUDGET_EXCEEDED" | "DAILY_BUDGET_EXCEEDED"; message: string };
 
 export function estimateCostUsd(model: ModelDescriptor, inputTokens: number, outputTokens: number): number | null {
@@ -147,7 +147,10 @@ export function selectModelRoute(
     model: first.model,
     estimatedCostUsd: first.estimatedCostUsd,
     fallbackModelIds: budgetEligible.slice(1).map(({ model }) => model.id),
-    reason: first.model.kind === "local" ? "Prefer local inference when available." : "Use a platform-managed provider route; the end user does not supply provider credentials.",
+    fallbackUsed: first.model.id !== ranked[0].id,
+    reason: first.model.id !== ranked[0].id
+      ? "A preferred model was skipped because its price or budget was not acceptable."
+      : first.model.kind === "local" ? "Prefer local inference when available." : "Use a platform-managed provider route; the end user does not supply provider credentials.",
   };
 }
 
