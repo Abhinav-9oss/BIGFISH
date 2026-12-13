@@ -43,6 +43,7 @@ services:
       BROWSER_RUNTIME_PROVIDER: local
       BROWSER_EGRESS_PROXY_URL: http://browser-egress-proxy:3128
       BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED: ${BROWSER_RUNTIME_EGRESS_ISOLATION_CONFIRMED:-false}
+      BROWSER_RUNTIME_TEST_SKIP_BROWSER_START: ${BROWSER_RUNTIME_TEST_SKIP_BROWSER_START:-0}
     networks:
       browser_private: {}
     expose:
@@ -50,7 +51,6 @@ services:
     shm_size: "1gb"
     security_opt:
       - no-new-privileges:true
-      - apparmor=${BROWSER_RUNTIME_APPARMOR_PROFILE:-docker-default}
     healthcheck:
       test:
         - CMD
