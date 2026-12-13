@@ -3,6 +3,7 @@ import { handleOutboundWorkerRequest } from "./outbound-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
 import { BrowserRuntimeError, HttpBrowserRuntime } from "./browser-execution-client.js";
 import { D1WorkspaceRepository } from "./d1-workspace-repository.js";
+import { getWorkspaceMetrics } from "./status-metrics.js";
 
 interface Env {
   DB: D1Database;
@@ -228,19 +229,32 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   }
 
   if (request.method === "GET" && url.pathname === "/v1/status") {
+    // Public health checks may see service availability, never tenant-wide data.
+    // Authenticated callers receive metrics scoped to their own workspace.
+    let metrics: Awaited<ReturnType<typeof getWorkspaceMetrics>> | undefined;
+    const authorization = request.headers.get("Authorization") ?? "";
+    if (authorization.toLowerCase().startsWith("bearer ")) {
+      let session;
+      try { session = await requireSession(request, env); } catch {
+        return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
+      }
+      if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+      try {
+        metrics = await getWorkspaceMetrics(
+          env.DB,
+          session.membership.workspace_id,
+          session.membership.id,
+        );
+      } catch {
+        return json({ error: "STATUS_UNAVAILABLE" }, 503, corsOrigin);
+      }
+    }
+
     try {
       const tables = await env.DB.prepare(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
       ).all<{ name: string }>();
-      const tableNames = new Set((tables.results ?? []).map((row) => row.name));
-      const count = async (table: string): Promise<number> => {
-        if (!tableNames.has(table)) return 0;
-        const row = await env.DB.prepare("SELECT COUNT(*) AS total FROM " + table).first<{ total: number }>();
-        return Number(row?.total ?? 0);
-      };
-      const [workspaces, projects, agents, tasks, memories] = await Promise.all([
-        count("workspaces"), count("projects"), count("agents"), count("tasks"), count("memories"),
-      ]);
+      const tableCount = (tables.results ?? []).length;
       return json({
         platform: "BIGFISH",
         stage: "foundation",
@@ -249,8 +263,8 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
           intelligence: "ready", providers: "disabled", localModels: "awaiting_configuration",
           agents: "ready", memory: "online",
         },
-        metrics: { workspaces, projects, agents, tasks, memories },
-        database: { connected: true, tables: tableNames.size },
+        ...(metrics ? { metrics } : {}),
+        database: { connected: true, tables: tableCount },
       }, 200, corsOrigin);
     } catch {
       return json({ error: "STATUS_UNAVAILABLE" }, 503, corsOrigin);
