@@ -73,7 +73,8 @@ export class AuthCoreJwtIdentityProvider implements IdentityProvider {
   }
 
   async checkAvailability(): Promise<number> {
-    return (await this.loadJwks()).length;
+    const keys = await this.loadJwks();
+    return keys.filter((key) => typeof key.kid === "string" && isSigningKey(key, key.kid)).length;
   }
 
   async verifyAccessToken(token: string): Promise<IdentityVerificationResult> {
