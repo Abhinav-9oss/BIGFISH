@@ -14,7 +14,7 @@ export interface AgentRepository {
   listDirectReports(workspaceId:string,managerAgentId:string):Promise<Array<{id:string;name:string}>>;
 }
 export interface TaskExecutionStore {
-  claimNext(workspaceId:string,workerId:string,leaseSeconds?:number,maxConcurrentTasks?:number):Promise<ExecutableTask|null>;
+  claimNext(workspaceId:string,workerId:string,leaseSeconds?:number,maxConcurrentTasks?:number,requireAgent?:boolean):Promise<ExecutableTask|null>;
   renewLease?(task:ExecutableTask,leaseSeconds?:number):Promise<boolean>;
   complete(task:ExecutableTask,result:unknown):Promise<boolean>;
   fail(task:ExecutableTask,errorCode:string):Promise<"retry_scheduled"|"failed"|"lease_lost">;
@@ -120,7 +120,7 @@ export class AgentExecutionEngine {
      if(child)delegatedTaskIds.push(child);
     }
    }
-   if(leaseLost)return{status:"lease_lost",taskId:task.id,code:"TASK_LEASE_LOST"};
+   if(leaseLost)return this.fail(task,"TASK_LEASE_LOST");
    const saved=await this.tasks.complete(task,{content,delegatedTaskIds,providerId:result.providerId,modelId:result.modelId,
     inputTokens:result.inputTokens,outputTokens:result.outputTokens,costUsd:result.estimatedCostUsd,fallbackUsed:result.fallbackUsed});
    if(!saved)return{status:"lease_lost",taskId:task.id,code:"TASK_LEASE_LOST"};
