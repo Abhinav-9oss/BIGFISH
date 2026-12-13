@@ -1,6 +1,6 @@
 # BIGFISH Browser Execution Runtime
 
-A separate Playwright-powered browser service for BIGFISH. The first milestone provides isolated ephemeral browser sessions, public-web navigation, visible-link following, GET-only search, DOM inspection, and viewport screenshots. It does not execute general clicks, type into forms, submit forms, download files, or persist cookies/storage.
+A separate Playwright-powered browser service for BIGFISH. It provides isolated ephemeral browser sessions, public-web navigation, visible-link following, GET-only search, bounded mouse/keyboard input, DOM inspection, and viewport screenshots. It supports manually controlled page interaction, but does not expose a generic CDP endpoint, download files, or persist browser state beyond the session lifetime.
 
 ## Run locally
 
@@ -19,6 +19,7 @@ The service listens on port 8790 by default. Every endpoint, including health, r
 - `POST /v1/inspect` — return the current page's title, URL, headings, visible text, links, buttons, and input metadata.
 - `POST /v1/follow-link` — navigate to a visible anchor's public HTTP(S) href by its snapshot index; it does not execute page click handlers.
 - `POST /v1/search` — use a visible search input only when its enclosing form uses GET; POST forms are rejected.
+- `POST /v1/input` — perform one bounded `click`, `text`, `key`, or `scroll` action in the active page and return a fresh DOM snapshot. Click coordinates are limited to the 1280×800 viewport; text is capped at 2,000 characters; keys are allowlisted; scroll deltas are capped.
 - `POST /v1/screenshot` — return a viewport PNG.
 - `DELETE /v1/sessions/{sessionId}` — close a session and discard its context.
 - `GET /health` — authenticated readiness and capacity information.
@@ -31,14 +32,14 @@ JSON request bodies are capped at 64 KiB. At most four sessions can exist per pr
 - Loopback, private, link-local, multicast, reserved IPv4/IPv6 ranges, and local/internal hostnames are blocked. Every browser request and redirect is checked again before it is sent.
 - Downloads are disabled and cancelled; service workers and WebSockets are blocked.
 - DOM snapshots never collect input values, including passwords and other form contents. Snapshot metadata and total response size are bounded, and inspection has a five-second deadline.
-- The service does not expose a generic proxy, arbitrary JavaScript evaluation, filesystem, shell, or CDP endpoint.
+- The service does not expose a generic proxy, arbitrary JavaScript evaluation, filesystem, shell, or CDP endpoint. Input actions are explicit and bounded; typed text is not included in logs or DOM snapshots.
 - Use HTTPS/Tunnel between BIGFISH's control plane and this service. Do not expose port 8790 directly to the public internet. The only sandbox exception is an explicit test-mode flag used by CI against a local fixture; production always launches Chromium with sandboxing enabled.
 
 DNS checks reduce SSRF risk but cannot provide a formal network boundary against all DNS rebinding or browser/network-stack edge cases. Run as the non-root `pwuser` account with Chromium sandboxing enabled (never add `--no-sandbox`). Use the Playwright-recommended seccomp profile and `--ipc=host` when running the container, plus outbound egress controls that deny private, loopback, link-local, and cloud metadata ranges. Treat the runtime as an untrusted browsing sandbox and keep it isolated from internal services.
 
 ## Current milestone boundary
 
-This is the browser execution foundation, not complete TinyFish parity. Agent orchestration integration, explicit interaction policies, durable session checkpoints, visual reasoning, and end-to-end agent workflows remain subsequent milestones. Any future click/type/submit capability must add policy checks and tests before being enabled.
+This is the browser execution foundation, not complete TinyFish parity. Agent orchestration integration, explicit interaction policies, durable session checkpoints, visual reasoning, and end-to-end agent workflows remain subsequent milestones. Full remote-browser UI, continuous frame transport, session recovery, and deployment wiring remain separate milestones. Login and site interactions must be manually initiated by the user; platform restrictions and browser security controls are not bypassed.
 
 
 ## BIGFISH API integration

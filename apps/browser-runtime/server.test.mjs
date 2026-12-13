@@ -27,6 +27,8 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
       html = '<!doctype html><html><head><title>Next page</title></head><body><h1>Followed link destination</h1></body></html>';
     } else if (url.pathname === "/search") {
       html = '<!doctype html><html><head><title>Search Results</title></head><body><h1>Results for ' + (url.searchParams.get("q") || "") + '</h1></body></html>';
+    } else if (url.pathname === "/input-fixture") {
+      html = '<!doctype html><html><head><title>Input fixture</title></head><body><input id="target" style="position:fixed;left:10px;top:10px" oninput="document.getElementById(\'result\').textContent=this.value"><p id="result"></p></body></html>';
     } else if (url.pathname === "/post-search") {
       html = '<!doctype html><html><head><title>POST Search</title></head><body><form method="post" action="/search"><input type="search" name="q"></form></body></html>';
     }
@@ -105,6 +107,23 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
     assert.equal(inspectedBody.snapshot.title, "Slow page");
     assert.ok(Array.isArray(inspectedBody.snapshot.links));
     assert.ok(Array.isArray(inspectedBody.snapshot.inputs));
+
+    const inputReady = await post("/v1/navigate", { sessionId, url: `http://127.0.0.1:${fixtureAddress.port}/input-fixture` });
+    assert.equal(inputReady.status, 200);
+    const clicked = await post("/v1/input", { sessionId, kind: "click", x: 45, y: 25 });
+    assert.equal(clicked.status, 200);
+    const typed = await post("/v1/input", { sessionId, kind: "text", text: "NEXUS browser input" });
+    assert.equal(typed.status, 200);
+    const typedBody = await typed.json();
+    assert.ok(typedBody.snapshot.text.includes("NEXUS browser input"));
+    const pressed = await post("/v1/input", { sessionId, kind: "key", key: "Enter" });
+    assert.equal(pressed.status, 200);
+    const scrolled = await post("/v1/input", { sessionId, kind: "scroll", deltaX: 0, deltaY: 200 });
+    assert.equal(scrolled.status, 200);
+    const invalidKey = await post("/v1/input", { sessionId, kind: "key", key: "Control+L" });
+    assert.equal(invalidKey.status, 400);
+    const invalidCoordinates = await post("/v1/input", { sessionId, kind: "click", x: 5000, y: 25 });
+    assert.equal(invalidCoordinates.status, 400);
 
     const screenshot = await post("/v1/screenshot", { sessionId });
     assert.equal(screenshot.status, 200);

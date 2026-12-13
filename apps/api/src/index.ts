@@ -853,7 +853,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
 
 
 
-  const browserSessionMatch = url.pathname.match(/^\/v1\/browser\/sessions(?:\/([^/]+)\/(navigate|inspect|screenshot|close|follow-link|search))?$/);
+  const browserSessionMatch = url.pathname.match(/^\/v1\/browser\/sessions(?:\/([^/]+)\/(navigate|inspect|screenshot|close|follow-link|search|input))?$/);
   if (browserSessionMatch) {
     let session;
     try {
@@ -1014,6 +1014,38 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         const query = typeof body.query === "string" ? body.query.trim() : "";
         if (!query || query.length > 300) return json({ error: "INVALID_SEARCH_QUERY" }, 400, corsOrigin);
         return json(await runtime.search(owned.runtime_session_id, query), 200, corsOrigin);
+      }
+      if (action === "input") {
+        const body = await readActionBody();
+        const kind = body.kind;
+        if (kind === "click") {
+          if (typeof body.x !== "number" || !Number.isFinite(body.x) || body.x < 0 || body.x > 1279
+              || typeof body.y !== "number" || !Number.isFinite(body.y) || body.y < 0 || body.y > 799) {
+            return json({ error: "INVALID_BROWSER_CLICK_COORDINATES" }, 400, corsOrigin);
+          }
+          return json(await runtime.input(owned.runtime_session_id, { kind, x: body.x, y: body.y }), 200, corsOrigin);
+        }
+        if (kind === "text") {
+          if (typeof body.text !== "string" || !body.text.length || body.text.length > 2000) {
+            return json({ error: "INVALID_BROWSER_TEXT_INPUT" }, 400, corsOrigin);
+          }
+          return json(await runtime.input(owned.runtime_session_id, { kind, text: body.text }), 200, corsOrigin);
+        }
+        if (kind === "key") {
+          const allowedKeys = new Set(["Enter","Tab","Escape","Backspace","Delete","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Home","End","PageUp","PageDown","Space"]);
+          if (typeof body.key !== "string" || !allowedKeys.has(body.key)) {
+            return json({ error: "UNSUPPORTED_BROWSER_KEY" }, 400, corsOrigin);
+          }
+          return json(await runtime.input(owned.runtime_session_id, { kind, key: body.key }), 200, corsOrigin);
+        }
+        if (kind === "scroll") {
+          if (typeof body.deltaX !== "number" || !Number.isFinite(body.deltaX) || Math.abs(body.deltaX) > 1200
+              || typeof body.deltaY !== "number" || !Number.isFinite(body.deltaY) || Math.abs(body.deltaY) > 1200) {
+            return json({ error: "INVALID_BROWSER_SCROLL" }, 400, corsOrigin);
+          }
+          return json(await runtime.input(owned.runtime_session_id, { kind, deltaX: body.deltaX, deltaY: body.deltaY }), 200, corsOrigin);
+        }
+        return json({ error: "UNSUPPORTED_BROWSER_INPUT" }, 400, corsOrigin);
       }
       if (action === "screenshot") {
         const image = await runtime.screenshot(owned.runtime_session_id);

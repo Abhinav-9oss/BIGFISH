@@ -399,6 +399,45 @@ async function handle(req, res) {
         });
       } finally { releaseSession(session); }
     }
+    if (req.method === "POST" && url.pathname === "/v1/input") {
+      const body = await readJson(req);
+      if (typeof body.sessionId !== "string" || typeof body.kind !== "string") {
+        return send(res, 400, { error: "SESSION_AND_INPUT_KIND_REQUIRED" });
+      }
+      const session = acquireSession(body.sessionId);
+      try {
+        if (body.kind === "click") {
+          if (typeof body.x !== "number" || !Number.isFinite(body.x) || body.x < 0 || body.x > 1279
+              || typeof body.y !== "number" || !Number.isFinite(body.y) || body.y < 0 || body.y > 799) {
+            return send(res, 400, { error: "INVALID_BROWSER_CLICK_COORDINATES" });
+          }
+          await session.page.mouse.click(Math.round(body.x), Math.round(body.y));
+        } else if (body.kind === "text") {
+          if (typeof body.text !== "string" || !body.text.length || body.text.length > 2000) {
+            return send(res, 400, { error: "INVALID_BROWSER_TEXT_INPUT" });
+          }
+          await session.page.keyboard.insertText(body.text);
+        } else if (body.kind === "key") {
+          const allowedKeys = new Set([
+            "Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown",
+            "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Space",
+          ]);
+          if (typeof body.key !== "string" || !allowedKeys.has(body.key)) {
+            return send(res, 400, { error: "UNSUPPORTED_BROWSER_KEY" });
+          }
+          await session.page.keyboard.press(body.key);
+        } else if (body.kind === "scroll") {
+          if (typeof body.deltaX !== "number" || !Number.isFinite(body.deltaX) || Math.abs(body.deltaX) > 1200
+              || typeof body.deltaY !== "number" || !Number.isFinite(body.deltaY) || Math.abs(body.deltaY) > 1200) {
+            return send(res, 400, { error: "INVALID_BROWSER_SCROLL" });
+          }
+          await session.page.mouse.wheel(body.deltaX, body.deltaY);
+        } else {
+          return send(res, 400, { error: "UNSUPPORTED_BROWSER_INPUT" });
+        }
+        return send(res, 200, { snapshot: await inspectPage(session.page, session.id) });
+      } finally { releaseSession(session); }
+    }
     if (req.method === "POST" && url.pathname === "/v1/inspect") {
       const body = await readJson(req);
       if (typeof body.sessionId !== "string") return send(res, 400, { error: "SESSION_ID_REQUIRED" });

@@ -96,6 +96,15 @@ export class HttpBrowserRuntime {
     return this.jsonRequest<{ status: number; snapshot: BrowserRuntimeSnapshot }>("v1/search", "POST", { sessionId, query: normalized });
   }
 
+  async input(sessionId: string, action:
+    | { kind: "click"; x: number; y: number }
+    | { kind: "text"; text: string }
+    | { kind: "key"; key: string }
+    | { kind: "scroll"; deltaX: number; deltaY: number }
+  ): Promise<{ snapshot: BrowserRuntimeSnapshot }> {
+    return this.jsonRequest<{ snapshot: BrowserRuntimeSnapshot }>("v1/input", "POST", { sessionId, ...action });
+  }
+
   async screenshot(sessionId: string): Promise<Uint8Array> {
     let response: Response;
     try {
