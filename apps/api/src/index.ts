@@ -761,7 +761,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       const nodes = (rows.results ?? []).map((node) => {
         let capabilities: Record<string, unknown> = {};
         try { capabilities = JSON.parse(node.capabilities_json) as Record<string, unknown>; } catch { /* malformed metadata is not trusted */ }
-        const fresh = Date.parse(node.last_seen_at) > Date.now() - 120000;
+        const fresh = Date.parse(node.last_seen_at) > Date.now() - 7 * 60 * 1000;
         return {
           id: node.id, ownerId: node.owner_id, type: node.node_type,
           state: node.status === "paused" ? "paused" : fresh && node.status === "online" ? "online" : "offline",
@@ -812,8 +812,15 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       await env.DB.prepare(
         "INSERT INTO compute_nodes (id,workspace_id,owner_id,node_type,status,capabilities_json,volunteer_consent,sandbox_verified,last_seen_at) VALUES (?,?,?,?, 'online',?,?,0,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET status='online',capabilities_json=excluded.capabilities_json,volunteer_consent=excluded.volunteer_consent,last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE compute_nodes.workspace_id=excluded.workspace_id AND compute_nodes.owner_id=excluded.owner_id AND compute_nodes.status!='revoked'",
       ).bind(nodeId,session.membership.workspace_id,session.membership.id,nodeType,JSON.stringify(capabilities),nodeType === "volunteer" ? 1 : 0).run();
-      const saved = await env.DB.prepare("SELECT id FROM compute_nodes WHERE id=? AND workspace_id=? AND owner_id=? AND status='online'").bind(nodeId,session.membership.workspace_id,session.membership.id).first();
-      if (!saved) return json({ error: "COMPUTE_NODE_ID_CONFLICT" }, 409, corsOrigin);
+      const saved = await env.DB.prepare(
+        "SELECT id,node_type,status FROM compute_nodes WHERE id=? AND workspace_id=? AND owner_id=? LIMIT 1",
+      ).bind(nodeId,session.membership.workspace_id,session.membership.id).first<{id:string;node_type:string;status:string}>();
+      if (!saved || saved.node_type !== nodeType) return json({ error: "COMPUTE_NODE_ID_CONFLICT" }, 409, corsOrigin);
+      // A revoked identity is permanently blocked. Never translate revocation
+      // into an ID-collision retry, which would let the same browser silently
+      // enroll again under a freshly generated identifier.
+      if (saved.status === "revoked") return json({ error: "COMPUTE_NODE_REVOKED" }, 403, corsOrigin);
+      if (saved.status !== "online") return json({ error: "COMPUTE_NODE_NOT_ACTIVE" }, 409, corsOrigin);
       return json({ nodeId, state: "online", volunteerEnabled: nodeType === "volunteer" && env.COMMUNITY_COMPUTE_ENABLED === "true", sandboxVerified: false }, 201, corsOrigin);
     } catch { return json({ error: "COMPUTE_NODE_REGISTER_FAILED" }, 503, corsOrigin); }
   }
@@ -826,10 +833,20 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     const nodeId = decodeURIComponent(computeNodeAction[1]);
     const action = computeNodeAction[2];
     const nextState = action === "pause" ? "paused" : action === "revoke" ? "revoked" : "online";
-    const result = await env.DB.prepare(
-      "UPDATE compute_nodes SET status=?,last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=? AND owner_id=? AND status!='revoked'",
-    ).bind(nextState,nodeId,session.membership.workspace_id,session.membership.id).run();
-    if (result.meta.changes !== 1) return json({ error: "COMPUTE_NODE_NOT_FOUND" }, 404, corsOrigin);
+    // A heartbeat is liveness-only. It must never undo an explicit pause;
+    // a user must deliberately start/re-register the runtime to resume it.
+    const result = action === "heartbeat"
+      ? await env.DB.prepare(
+          "UPDATE compute_nodes SET last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=? AND owner_id=? AND status='online'",
+        ).bind(nodeId,session.membership.workspace_id,session.membership.id).run()
+      : await env.DB.prepare(
+          "UPDATE compute_nodes SET status=?,last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=? AND owner_id=? AND status!='revoked'",
+        ).bind(nextState,nodeId,session.membership.workspace_id,session.membership.id).run();
+    if (result.meta.changes !== 1) {
+      return action === "heartbeat"
+        ? json({ error: "COMPUTE_NODE_NOT_ACTIVE" }, 409, corsOrigin)
+        : json({ error: "COMPUTE_NODE_NOT_FOUND" }, 404, corsOrigin);
+    }
     return json({ nodeId, state: nextState }, 200, corsOrigin);
   }
 
