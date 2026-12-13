@@ -1,5 +1,5 @@
 import { CHECKPOINT_ENGINE_VERSION, CHECKPOINT_SCHEMA_VERSION, isCheckpointAdapterType, isValidCheckpointId, isValidSemver, serializeCheckpointPayload, sha256Hex, validateCompatibility } from "./checkpoint-engine.js";
-import { MAX_STATE_BYTES, MAX_STATE_ITEMS, isValidShadowStateKey, serializeShadowState } from "./shadow-environment-state.mjs";
+import { MAX_STATE_BYTES, MAX_STATE_ITEMS, isValidShadowStateKey, serializeShadowState } from "./shadow-environment-state.js";
 type JsonResponder=(body:unknown,status?:number,origin?:string|null)=>Response;
 const MAX_ACTIVE_ENVIRONMENTS=5,MAX_CHECKPOINTS=500;
 const byteLength=(value:string)=>new TextEncoder().encode(value).length;
@@ -11,7 +11,7 @@ function manifest(row:CheckpointRow){
 export async function handleShadowEnvironmentRequest(request:Request,db:D1Database,workspaceId:string,userId:string,respond:JsonResponder,origin?:string|null):Promise<Response|null>{
  const url=new URL(request.url);
  if(url.pathname==="/v1/shadow/environments"&&request.method==="GET"){
-  try{const rows=await db.prepare("SELECT id,name,status,runtime_type,host_node_id,created_at,updated_at,last_active_at FROM shadow_environments WHERE workspace_id=? ORDER BY created_at DESC LIMIT 50").bind(workspaceId).all<{id:string;name:string;status:string;runtime_type:string;host_node_id:string|null;created_at:string;updated_at:string;last_active_at:string|null}>();
+  try{const rows=await db.prepare("SELECT id,name,status,runtime_type,host_node_id,created_at,updated_at,last_active_at FROM shadow_environments WHERE workspace_id=? AND owner_id=? ORDER BY created_at DESC LIMIT 50").bind(workspaceId,userId).all<{id:string;name:string;status:string;runtime_type:string;host_node_id:string|null;created_at:string;updated_at:string;last_active_at:string|null}>();
    return respond({environments:(rows.results??[]).map(r=>({id:r.id,name:r.name,status:r.status,runtimeType:r.runtime_type,hostNodeId:r.host_node_id,createdAt:r.created_at,updatedAt:r.updated_at,lastActiveAt:r.last_active_at,executionReady:r.status==="ready"&&r.host_node_id!==null})),limits:{maxActive:MAX_ACTIVE_ENVIRONMENTS,stateItemBytes:MAX_STATE_BYTES,maxStateItems:MAX_STATE_ITEMS,checkpointsPerEnvironment:MAX_CHECKPOINTS},runtimeAvailable:false},200,origin);
   }catch{return respond({error:"SHADOW_ENVIRONMENT_LIST_FAILED"},503,origin);}
  }
