@@ -7,7 +7,7 @@ import { connectCloudflareBrowserRun } from "./cloudflare-browser-run.mjs";
  * to the underlying Chromium process. Provider credentials are read from
  * runtime secrets and are never committed to source control.
  */
-export async function connectBrowser({ chromium, env = process.env, testOnlyNoSandbox = false }) {
+export async function connectBrowser({ chromium, env = process.env, testOnlyNoSandbox = false, fetchImpl = globalThis.fetch }) {
   if (!chromium || typeof chromium.launch !== "function" || typeof chromium.connectOverCDP !== "function") {
     throw new TypeError("A Playwright Chromium browser type is required.");
   }
@@ -24,7 +24,7 @@ export async function connectBrowser({ chromium, env = process.env, testOnlyNoSa
   }
 
   if (provider === "cloudflare-browser-run") {
-    return connectCloudflareBrowserRun({ chromium, env });
+    return connectCloudflareBrowserRun({ chromium, env, fetchImpl });
   }
 
   if (provider === "remote-cdp") {
