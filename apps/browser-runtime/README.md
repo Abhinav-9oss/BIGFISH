@@ -130,3 +130,14 @@ Official API references:
 - https://developers.cloudflare.com/browser-run/pricing/
 
 Automated tests cover session creation, direct and enveloped responses, secure endpoint validation, credential redaction, CDP connection, failure cleanup, idempotent termination, already-closed sessions, and provider selection. Tests use mocked HTTP/CDP interfaces and do not consume account browser minutes.
+
+
+### Live provider smoke test
+
+After setting `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (scoped to Browser Rendering - Edit), and `BROWSER_PROVIDER=cloudflare-browser-run` in the private root `.env`, run:
+
+```sh
+docker compose -f docker-compose.runtime.yml run --rm browser-runtime npm run smoke:provider
+```
+
+The smoke test provisions one short-lived Browser Run session, connects Playwright over CDP, opens `https://example.com`, verifies the page title, takes a screenshot, closes the context, and explicitly deletes the provider session. It prints only non-secret test results. It consumes a small amount of the account's Browser Run daily quota; do not run it repeatedly. This is the required live handshake check before enabling the provider in the deployed runtime.
