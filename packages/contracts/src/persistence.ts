@@ -387,3 +387,68 @@ export interface BrowserSessionRepository {
   deleteForUser(workspaceId: string, userId: string, sessionId: string): Promise<boolean>;
   touchForUser(workspaceId: string, userId: string, sessionId: string, idleExpiresAt: string): Promise<boolean>;
 }
+
+
+export interface BeginIdempotencyInput {
+  id: string;
+  workspaceId: string;
+  key: string;
+  requestHash: string;
+  expiresAt: string;
+}
+
+export type BeginIdempotencyResult =
+  | { status: "started" }
+  | { status: "in_progress" }
+  | { status: "replay"; responseJson: string }
+  | { status: "key_conflict" }
+  | { status: "failed" };
+
+/** Workspace-scoped request idempotency with hash-bound replay protection. */
+export interface IdempotencyStore {
+  begin(input: BeginIdempotencyInput): Promise<BeginIdempotencyResult>;
+  complete(workspaceId: string, key: string, requestHash: string, responseJson: string): Promise<boolean>;
+  fail(workspaceId: string, key: string, requestHash: string): Promise<boolean>;
+  expire(): Promise<number>;
+}
+
+export interface AppendOutboxEventInput {
+  id: string;
+  workspaceId: string;
+  eventType: string;
+  eventVersion: number;
+  aggregateType: string;
+  aggregateId: string;
+  payloadJson: string;
+}
+
+export interface ClaimedOutboxEvent {
+  id: string;
+  workspaceId: string;
+  eventType: string;
+  eventVersion: number;
+  aggregateType: string;
+  aggregateId: string;
+  payloadJson: string;
+  attemptCount: number;
+  claimToken: string;
+}
+
+/**
+ * Durable at-least-once outbox delivery. Consumers must be idempotent.
+ * append() writes an independent event. Aggregate adapters must include their
+ * outbox insert in the same provider transaction as the aggregate mutation;
+ * wiring those producers is a separate integration step.
+ */
+export interface OutboxStore {
+  append(input: AppendOutboxEventInput): Promise<boolean>;
+  claimReady(workerId: string, limit: number, leaseSeconds: number): Promise<ClaimedOutboxEvent[]>;
+  markPublished(eventId: string, claimToken: string): Promise<boolean>;
+  retry(
+    eventId: string,
+    claimToken: string,
+    errorCode: string,
+    delaySeconds: number,
+    maxAttempts: number,
+  ): Promise<"retry_scheduled" | "dead_lettered" | "lease_lost">;
+}
