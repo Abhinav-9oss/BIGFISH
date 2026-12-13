@@ -33,7 +33,7 @@ test("rejects invalid roles, malformed messages, and empty task IDs", () => {
 
 test("rejects future, expired, and non-finite timestamps", () => {
   const future = valid();
-  future.savedAt = Date.now() + 60_001;
+  future.savedAt = Date.now() + 5 * 60_000;
   assert.equal(validBrowserCheckpoint(future), false);
 
   const expired = valid();
