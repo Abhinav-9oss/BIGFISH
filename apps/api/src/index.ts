@@ -931,9 +931,6 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
     const instructions = messages.map((message) => message.role.toUpperCase() + ": " + message.content).join("\n\n");
     if (instructions.length > 12000) return json({ error: "INTELLIGENCE_INPUT_TOO_LARGE" }, 413, corsOrigin);
-    const agent = await env.DB.prepare("SELECT id FROM agents WHERE id=? AND workspace_id=? AND status='active' LIMIT 1")
-      .bind(agentId, session.membership.workspace_id).first<{id:string}>();
-    if (!agent) return json({ error: "ACTIVE_AGENT_NOT_FOUND" }, 404, corsOrigin);
     const id = crypto.randomUUID();
     const taskType = ["chat","analysis","coding","agent"].includes(String(body.taskType)) ? String(body.taskType) : "chat";
     const responseBody = { requestId: id, taskId: id, status: "queued", execution: "browser_local_runtime" };
@@ -973,6 +970,21 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       } catch {
         return json({ error: "IDEMPOTENCY_UNAVAILABLE" }, 503, corsOrigin);
       }
+    }
+    try {
+      const agent = await env.DB.prepare("SELECT id FROM agents WHERE id=? AND workspace_id=? AND status='active' LIMIT 1")
+        .bind(agentId, session.membership.workspace_id).first<{id:string}>();
+      if (!agent) {
+        if (idempotencyStore && requestHash && idempotencyKey) {
+          await idempotencyStore.fail(session.membership.workspace_id, idempotencyKey, requestHash).catch(() => false);
+        }
+        return json({ error: "ACTIVE_AGENT_NOT_FOUND" }, 404, corsOrigin);
+      }
+    } catch {
+      if (idempotencyStore && requestHash && idempotencyKey) {
+        await idempotencyStore.fail(session.membership.workspace_id, idempotencyKey, requestHash).catch(() => false);
+      }
+      return json({ error: "AGENT_LOOKUP_FAILED" }, 503, corsOrigin);
     }
     try {
       const taskInsert = env.DB.prepare("INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority) VALUES (?,?,?,?,?,?)")
