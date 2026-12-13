@@ -709,7 +709,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
           id: memory.id,
           memoryType: memory.memoryType,
           content: memory.content,
-          metadata: memory.metadataJson,
+          metadata: JSON.parse(memory.metadataJson) as Record<string, unknown>,
           source: memory.source,
           trainingConsent: memory.trainingConsent,
         },
