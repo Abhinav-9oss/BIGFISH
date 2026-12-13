@@ -7,3 +7,8 @@ export function createBrowserSessionForClaim<T>(args: {
   createSession: () => Promise<string>;
   closeSession: (sessionId: string) => Promise<unknown>;
 }): Promise<string>;
+export function isCurrentTaskClaim<T>(args: {
+  expectedClaim: T;
+  claimRef: { current: T | null };
+  runningRef: { current: boolean };
+}): boolean;

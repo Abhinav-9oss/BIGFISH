@@ -73,3 +73,21 @@ test("session creation is rejected before making a request for a stale task", as
   }), /BROWSER_RUNTIME_STOPPED/);
   assert.equal(created, false);
 });
+
+
+test("a late browser error cannot be applied to a newer task claim", async () => {
+  const { isCurrentTaskClaim } = await import("./task-claim-lifecycle.mjs");
+  const oldClaim = { task: { id: "old-task" }, leaseToken: "old-lease" };
+  const newClaim = { task: { id: "new-task" }, leaseToken: "new-lease" };
+  const claimRef = { current: oldClaim };
+  const runningRef = { current: true };
+
+  assert.equal(isCurrentTaskClaim({ expectedClaim: oldClaim, claimRef, runningRef }), true);
+  claimRef.current = null; // old task enters terminal cleanup
+  assert.equal(isCurrentTaskClaim({ expectedClaim: oldClaim, claimRef, runningRef }), false);
+  claimRef.current = newClaim; // queue claims another task after cleanup
+  assert.equal(isCurrentTaskClaim({ expectedClaim: oldClaim, claimRef, runningRef }), false);
+  assert.equal(isCurrentTaskClaim({ expectedClaim: newClaim, claimRef, runningRef }), true);
+  runningRef.current = false;
+  assert.equal(isCurrentTaskClaim({ expectedClaim: newClaim, claimRef, runningRef }), false);
+});
