@@ -812,7 +812,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
   }
 
-  const chatReportMatch = url.pathname.match(/^\\/v1\\/global-chat\\/([^/]+)\\/report$/);
+  const chatReportMatch = url.pathname.match(/^\/v1\/global-chat\/([^/]+)\/report$/);
   if (request.method === "POST" && chatReportMatch) {
     let session;
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
