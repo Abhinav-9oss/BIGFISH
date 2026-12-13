@@ -341,7 +341,7 @@ export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
       "INSERT INTO compute_nodes (id,workspace_id,owner_id,node_type,status,capabilities_json,volunteer_consent,sandbox_verified,last_seen_at,updated_at) " +
       "VALUES (?,?,?,'native','online',?,0,0,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')) " +
       "ON CONFLICT(id) DO UPDATE SET status='online',capabilities_json=excluded.capabilities_json,last_seen_at=excluded.last_seen_at,updated_at=excluded.updated_at " +
-      "WHERE compute_nodes.workspace_id=excluded.workspace_id AND compute_nodes.owner_id=excluded.owner_id",
+      "WHERE compute_nodes.workspace_id=excluded.workspace_id AND compute_nodes.owner_id=excluded.owner_id AND compute_nodes.status NOT IN ('revoked','paused')",
     ).bind(nodeId, workspaceId, owner.user_id, JSON.stringify(capabilities)).run();
 
     const nodeRows = await env.DB.prepare(
