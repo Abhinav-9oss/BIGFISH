@@ -207,3 +207,21 @@ test("retries provider session deletion after a transient cleanup failure", asyn
   await assert.doesNotReject(connected.close());
   assert.equal(deleteCalls, 2);
 });
+
+test("preserves Cloudflare Retry-After for bounded runtime recovery", async () => {
+  const chromium = { connectOverCDP: async () => fakeBrowser() };
+  const fetchImpl = async () => ({
+    ok: false,
+    status: 429,
+    headers: { get: (name) => name.toLowerCase() === "retry-after" ? "20" : null },
+  });
+  await assert.rejects(
+    connectCloudflareBrowserRun({ chromium, env, fetchImpl }),
+    (error) => {
+      assert.equal(error.status, 503);
+      assert.equal(error.providerStatus, 429);
+      assert.equal(error.retryAfterMs, 20_000);
+      return true;
+    },
+  );
+});
