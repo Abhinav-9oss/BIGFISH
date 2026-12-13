@@ -4,6 +4,7 @@ import { BrowserRuntimeError, HttpBrowserRuntime } from "./browser-execution-cli
 import { D1WorkspaceRepository } from "./d1-workspace-repository.js";
 import { D1MemoryRepository } from "./d1-memory-repository.js";
 import { D1ProjectRepository } from "./d1-project-repository.js";
+import { D1TaskStore } from "./task-store.js";
 
 interface Env {
   DB: D1Database;
@@ -515,10 +516,25 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   if (url.pathname === "/v1/tasks" && request.method === "GET") {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
-    const rows = await env.DB.prepare(
-      "SELECT id,agent_id,title,status,priority,attempt_count,max_attempts,last_error,parent_task_id,delegated_by_agent_id,delegation_depth,schedule_id,created_at,updated_at FROM tasks WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100",
-    ).bind(session.membership.workspace_id).all();
-    return json({ tasks: rows.results ?? [] }, 200, corsOrigin);
+    const rows = await new D1TaskStore(env.DB).listForWorkspace(session.membership.workspace_id);
+    return json({
+      tasks: rows.map((task) => ({
+        id: task.id,
+        agent_id: task.agentId,
+        title: task.title,
+        status: task.status,
+        priority: task.priority,
+        attempt_count: task.attemptCount,
+        max_attempts: task.maxAttempts,
+        last_error: task.lastError,
+        parent_task_id: task.parentTaskId,
+        delegated_by_agent_id: task.delegatedByAgentId,
+        delegation_depth: task.delegationDepth,
+        schedule_id: task.scheduleId,
+        created_at: task.createdAt,
+        updated_at: task.updatedAt,
+      })),
+    }, 200, corsOrigin);
   }
 
   if (url.pathname === "/v1/tasks" && request.method === "POST") {
@@ -531,22 +547,31 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     const input = body.input === undefined ? {} : body.input;
     const inputJson = JSON.stringify(input);
     if (inputJson.length > 12000) return json({ error: "TASK_INPUT_TOO_LARGE" }, 413, corsOrigin);
-    const agentId = typeof body.agentId === "string" ? body.agentId : null;
-    if (agentId) {
-      const agent = await env.DB.prepare("SELECT id FROM agents WHERE id = ? AND workspace_id = ?")
-        .bind(agentId, session.membership.workspace_id).first();
-      if (!agent) return json({ error: "AGENT_NOT_FOUND" }, 404, corsOrigin);
-    }
+    const agentId = typeof body.agentId === "string" ? body.agentId.trim() || null : null;
     const priority = Number.isInteger(body.priority) && Number(body.priority) >= 1 && Number(body.priority) <= 5 ? Number(body.priority) : 3;
     const id = crypto.randomUUID();
     try {
-      await env.DB.batch([
-        env.DB.prepare("INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority) VALUES (?,?,?,?,?,?)")
-          .bind(id, session.membership.workspace_id, agentId, title, inputJson, priority),
-        env.DB.prepare("INSERT INTO task_events (id,workspace_id,task_id,actor_id,event_type,payload_json) VALUES (?,?,?,?,?,?)")
-          .bind(crypto.randomUUID(), session.membership.workspace_id, id, session.membership.id, "task.created", JSON.stringify({ priority, agentId })),
-      ]);
-      return json({ task: { id, title, agentId, status: "queued", priority, attempt_count: 0, max_attempts: 3 } }, 202, corsOrigin);
+      const task = await new D1TaskStore(env.DB).createForWorkspace({
+        id,
+        workspaceId: session.membership.workspace_id,
+        agentId,
+        title,
+        inputJson,
+        priority,
+        actorId: session.membership.id,
+      });
+      if (!task) return json({ error: "AGENT_NOT_FOUND" }, 404, corsOrigin);
+      return json({
+        task: {
+          id: task.id,
+          title: task.title,
+          agentId: task.agentId,
+          status: task.status,
+          priority: task.priority,
+          attempt_count: task.attemptCount,
+          max_attempts: task.maxAttempts,
+        },
+      }, 202, corsOrigin);
     } catch {
       return json({ error: "TASK_CREATE_FAILED" }, 503, corsOrigin);
     }
@@ -651,12 +676,18 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
     const taskId = decodeURIComponent(taskEventsMatch[1]);
-    const task = await env.DB.prepare("SELECT id FROM tasks WHERE id = ? AND workspace_id = ?")
-      .bind(taskId, session.membership.workspace_id).first();
-    if (!task) return json({ error: "TASK_NOT_FOUND" }, 404, corsOrigin);
-    const events = await env.DB.prepare("SELECT id,event_type,payload_json,created_at FROM task_events WHERE workspace_id = ? AND task_id = ? ORDER BY created_at ASC LIMIT 200")
-      .bind(session.membership.workspace_id, taskId).all();
-    return json({ events: events.results ?? [] }, 200, corsOrigin);
+    const events = await new D1TaskStore(env.DB).listEventsForTask(
+      session.membership.workspace_id, taskId,
+    );
+    if (!events) return json({ error: "TASK_NOT_FOUND" }, 404, corsOrigin);
+    return json({
+      events: events.map((event) => ({
+        id: event.id,
+        event_type: event.eventType,
+        payload_json: event.payloadJson,
+        created_at: event.createdAt,
+      })),
+    }, 200, corsOrigin);
   }
 
   const taskActionMatch = url.pathname.match(/^\/v1\/tasks\/([^/]+)\/(cancel|retry)$/);
@@ -667,14 +698,11 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     const taskId = decodeURIComponent(taskActionMatch[1]);
     const action = taskActionMatch[2];
     const isRetry = action === "retry";
-    const update = await env.DB.prepare(
-      isRetry
-        ? "UPDATE tasks SET status = 'queued',attempt_count = 0,last_error = NULL,scheduled_at = NULL,worker_id = NULL,locked_until = NULL,updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND status = 'failed'"
-        : "UPDATE tasks SET status = 'cancelled',updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND status = 'queued'",
-    ).bind(taskId, session.membership.workspace_id).run();
-    if (update.meta.changes !== 1) return json({ error: "TASK_STATE_CONFLICT" }, 409, corsOrigin);
-    await env.DB.prepare("INSERT INTO task_events (id,workspace_id,task_id,actor_id,event_type,payload_json) VALUES (?,?,?,?,?,?)")
-      .bind(crypto.randomUUID(), session.membership.workspace_id, taskId, session.membership.id, isRetry ? "task.retried" : "task.cancelled", "{}").run();
+    const store = new D1TaskStore(env.DB);
+    const changed = isRetry
+      ? await store.retry(session.membership.workspace_id, taskId, session.membership.id)
+      : await store.cancel(session.membership.workspace_id, taskId, session.membership.id);
+    if (!changed) return json({ error: "TASK_STATE_CONFLICT" }, 409, corsOrigin);
     return json({ taskId, status: isRetry ? "queued" : "cancelled" }, 200, corsOrigin);
   }
 
