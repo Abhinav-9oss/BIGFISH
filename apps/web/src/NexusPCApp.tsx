@@ -109,6 +109,12 @@ export default function NexusPCApp() {
     try {
       await deleteFiles([...removedPaths]);
       setFiles(current => current.filter(file => !removedPaths.has(file.path)));
+      for (const path of removedPaths) delete draftsRef.current[path];
+      if (removedPaths.has(selectedPath)) {
+        const nextFile = files.find(file => !removedPaths.has(file.path));
+        setSelectedPath(nextFile?.path ?? "");
+        setSource(nextFile ? (draftsRef.current[nextFile.path] ?? nextFile.content) : "");
+      }
       setStatus("Folder deleted locally");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not delete this folder.");
