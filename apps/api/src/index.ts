@@ -10,6 +10,8 @@ import { D1AgentRepository } from "./agent-store.js";
 import { D1ScheduleRepository } from "./schedule-store.js";
 import { D1BrowserSessionRepository } from "./browser-session-store.js";
 import { D1IdempotencyStore } from "./reliability-store.js";
+import { D1OutboxStore } from "./reliability-store.js";
+import { drainOutbox, ServiceBindingOutboxSink } from "./outbox-delivery.js";
 import { hashIdempotencyRequest, parseIdempotencyResponse } from "./idempotency-request.js";
 
 interface Env {
@@ -23,6 +25,8 @@ interface Env {
   LOCAL_MODEL_ID?: string;
   BROWSER_RUNTIME_URL?: string;
   BROWSER_RUNTIME_TOKEN?: string;
+  OUTBOX_SINK?: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> };
+  OUTBOX_DELIVERY_SECRET?: string;
 }
 
 interface AuthClaims {
@@ -987,33 +991,65 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       return json({ error: "AGENT_LOOKUP_FAILED" }, 503, corsOrigin);
     }
     try {
-      const taskInsert = env.DB.prepare("INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority) VALUES (?,?,?,?,?,?)")
-        .bind(id, session.membership.workspace_id, agentId, "Intelligence " + taskType + " request", JSON.stringify({ instructions, taskType }), 3);
-      const eventInsert = env.DB.prepare("INSERT INTO task_events (id,workspace_id,task_id,actor_id,event_type,payload_json) VALUES (?,?,?,?,?,?)")
-        .bind(crypto.randomUUID(), session.membership.workspace_id, id, session.membership.id, "intelligence.request_queued", JSON.stringify({ agentId, taskType }));
+      const eventId = crypto.randomUUID();
+      const taskEventId = crypto.randomUUID();
+      const eventPayload = JSON.stringify({ taskId: id, agentId, taskType });
+      const taskInsert = env.DB.prepare(
+        "INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority) " +
+        "SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM agents WHERE id=? AND workspace_id=? AND status='active')",
+      ).bind(id, session.membership.workspace_id, agentId, "Intelligence " + taskType + " request",
+        JSON.stringify({ instructions, taskType }), 3, agentId, session.membership.workspace_id);
+      const eventInsert = env.DB.prepare(
+        "INSERT INTO task_events (id,workspace_id,task_id,actor_id,event_type,payload_json) " +
+        "SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM tasks WHERE id=? AND workspace_id=?)",
+      ).bind(taskEventId, session.membership.workspace_id, id, session.membership.id,
+        "intelligence.request_queued", JSON.stringify({ agentId, taskType }), id, session.membership.workspace_id);
+      const outboxInsert = env.DB.prepare(
+        "INSERT INTO outbox_events (id,workspace_id,event_type,event_version,aggregate_type,aggregate_id,payload_json) " +
+        "SELECT ?,?, 'intelligence.request_queued',1,'task',?,? WHERE EXISTS (SELECT 1 FROM tasks WHERE id=? AND workspace_id=?)",
+      ).bind(eventId, session.membership.workspace_id, id, eventPayload, id, session.membership.workspace_id);
       if (idempotencyKey && requestHash && responseJson) {
-        // Complete the key and create the task + audit event in one D1 batch transaction.
-        // Conditional inserts ensure an expired/lost pending key cannot create a side effect.
+        // Create the task, audit event and outbox event before completing the key.
+        // Every dependent write is conditional on the preceding task insert in this D1 transaction.
         const results = await env.DB.batch([
           env.DB.prepare(
-            "UPDATE idempotency_records SET status='completed',response_json=? WHERE workspace_id=? AND idempotency_key=? AND request_hash=? AND status='pending' AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-          ).bind(responseJson, session.membership.workspace_id, idempotencyKey, requestHash),
-          env.DB.prepare(
             "INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority) " +
-            "SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM idempotency_records WHERE workspace_id=? AND idempotency_key=? AND request_hash=? AND status='completed' AND response_json=?)",
-          ).bind(id, session.membership.workspace_id, agentId, "Intelligence " + taskType + " request", JSON.stringify({ instructions, taskType }), 3,
-            session.membership.workspace_id, idempotencyKey, requestHash, responseJson),
+            "SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM idempotency_records WHERE workspace_id=? AND idempotency_key=? AND request_hash=? AND status='pending' AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) " +
+            "AND EXISTS (SELECT 1 FROM agents WHERE id=? AND workspace_id=? AND status='active')",
+          ).bind(id, session.membership.workspace_id, agentId, "Intelligence " + taskType + " request",
+            JSON.stringify({ instructions, taskType }), 3, session.membership.workspace_id, idempotencyKey,
+            requestHash, agentId, session.membership.workspace_id),
+          eventInsert,
+          outboxInsert,
           env.DB.prepare(
-            "INSERT INTO task_events (id,workspace_id,task_id,actor_id,event_type,payload_json) " +
-            "SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM tasks WHERE id=? AND workspace_id=?)",
-          ).bind(crypto.randomUUID(), session.membership.workspace_id, id, session.membership.id,
-            "intelligence.request_queued", JSON.stringify({ agentId, taskType }), id, session.membership.workspace_id),
+            "UPDATE idempotency_records SET status='completed',response_json=? WHERE workspace_id=? AND idempotency_key=? AND request_hash=? AND status='pending' " +
+            "AND EXISTS (SELECT 1 FROM tasks WHERE id=? AND workspace_id=?) " +
+            "AND EXISTS (SELECT 1 FROM task_events WHERE id=? AND workspace_id=? AND task_id=?) " +
+            "AND EXISTS (SELECT 1 FROM outbox_events WHERE id=? AND workspace_id=? AND aggregate_id=?)",
+          ).bind(responseJson, session.membership.workspace_id, idempotencyKey, requestHash,
+            id, session.membership.workspace_id, taskEventId, session.membership.workspace_id, id,
+            eventId, session.membership.workspace_id, id),
         ]);
+        if (Number(results[0]?.meta.changes ?? 0) !== 1) {
+          await idempotencyStore!.fail(session.membership.workspace_id, idempotencyKey, requestHash).catch(() => false);
+          const stillActive = await env.DB.prepare(
+            "SELECT id FROM agents WHERE id=? AND workspace_id=? AND status='active' LIMIT 1",
+          ).bind(agentId, session.membership.workspace_id).first<{id:string}>();
+          return stillActive
+            ? json({ error: "IDEMPOTENCY_RECORD_EXPIRED" }, 409, corsOrigin)
+            : json({ error: "ACTIVE_AGENT_NOT_FOUND" }, 404, corsOrigin);
+        }
         if (results.some((result) => Number(result.meta.changes ?? 0) !== 1)) {
-          throw new Error("IDEMPOTENT_MUTATION_NOT_COMMITTED");
+          throw new Error("OUTBOX_TRANSACTION_INCOMPLETE");
         }
       } else {
-        await env.DB.batch([taskInsert, eventInsert]);
+        const results = await env.DB.batch([taskInsert, eventInsert, outboxInsert]);
+        if (Number(results[0]?.meta.changes ?? 0) !== 1) {
+          return json({ error: "ACTIVE_AGENT_NOT_FOUND" }, 404, corsOrigin);
+        }
+        if (results.some((result) => Number(result.meta.changes ?? 0) !== 1)) {
+          throw new Error("OUTBOX_TRANSACTION_INCOMPLETE");
+        }
       }
       return json(responseBody, 202, corsOrigin);
     } catch {
@@ -1204,6 +1240,21 @@ export default {
     } catch (error) {
       console.error(JSON.stringify({
         event: "agent_worker.error",
+        name: error instanceof Error ? error.name : "UnknownError",
+      }));
+    }
+
+    // Do not claim events unless a private sink and its shared secret are configured.
+    if (!env.OUTBOX_SINK || !env.OUTBOX_DELIVERY_SECRET) return;
+    try {
+      const sink = new ServiceBindingOutboxSink(env.OUTBOX_SINK, env.OUTBOX_DELIVERY_SECRET);
+      const result = await drainOutbox(
+        new D1OutboxStore(env.DB), sink, "outbox-" + crypto.randomUUID(), 20,
+      );
+      console.log(JSON.stringify({ event: "outbox_worker.tick", cron: controller.cron, ...result }));
+    } catch (error) {
+      console.error(JSON.stringify({
+        event: "outbox_worker.error",
         name: error instanceof Error ? error.name : "UnknownError",
       }));
     }

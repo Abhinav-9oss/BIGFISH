@@ -36,7 +36,7 @@ function isSafeJson(value: string): boolean {
   const visit = (item: unknown, depth: number): boolean => {
     nodes += 1;
     if (nodes > 1000 || depth > 8) return false;
-    if (typeof item === "string") return item.length <= 16000;
+    if (typeof item === "string") return item.length <= 16000 && !/(?:\bBearer\s+[A-Za-z0-9._~+/-]{8,}|(["']?(?:password|passwd|secret|token|api[_-]?key|authorization)["']?\s*[:=]\s*["']?)[^"'\s,;}]+)/i.test(item);
     if (item === null || typeof item === "boolean") return true;
     if (typeof item === "number") return Number.isFinite(item);
     if (Array.isArray(item)) return item.every((entry) => visit(entry, depth + 1));
