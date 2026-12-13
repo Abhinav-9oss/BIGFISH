@@ -50,7 +50,7 @@ services:
     shm_size: "1gb"
     security_opt:
       - no-new-privileges:true
-      - apparmor:${BROWSER_RUNTIME_APPARMOR_PROFILE:-docker-default}
+      - apparmor=${BROWSER_RUNTIME_APPARMOR_PROFILE:-docker-default}
     healthcheck:
       test:
         - CMD
