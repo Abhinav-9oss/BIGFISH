@@ -10,7 +10,7 @@ The request path is:
 2. The Cloudflare Worker verifies AUTHCORE identity and workspace membership.
 3. D1 records a public session ID mapped to a private runtime session ID and binds it to the user and workspace.
 4. The Worker calls the browser service over an operator-configured HTTPS endpoint using a separate service token.
-5. The browser service owns an isolated Playwright context and Chromium page.
+5. The browser service owns an isolated Playwright context and Chromium page. Browser startup is abstracted behind local Chromium and remote CDP providers; the optional Cloudflare Browser Run adapter is disabled until a Free-plan account is explicitly confirmed.
 6. Navigation, inspection, visible-link following and GET-only search results return through the Worker; the runtime session ID is never exposed to the browser client.
 7. The local Qwen3 Agent OS worker can request these read-only tools through a bounded six-step JSON tool loop; browser sessions are created lazily and closed on task completion, failure or unmount.
 
@@ -58,8 +58,8 @@ Not implemented yet:
 - More advanced autonomous planning and multi-agent long-running task orchestration.
 - Safe click/type/fill actions and confirmation policy for consequential actions.
 - Pixel-level screenshot interpretation and visual grounding that maps screenshot coordinates to browser elements.
-- Direct CDP adapter and capability fallback.
+- Live-verified CDP provider behavior and capability fallback across providers.
 - Durable checkpoints, crash recovery and long-running task orchestration.
 - Production runtime hosting, secrets, tunnel routing and end-to-end live verification.
 
-These items remain explicit follow-up milestones; this runtime must not be described as a complete TinyFish-equivalent agent until they are built and verified.
+The provider abstraction and Cloudflare Browser Run CDP adapter are implemented but not activated or live-tested. These remaining items are explicit follow-up milestones; this runtime must not be described as a complete TinyFish-equivalent agent until they are built and verified.

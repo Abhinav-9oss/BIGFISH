@@ -3,6 +3,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { chromium } from "playwright";
+import { connectBrowser, getBrowserProviderConfig } from "./browser-provider.mjs";
 
 const PORT = Number(process.env.PORT || 8790);
 const TOKEN = process.env.BROWSER_RUNTIME_TOKEN || "";
@@ -16,8 +17,11 @@ const MAX_TEXT_CHARS = 16_000;
 const MAX_SNAPSHOT_BYTES = 64_000;
 const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024;
 const PAGE_INSPECTION_TIMEOUT_MS = 5_000;
+const providerConfig = getBrowserProviderConfig(process.env);
 const configuredLifetime = Number(process.env.BROWSER_SESSION_MAX_LIFETIME_MS || 900_000);
-const SESSION_MAX_LIFETIME_MS = Number.isFinite(configuredLifetime) ? Math.max(1_000, Math.min(900_000, configuredLifetime)) : 900_000;
+const SESSION_MAX_LIFETIME_MS = Number.isFinite(configuredLifetime)
+  ? Math.max(1_000, Math.min(900_000, configuredLifetime, providerConfig.maxSessionLifetimeMs))
+  : Math.min(900_000, providerConfig.maxSessionLifetimeMs);
 const sessions = new Map();
 let reservedSessions = 0;
 let browser;
@@ -480,8 +484,7 @@ const cleanup = setInterval(() => {
 cleanup.unref();
 
 async function start() {
-  const testOnlyNoSandbox = process.env.NODE_ENV === "test" && process.env.BROWSER_RUNTIME_TEST_ALLOW_NO_SANDBOX === "1";
-  browser = await chromium.launch({ headless: true, chromiumSandbox: !testOnlyNoSandbox, args: ["--disable-dev-shm-usage"] });
+  browser = await connectBrowser(chromium, process.env);
   server.listen(PORT, "0.0.0.0", () => {
     console.log(JSON.stringify({ event: "bigfish.browser_runtime.started", port: PORT, maxSessions: MAX_SESSIONS }));
   });
