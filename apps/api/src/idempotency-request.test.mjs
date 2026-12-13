@@ -7,6 +7,11 @@ test("canonical JSON sorts object keys recursively while preserving array order"
   assert.equal(canonicalJson([2, 1]), "[2,1]");
 });
 
+test("canonical JSON preserves prototype-named keys without prototype mutation", () => {
+  const value = JSON.parse('{"__proto__":{"admin":true},"constructor":{"prototype":{"x":1}}}');
+  assert.equal(canonicalJson(value), '{"__proto__":{"admin":true},"constructor":{"prototype":{"x":1}}}');
+});
+
 test("canonical JSON rejects non-JSON values and excessive nesting", () => {
   assert.throws(() => canonicalJson({ value: Number.NaN }), /IDEMPOTENCY_BODY_INVALID/);
   assert.throws(() => canonicalJson({ value: undefined }), /IDEMPOTENCY_BODY_INVALID/);
