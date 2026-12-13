@@ -83,7 +83,7 @@ export class IntelligenceOrchestrator {
         providerId: model.providerId,
         modelId: model.modelId,
         estimatedCostUsd: actualCost,
-        fallbackUsed: index > 0,
+        fallbackUsed: decision.fallbackUsed || index > 0,
       };
     }
     throw lastError instanceof Error ? lastError : new Error("All eligible model adapters failed");

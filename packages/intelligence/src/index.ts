@@ -35,13 +35,18 @@ export interface UsageSnapshot {
 }
 
 export type RouteDecision =
-  | { status: "selected"; model: ModelDescriptor; estimatedCostUsd: number; fallbackModelIds: string[]; reason: string }
+  | { status: "selected"; model: ModelDescriptor; estimatedCostUsd: number; fallbackModelIds: string[]; fallbackUsed: boolean; reason: string }
   | { status: "unavailable"; code: "NO_ELIGIBLE_MODEL" | "COST_UNKNOWN" | "REQUEST_BUDGET_EXCEEDED" | "DAILY_BUDGET_EXCEEDED"; message: string };
 
 export function estimateCostUsd(model: ModelDescriptor, inputTokens: number, outputTokens: number): number | null {
-  if (model.inputUsdPerMillionTokens === undefined || model.outputUsdPerMillionTokens === undefined) return null;
-  if (!Number.isFinite(inputTokens) || !Number.isFinite(outputTokens) || inputTokens < 0 || outputTokens < 0) return null;
-  return (inputTokens * model.inputUsdPerMillionTokens + outputTokens * model.outputUsdPerMillionTokens) / 1_000_000;
+  const inputRate = model.inputUsdPerMillionTokens;
+  const outputRate = model.outputUsdPerMillionTokens;
+  if (inputRate === undefined || outputRate === undefined ||
+      !Number.isFinite(inputRate) || !Number.isFinite(outputRate) ||
+      inputRate < 0 || outputRate < 0) return null;
+  if (!Number.isSafeInteger(inputTokens) || !Number.isSafeInteger(outputTokens) ||
+      inputTokens < 0 || outputTokens < 0) return null;
+  return (inputTokens * inputRate + outputTokens * outputRate) / 1_000_000;
 }
 
 function supportsTask(model: ModelDescriptor, request: IntelligenceRequest): boolean {
@@ -62,8 +67,13 @@ export function selectModelRoute(
   policy: RoutingPolicy,
   usage: UsageSnapshot,
 ): RouteDecision {
-  if (usage.spendTodayUsd >= policy.maxDailySpendUsd) {
-    return { status: "unavailable", code: "DAILY_BUDGET_EXCEEDED", message: "The workspace daily AI spending limit has been reached." };
+  // Invalid budget data must fail closed; never treat NaN or negative values as unlimited.
+  if (!Number.isFinite(policy.maxCostPerRequestUsd) || policy.maxCostPerRequestUsd < 0) {
+    return { status: "unavailable", code: "REQUEST_BUDGET_EXCEEDED", message: "The workspace per-request spending limit is invalid." };
+  }
+  if (!Number.isFinite(policy.maxDailySpendUsd) || policy.maxDailySpendUsd < 0 ||
+      !Number.isFinite(usage.spendTodayUsd) || usage.spendTodayUsd < 0) {
+    return { status: "unavailable", code: "DAILY_BUDGET_EXCEEDED", message: "The workspace daily spending data or limit is invalid." };
   }
 
   const allowed = policy.allowedProviderIds ? new Set(policy.allowedProviderIds) : null;
@@ -92,24 +102,55 @@ export function selectModelRoute(
     return { status: "unavailable", code: "NO_ELIGIBLE_MODEL", message: "No model currently satisfies the workspace routing and security policy." };
   }
 
-  const first = ranked[0];
-  const estimatedCostUsd = estimateCostUsd(first, usage.maxInputTokens, usage.maxOutputTokens);
-  if (estimatedCostUsd === null) {
-    return { status: "unavailable", code: "COST_UNKNOWN", message: "The selected model has no verified price metadata; BIGFISH will not route an unbounded request." };
-  }
-  if (estimatedCostUsd > policy.maxCostPerRequestUsd) {
-    return { status: "unavailable", code: "REQUEST_BUDGET_EXCEEDED", message: "The estimated request cost exceeds the workspace per-request limit." };
-  }
-  if (usage.spendTodayUsd + estimatedCostUsd > policy.maxDailySpendUsd) {
-    return { status: "unavailable", code: "DAILY_BUDGET_EXCEEDED", message: "The estimated request would exceed the workspace daily AI spending limit." };
+  // Filter the entire ranked list before selecting a primary. A missing or
+  // over-budget price on the preferred model must not hide a safe fallback.
+  // Local models with explicitly configured zero prices remain usable even
+  // when the workspace's daily paid-inference budget is zero or exhausted.
+  const budgetEligible: Array<{ model: ModelDescriptor; estimatedCostUsd: number }> = [];
+  let sawUnknownCost = false;
+  let sawRequestBudgetExceeded = false;
+  let sawDailyBudgetExceeded = false;
+
+  for (const model of ranked) {
+    const estimatedCostUsd = estimateCostUsd(model, usage.maxInputTokens, usage.maxOutputTokens);
+    if (estimatedCostUsd === null) {
+      sawUnknownCost = true;
+      continue;
+    }
+    if (estimatedCostUsd > policy.maxCostPerRequestUsd) {
+      sawRequestBudgetExceeded = true;
+      continue;
+    }
+    if (usage.spendTodayUsd + estimatedCostUsd > policy.maxDailySpendUsd) {
+      sawDailyBudgetExceeded = true;
+      continue;
+    }
+    budgetEligible.push({ model, estimatedCostUsd });
   }
 
+  if (budgetEligible.length === 0) {
+    if (sawDailyBudgetExceeded) {
+      return { status: "unavailable", code: "DAILY_BUDGET_EXCEEDED", message: "The estimated request would exceed the workspace daily AI spending limit." };
+    }
+    if (sawRequestBudgetExceeded) {
+      return { status: "unavailable", code: "REQUEST_BUDGET_EXCEEDED", message: "The estimated request cost exceeds the workspace per-request limit." };
+    }
+    if (sawUnknownCost) {
+      return { status: "unavailable", code: "COST_UNKNOWN", message: "No eligible model has verified price metadata; BIGFISH will not route an unbounded request." };
+    }
+    return { status: "unavailable", code: "NO_ELIGIBLE_MODEL", message: "No model currently satisfies the workspace routing and security policy." };
+  }
+
+  const first = budgetEligible[0];
   return {
     status: "selected",
-    model: first,
-    estimatedCostUsd,
-    fallbackModelIds: ranked.slice(1).map((model) => model.id),
-    reason: first.kind === "local" ? "Prefer local inference when available." : "Use a platform-managed provider route; the end user does not supply provider credentials.",
+    model: first.model,
+    estimatedCostUsd: first.estimatedCostUsd,
+    fallbackModelIds: budgetEligible.slice(1).map(({ model }) => model.id),
+    fallbackUsed: first.model.id !== ranked[0].id,
+    reason: first.model.id !== ranked[0].id
+      ? "A preferred model was skipped because its price or budget was not acceptable."
+      : first.model.kind === "local" ? "Prefer local inference when available." : "Use a platform-managed provider route; the end user does not supply provider credentials.",
   };
 }
 
