@@ -612,11 +612,11 @@ test("renaming a file at the full workspace capacity is atomic and persists", as
   page.once("dialog", dialog => dialog.accept("renamed-capacity-0.txt"));
   await original.getByTitle("Rename").click();
   await expect(page.getByRole("button", { name: "renamed-capacity-0.txt" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "capacity-0.txt" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "capacity-0.txt", exact: true })).toHaveCount(0);
 
   await page.reload();
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
   await page.getByRole("button", { name: "File Manager" }).first().click();
   await expect(page.getByRole("button", { name: "renamed-capacity-0.txt" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "capacity-0.txt" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "capacity-0.txt", exact: true })).toHaveCount(0);
 });
