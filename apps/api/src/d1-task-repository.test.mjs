@@ -113,3 +113,21 @@ test("cancels only queued tasks and records the actor event", async () => {
   assert.equal(fake.prepared[1].values[4], "task.cancelled");
   assert.equal(fake.prepared[1].values[5], "{}");
 });
+
+test("retries only failed tasks and records the actor event", async () => {
+  const fake = createFakeD1();
+  assert.equal(await new D1TaskStore(fake.db).retry("workspace-1", "task-1", "user-1"), true);
+  assert.match(fake.prepared[0].sql, /status = 'queued'/);
+  assert.match(fake.prepared[0].sql, /status = 'failed'/);
+  assert.deepEqual(fake.prepared[0].values, ["task-1", "workspace-1"]);
+  assert.equal(fake.prepared[1].values[3], "user-1");
+  assert.equal(fake.prepared[1].values[4], "task.retried");
+});
+
+test("does not append lifecycle events when cancel/retry state transitions fail", async () => {
+  const fake = createFakeD1({ runChanges: 0 });
+  const repository = new D1TaskStore(fake.db);
+  assert.equal(await repository.cancel("workspace-1", "task-1", "user-1"), false);
+  assert.equal(await repository.retry("workspace-1", "task-2", "user-1"), false);
+  assert.equal(fake.prepared.length, 2);
+});
