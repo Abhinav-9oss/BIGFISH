@@ -109,6 +109,7 @@ test("cancels only queued tasks and records the actor event", async () => {
   const fake = createFakeD1();
   assert.equal(await new D1TaskStore(fake.db).cancel("workspace-1", "task-1", "user-1"), true);
   assert.deepEqual(fake.prepared[0].values, ["task-1", "workspace-1"]);
-  assert.equal(fake.prepared[1].values[3], "task.cancelled");
-  assert.equal(fake.prepared[1].values[4], "{}");
+  assert.equal(fake.prepared[1].values[3], "user-1");
+  assert.equal(fake.prepared[1].values[4], "task.cancelled");
+  assert.equal(fake.prepared[1].values[5], "{}");
 });
