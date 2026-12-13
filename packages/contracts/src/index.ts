@@ -1,4 +1,5 @@
 export * from "./infrastructure.js";
+export * from "./persistence.js";
 
 export type ServiceState = "online" | "not_configured" | "planned" | "degraded" | "verified" | "disabled" | "awaiting_configuration" | "ready";
 export interface PlatformStatus {
