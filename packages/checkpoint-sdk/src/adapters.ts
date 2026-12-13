@@ -7,10 +7,10 @@ function sanitizeCheckpointUrl(value: unknown): string | null {
     if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) return null;
     const sensitiveKeys: string[] = [];
     url.searchParams.forEach((_value, key) => {
-      if (/password|passwd|secret|token|authorization|api[_-]?key|credential|signature/i.test(key)) sensitiveKeys.push(key);
+      if (/password|passwd|secret|token|authorization|api[_-]?key|access[_-]?key|credential|signature/i.test(key)) sensitiveKeys.push(key);
     });
     for (const key of sensitiveKeys) url.searchParams.set(key, "[REDACTED]");
-    if (/(?:access_token|token|secret|authorization|api[_-]?key)=/i.test(url.hash)) url.hash = "#[REDACTED]";
+    if (/(?:access_token|token|secret|authorization|api[_-]?key|access[_-]?key)=/i.test(url.hash)) url.hash = "#[REDACTED]";
     const safe = url.toString();
     return safe.length <= 2048 ? safe : null;
   } catch { return null; }
