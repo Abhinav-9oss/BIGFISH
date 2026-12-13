@@ -1,5 +1,21 @@
 import type { CheckpointAdapter, CheckpointManifest } from "./index.js";
 
+function sanitizeCheckpointUrl(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > 2048) return null;
+  try {
+    const url = new URL(value);
+    if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) return null;
+    for (const key of [...url.searchParams.keys()]) {
+      if (/password|passwd|secret|token|authorization|api[_-]?key|credential|signature/i.test(key)) {
+        url.searchParams.set(key, "[REDACTED]");
+      }
+    }
+    if (/(?:access_token|token|secret|authorization|api[_-]?key)=/i.test(url.hash)) url.hash = "#[REDACTED]";
+    const safe = url.toString();
+    return safe.length <= 2048 ? safe : null;
+  } catch { return null; }
+}
+
 export interface BrowserSessionSnapshot {
   taskId: string;
   title: string;
@@ -17,7 +33,7 @@ export class BrowserCheckpointAdapter implements CheckpointAdapter<BrowserSessio
     return {
       taskId: state.taskId, title: state.title.slice(0, 500), phase: state.phase,
       ...(typeof state.result === "string" ? { result: state.result.slice(0, 12000) } : {}),
-      ...(Array.isArray(state.tabUrls) ? { tabUrls: state.tabUrls.filter((url) => typeof url === "string").slice(0, 20) } : {}),
+      ...(Array.isArray(state.tabUrls) ? { tabUrls: state.tabUrls.map(sanitizeCheckpointUrl).filter((url): url is string => url !== null).slice(0, 20) } : {}),
       ...(Number.isFinite(state.savedAt) ? { savedAt: state.savedAt } : {}),
     };
   }
@@ -28,7 +44,7 @@ export class BrowserCheckpointAdapter implements CheckpointAdapter<BrowserSessio
       throw new Error("BROWSER_CHECKPOINT_INVALID");
     return { taskId: v.taskId, title: v.title, phase: v.phase as BrowserSessionSnapshot["phase"],
       ...(typeof v.result === "string" ? { result: v.result } : {}),
-      ...(Array.isArray(v.tabUrls) ? { tabUrls: v.tabUrls.filter((x): x is string => typeof x === "string") } : {}),
+      ...(Array.isArray(v.tabUrls) ? { tabUrls: v.tabUrls.map(sanitizeCheckpointUrl).filter((url): url is string => url !== null).slice(0, 20) } : {}),
       ...(typeof v.savedAt === "number" ? { savedAt: v.savedAt } : {}) };
   }
 }
