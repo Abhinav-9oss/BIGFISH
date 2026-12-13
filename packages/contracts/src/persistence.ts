@@ -179,3 +179,49 @@ export interface AgentRepository {
   setStatus(workspaceId: string, agentId: string, actorId: string, status: "active" | "paused"): Promise<boolean>;
 }
 
+
+
+export interface ScheduleRecord {
+  id: string;
+  agentId: string;
+  agentName: string;
+  title: string;
+  intervalMinutes: number;
+  nextRunAt: string;
+  lastRunAt: string | null;
+  status: string;
+  createdAt: string;
+}
+
+export interface CreateScheduleInput {
+  id: string;
+  workspaceId: string;
+  agentId: string;
+  createdBy: string;
+  title: string;
+  instructions: string;
+  intervalMinutes: number;
+}
+
+export interface CreatedSchedule {
+  id: string;
+  agentId: string;
+  title: string;
+  intervalMinutes: number;
+  status: "active";
+}
+
+export type ScheduleCreationResult =
+  | { status: "created"; schedule: CreatedSchedule }
+  | { status: "active_agent_not_found" }
+  | { status: "scheduling_not_allowed" }
+  | { status: "agent_changed" };
+
+/** Workspace-scoped recurring schedule management. */
+export interface ScheduleRepository {
+  listForWorkspace(workspaceId: string): Promise<ScheduleRecord[]>;
+  createForWorkspace(input: CreateScheduleInput): Promise<ScheduleCreationResult>;
+  setStatus(workspaceId: string, scheduleId: string, status: "active" | "paused"): Promise<boolean>;
+}
+
+
