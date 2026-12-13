@@ -51,7 +51,8 @@ export class AuthCoreJwtIdentityProvider implements IdentityProvider {
 
   private async loadJwks(force = false): Promise<AuthJwk[]> {
     if (!this.issuer || !this.jwksUrl) throw new Error("auth_config_missing");
-    const cached = jwksCache.get(this.jwksUrl);
+    const cacheKey = this.issuer + "\n" + this.jwksUrl;
+    const cached = jwksCache.get(cacheKey);
     if (!force && cached && cached.expiresAt > this.now()) return cached.keys;
     const response = await this.fetcher(this.jwksUrl, {
       headers: { Accept: "application/json" },
@@ -60,7 +61,7 @@ export class AuthCoreJwtIdentityProvider implements IdentityProvider {
     if (!response.ok) throw new Error("jwks_unavailable");
     const document = await response.json() as JwksDocument;
     if (!Array.isArray(document.keys) || document.keys.length === 0) throw new Error("jwks_invalid");
-    jwksCache.set(this.jwksUrl, { keys: document.keys, expiresAt: this.now() + 5 * 60 * 1000 });
+    jwksCache.set(cacheKey, { keys: document.keys, expiresAt: this.now() + 5 * 60 * 1000 });
     return document.keys;
   }
 
