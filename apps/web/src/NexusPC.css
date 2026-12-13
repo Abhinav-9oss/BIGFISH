@@ -68,7 +68,7 @@ html,body,#nexus-root{width:100%;height:100%;margin:0;overflow:hidden}
 .nx-browser-launchers button{flex:1;min-width:110px;padding:9px}
 .nx-browser-launchers button strong{font-size:10px}
 .nx-browser-status{min-height:14px;color:#8f9db6;font-size:9px}
-.nx-browser-error{padding:8px 10px;border:1px solid #874957;border-radius:7px;background:#351d28;color:#ffc1ca;font-size:10px}
+.nx-browser-error{padding:8px 10px;border:1px solid #874957;border-radius:7px;background:#351d28;color:#ffc1ca;font-size:10px}.nx-browser-restart{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;border:1px solid #8e80d5;border-radius:7px;background:#282344;color:#eee9ff;padding:8px 10px;font-size:10px}.nx-browser-restart:hover{background:#39305f}.nx-browser-restart:disabled{opacity:.45;cursor:not-allowed}
 .nx-browser-stage{position:relative;flex:1;min-height:180px;display:grid;place-items:center;overflow:auto;border:1px solid #34415b;border-radius:9px;background:#080e18;outline:none}
 .nx-browser-stage:focus{border-color:#8e80d5}
 .nx-browser-stage img{display:block;width:100%;height:auto;max-height:100%;object-fit:contain;user-select:none}
