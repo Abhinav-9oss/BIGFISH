@@ -32,7 +32,7 @@ test("checks database connectivity using a constant query", async () => {
 
 test("returns only whitelisted aggregate metrics and the actual table count", async () => {
   const fake = fakeD1({
-    tables: ["workspaces", "projects", "agents", "tasks", "memories", "global_chat_messages", "sqlite_sequence"],
+    tables: ["workspaces", "projects", "agents", "tasks", "memories", "global_chat_messages"],
     counts: { workspaces: 2, projects: 3, agents: 4, tasks: 5, memories: 6 },
   });
   const result = await new D1PlatformStatusRepository(fake.db).getMetrics();
