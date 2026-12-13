@@ -25,3 +25,22 @@ test("runtime adapter restores queue/model metadata, not process memory", () => 
     status: "offline", capturedAt: 123 };
   assert.deepEqual(adapter.restore(adapter.capture(state), { manifest: { ...manifest, adapterType: "runtime" } }), state);
 });
+
+test("browser checkpoints reject unsafe schemes and redact URL credentials", () => {
+  const adapter = new BrowserCheckpointAdapter();
+  const captured = adapter.capture({
+    taskId: "task-1", title: "Browser", phase: "claimed",
+    tabUrls: [
+      "javascript:alert(1)",
+      "https://user:password@example.test/private",
+      "https://example.test/?api_key=secretvalue",
+      "https://example.test/#access_token=fragmentsecret",
+      "https://example.test/safe",
+    ],
+  });
+  assert.equal(captured.tabUrls.length, 3);
+  assert.doesNotMatch(JSON.stringify(captured), /javascript:|password|secretvalue|fragmentsecret/);
+  const restored = adapter.restore(captured, { manifest });
+  assert.equal(restored.tabUrls.length, 3);
+  assert.doesNotMatch(JSON.stringify(restored), /javascript:|password|secretvalue|fragmentsecret/);
+});
