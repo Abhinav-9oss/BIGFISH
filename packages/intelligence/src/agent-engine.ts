@@ -1,23 +1,11 @@
-import type { ClaimedTask, IntelligenceMessage, IntelligenceRequest, TaskRepository } from "@bigfish/contracts";
+import type { AgentRecord, AgentRepository as SharedAgentRepository, ClaimedTask, IntelligenceMessage, IntelligenceRequest, TaskRepository } from "@bigfish/contracts";
 
 /** Backward-compatible name for the shared, provider-neutral task record. */
 export type ExecutableTask = ClaimedTask;
 
-export interface ExecutableAgent {
-  id: string;
-  workspaceId: string;
-  name: string;
-  description: string;
-  role: string;
-  status: "draft" | "active" | "paused";
-  managerAgentId: string | null;
-  allowDelegation: boolean;
-}
-
-export interface AgentRepository {
-  get(workspaceId: string, agentId: string): Promise<ExecutableAgent | null>;
-  listDirectReports(workspaceId: string, managerAgentId: string): Promise<Array<{id:string;name:string}>>;
-}
+/** Backward-compatible names for shared agent domain contracts. */
+export type ExecutableAgent = AgentRecord;
+export type AgentRepository = SharedAgentRepository;
 
 /** Agent execution needs only the task operations it actually invokes. */
 export type TaskExecutionStore = Pick<
