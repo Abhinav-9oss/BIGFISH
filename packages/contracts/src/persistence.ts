@@ -104,3 +104,78 @@ export interface ProjectRepository {
   listForWorkspace(workspaceId: string): Promise<ProjectRecord[]>;
   createForWorkspace(input: CreateProjectInput): Promise<CreatedProject>;
 }
+
+
+export interface AgentRecord {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string;
+  role: string;
+  status: "draft" | "active" | "paused";
+  managerAgentId: string | null;
+  allowDelegation: boolean;
+}
+
+export interface AgentDirectReport {
+  id: string;
+  name: string;
+}
+
+export interface AgentListRecord {
+  id: string;
+  name: string;
+  description: string;
+  role: string;
+  status: "draft" | "active" | "paused";
+  createdAt: string;
+  managerAgentId: string | null;
+  allowDelegation: boolean;
+  allowScheduling: boolean;
+  maxConcurrency: number;
+}
+
+export interface CreateAgentInput {
+  id: string;
+  workspaceId: string;
+  /** Authenticated workspace member responsible for the creation audit event. */
+  createdBy: string;
+  name: string;
+  description: string;
+  role: string;
+  managerAgentId: string | null;
+  allowDelegation: boolean;
+  allowScheduling: boolean;
+  maxConcurrency: number;
+}
+
+export interface CreatedAgent {
+  id: string;
+  name: string;
+  description: string;
+  role: string;
+  managerAgentId: string | null;
+  allowDelegation: boolean;
+  allowScheduling: boolean;
+  maxConcurrency: number;
+  status: "draft";
+}
+
+export interface AgentPolicy {
+  allowDelegation: boolean;
+  allowScheduling: boolean;
+  maxConcurrency: number;
+}
+
+export type AgentPolicyUpdateResult = "updated" | "not_found" | "invalid_configuration" | "conflict";
+
+/** Provider-neutral agent persistence for execution and authenticated management. */
+export interface AgentRepository {
+  get(workspaceId: string, agentId: string): Promise<AgentRecord | null>;
+  listDirectReports(workspaceId: string, managerAgentId: string): Promise<AgentDirectReport[]>;
+  listForWorkspace(workspaceId: string): Promise<AgentListRecord[]>;
+  createForWorkspace(input: CreateAgentInput): Promise<CreatedAgent | null>;
+  updatePolicy(workspaceId: string, agentId: string, actorId: string, policy: AgentPolicy): Promise<AgentPolicyUpdateResult>;
+  setStatus(workspaceId: string, agentId: string, actorId: string, status: "active" | "paused"): Promise<boolean>;
+}
+

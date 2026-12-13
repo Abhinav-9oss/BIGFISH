@@ -3,6 +3,7 @@ import { handleOutboundWorkerRequest } from "./outbound-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
 import { BrowserRuntimeError, HttpBrowserRuntime } from "./browser-execution-client.js";
 import { D1WorkspaceRepository } from "./d1-workspace-repository.js";
+import { D1AgentRepository } from "./agent-store.js";
 import { D1ProjectRepository } from "./d1-project-repository.js";
 import { getWorkspaceMetrics } from "./status-metrics.js";
 
@@ -410,10 +411,21 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   if (url.pathname === "/v1/agents" && request.method === "GET") {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
-    const rows = await env.DB.prepare(
-      "SELECT id,name,description,role,status,created_at,json_extract(configuration_json, '$.managerAgentId') AS manager_agent_id,COALESCE(json_extract(configuration_json, '$.allowDelegation'),0) AS allow_delegation,COALESCE(json_extract(configuration_json, '$.allowScheduling'),0) AS allow_scheduling,COALESCE(json_extract(configuration_json, '$.maxConcurrency'),1) AS max_concurrency FROM agents WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100",
-    ).bind(session.membership.workspace_id).all();
-    return json({ agents: rows.results ?? [] }, 200, corsOrigin);
+    const rows = await new D1AgentRepository(env.DB).listForWorkspace(session.membership.workspace_id);
+    return json({
+      agents: rows.map((agent) => ({
+        id: agent.id,
+        name: agent.name,
+        description: agent.description,
+        role: agent.role,
+        status: agent.status,
+        created_at: agent.createdAt,
+        manager_agent_id: agent.managerAgentId,
+        allow_delegation: agent.allowDelegation ? 1 : 0,
+        allow_scheduling: agent.allowScheduling ? 1 : 0,
+        max_concurrency: agent.maxConcurrency,
+      })),
+    }, 200, corsOrigin);
   }
 
   if (url.pathname === "/v1/agents" && request.method === "POST") {
@@ -429,16 +441,35 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       return json({ error: "INVALID_AGENT_MANAGER" }, 400, corsOrigin);
     }
     const managerAgentId = typeof body.managerAgentId === "string" ? body.managerAgentId.trim() || null : null;
-    if (managerAgentId) {
-      const manager = await env.DB.prepare("SELECT id FROM agents WHERE id = ? AND workspace_id = ?")
-        .bind(managerAgentId, session.membership.workspace_id).first();
-      if (!manager) return json({ error: "AGENT_MANAGER_NOT_FOUND" }, 404, corsOrigin);
-    }
+    const maxConcurrency = Number.isInteger(body.maxConcurrency) ? Math.min(5, Math.max(1, Number(body.maxConcurrency))) : 1;
     const id = crypto.randomUUID();
     try {
-      await env.DB.prepare("INSERT INTO agents (id,workspace_id,name,description,role,configuration_json,status) VALUES (?,?,?,?,?,?,'draft')")
-        .bind(id, session.membership.workspace_id, name, description, role, JSON.stringify({ managerAgentId, allowDelegation: body.allowDelegation === true, allowScheduling: body.allowScheduling === true, maxConcurrency: Number.isInteger(body.maxConcurrency) ? Math.min(5, Math.max(1, Number(body.maxConcurrency))) : 1 })).run();
-      return json({ agent: { id, name, description, role, manager_agent_id: managerAgentId, allow_delegation: body.allowDelegation === true, allow_scheduling: body.allowScheduling === true, max_concurrency: Number.isInteger(body.maxConcurrency) ? Math.min(5, Math.max(1, Number(body.maxConcurrency))) : 1, status: "draft" } }, 201, corsOrigin);
+      const agent = await new D1AgentRepository(env.DB).createForWorkspace({
+        id,
+        workspaceId: session.membership.workspace_id,
+        createdBy: session.membership.id,
+        name,
+        description,
+        role,
+        managerAgentId,
+        allowDelegation: body.allowDelegation === true,
+        allowScheduling: body.allowScheduling === true,
+        maxConcurrency,
+      });
+      if (!agent) return json({ error: "AGENT_MANAGER_NOT_FOUND" }, 404, corsOrigin);
+      return json({
+        agent: {
+          id: agent.id,
+          name: agent.name,
+          description: agent.description,
+          role: agent.role,
+          manager_agent_id: agent.managerAgentId,
+          allow_delegation: agent.allowDelegation,
+          allow_scheduling: agent.allowScheduling,
+          max_concurrency: agent.maxConcurrency,
+          status: agent.status,
+        },
+      }, 201, corsOrigin);
     } catch {
       return json({ error: "AGENT_CREATE_FAILED" }, 503, corsOrigin);
     }
@@ -457,18 +488,19 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         !Number.isInteger(body.maxConcurrency) || Number(body.maxConcurrency)<1 || Number(body.maxConcurrency)>5) {
       return json({error:"INVALID_AGENT_POLICY"},400,corsOrigin);
     }
-    const agent=await env.DB.prepare("SELECT configuration_json FROM agents WHERE id=? AND workspace_id=?")
-      .bind(agentId,session.membership.workspace_id).first<{configuration_json:string}>();
-    if (!agent) return json({error:"AGENT_NOT_FOUND"},404,corsOrigin);
-    let config:Record<string,unknown>={};
-    try { config=JSON.parse(agent.configuration_json) as Record<string,unknown>; } catch { return json({error:"AGENT_CONFIGURATION_INVALID"},409,corsOrigin); }
-    const updatedConfig={...config,allowDelegation:body.allowDelegation,allowScheduling:body.allowScheduling,maxConcurrency:Number(body.maxConcurrency)};
-    await env.DB.batch([
-      env.DB.prepare("UPDATE agents SET configuration_json=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=?")
-        .bind(JSON.stringify(updatedConfig),agentId,session.membership.workspace_id),
-      env.DB.prepare("INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id,metadata_json) VALUES (?,?,?,?,?,?,?)")
-        .bind(crypto.randomUUID(),session.membership.workspace_id,session.membership.id,"agent.policy_updated","agent",agentId,JSON.stringify(updatedConfig)),
-    ]);
+    const policyResult = await new D1AgentRepository(env.DB).updatePolicy(
+      session.membership.workspace_id,
+      agentId,
+      session.membership.id,
+      {
+        allowDelegation: body.allowDelegation,
+        allowScheduling: body.allowScheduling,
+        maxConcurrency: Number(body.maxConcurrency),
+      },
+    );
+    if (policyResult === "not_found") return json({error:"AGENT_NOT_FOUND"},404,corsOrigin);
+    if (policyResult === "invalid_configuration") return json({error:"AGENT_CONFIGURATION_INVALID"},409,corsOrigin);
+    if (policyResult === "conflict") return json({error:"AGENT_POLICY_CONFLICT"},409,corsOrigin);
     return json({agentId,allow_delegation:body.allowDelegation,allow_scheduling:body.allowScheduling,max_concurrency:Number(body.maxConcurrency)},200,corsOrigin);
   }
 
@@ -481,11 +513,10 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     const agentId = decodeURIComponent(agentActionMatch[1]);
     const action = agentActionMatch[2];
     const status = action === "activate" ? "active" : "paused";
-    const updated = await env.DB.prepare("UPDATE agents SET status = ? WHERE id = ? AND workspace_id = ?")
-      .bind(status, agentId, session.membership.workspace_id).run();
-    if (updated.meta.changes !== 1) return json({ error: "AGENT_NOT_FOUND" }, 404, corsOrigin);
-    await env.DB.prepare("INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)")
-      .bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "agent." + action + "d", "agent", agentId).run();
+    const updated = await new D1AgentRepository(env.DB).setStatus(
+      session.membership.workspace_id, agentId, session.membership.id, status,
+    );
+    if (!updated) return json({ error: "AGENT_NOT_FOUND" }, 404, corsOrigin);
     return json({ agentId, status }, 200, corsOrigin);
   }
 
