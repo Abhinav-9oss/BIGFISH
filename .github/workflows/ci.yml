@@ -89,6 +89,8 @@ jobs:
           db.executescript(compute_usage_migration.read_text())
           shadow_environment_migration = Path("apps/api/agent-os-migrations/0007_shadow_environments.sql")
           db.executescript(shadow_environment_migration.read_text())
+          universal_checkpoint_migration = Path("apps/api/agent-os-migrations/0008_universal_checkpoints.sql")
+          db.executescript(universal_checkpoint_migration.read_text())
           checkpoint_columns = {row[1] for row in db.execute("PRAGMA table_info(runtime_checkpoints)")}
           assert {"workspace_id", "task_id", "version", "completed_step_ids_json",
                   "state_json", "updated_at"} <= checkpoint_columns
@@ -96,7 +98,7 @@ jobs:
           assert {"parent_task_id", "delegated_by_agent_id", "delegation_depth",
                   "delegation_key", "schedule_id"} <= columns
           tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-          assert {"agent_schedules", "agent_runtime_heartbeats", "browser_sessions", "runtime_checkpoints", "compute_nodes", "compute_usage_daily", "shadow_environments", "shadow_environment_state"} <= tables
+          assert {"agent_schedules", "agent_runtime_heartbeats", "browser_sessions", "runtime_checkpoints", "compute_nodes", "compute_usage_daily", "shadow_environments", "shadow_environment_state", "universal_checkpoints"} <= tables
           browser_columns = {row[1] for row in db.execute("PRAGMA table_info(browser_sessions)")}
           assert {"runtime_session_id", "expires_at", "hard_expires_at"} <= browser_columns
           assert db.execute("PRAGMA foreign_key_check").fetchall() == []
