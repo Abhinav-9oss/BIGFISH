@@ -38,7 +38,13 @@ export async function connectBrowser({ chromium, env = process.env, testOnlyNoSa
     }
 
     // The endpoint may contain a provider-issued query credential. Never log it.
-    const browser = await chromium.connectOverCDP(endpoint, { timeout: 15_000 });
+    let browser;
+    try {
+      browser = await chromium.connectOverCDP(endpoint, { timeout: 15_000 });
+    } catch {
+      // Provider errors can echo the credential-bearing endpoint; never forward them to logs.
+      throw new Error("Remote Chromium connection failed. Check the provider endpoint and runtime network access.");
+    }
     if (!browser || typeof browser.newContext !== "function" || typeof browser.isConnected !== "function"
         || !browser.isConnected()) {
       await browser?.close?.().catch(() => {});
