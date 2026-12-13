@@ -72,3 +72,35 @@ export interface TaskRepository {
   cancel(workspaceId: string, taskId: string, actorId: string): Promise<boolean>;
   retry(workspaceId: string, taskId: string, actorId: string): Promise<boolean>;
 }
+
+
+export interface ProjectRecord {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateProjectInput {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string;
+  createdBy: string;
+}
+
+export interface CreatedProject {
+  id: string;
+  name: string;
+  description: string;
+  status: "active";
+}
+
+/** Workspace-scoped project persistence with creation audit evidence. */
+export interface ProjectRepository {
+  listForWorkspace(workspaceId: string): Promise<ProjectRecord[]>;
+  createForWorkspace(input: CreateProjectInput): Promise<CreatedProject>;
+}
