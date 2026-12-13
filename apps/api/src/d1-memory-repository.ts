@@ -88,17 +88,18 @@ export class D1MemoryRepository implements UserMemoryRepository {
   }
 
   async deleteForUser(workspaceId: string, userId: string, memoryId: string): Promise<boolean> {
-    const result = await this.db.prepare(
-      "DELETE FROM memories WHERE id = ? AND workspace_id = ? AND user_id = ? AND scope = 'user'",
-    ).bind(memoryId, workspaceId, userId).run();
-    if (result.meta.changes !== 1) return false;
-
-    await this.db.prepare(
-      "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)",
-    ).bind(
-      crypto.randomUUID(), workspaceId, userId,
-      "memory.deleted", "memory", memoryId,
-    ).run();
-    return true;
+    const results = await this.db.batch([
+      this.db.prepare(
+        "DELETE FROM memories WHERE id = ? AND workspace_id = ? AND user_id = ? AND scope = 'user'",
+      ).bind(memoryId, workspaceId, userId),
+      this.db.prepare(
+        "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) " +
+        "SELECT ?,?,?,?,?,? WHERE changes() = 1",
+      ).bind(
+        crypto.randomUUID(), workspaceId, userId,
+        "memory.deleted", "memory", memoryId,
+      ),
+    ]);
+    return results[0]?.meta.changes === 1;
   }
 }
