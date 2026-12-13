@@ -13,11 +13,11 @@ The current repository is only partially provider-neutral:
 - The intelligence orchestration and shared domain contracts are provider-neutral in intent.
 - The browser runtime supports local Chromium and remote CDP-style connections; its current adapter configuration is still concentrated in `apps/browser-runtime/browser-provider.mjs`.
 - The browser runtime is packaged as portable Node.js containers. The egress-isolation topology in `docker-compose.browser-runtime.yml` is portable, but host firewall and metadata protections must be independently verified on every host.
-- The API currently uses Cloudflare Workers bindings and Cloudflare D1 directly. `apps/api/src/index.ts`, task/store modules, migrations, and `apps/api/wrangler.toml` therefore remain Cloudflare-coupled.
+- The API still runs on Cloudflare Workers and most domain paths still use D1 directly. The first workspace/session persistence slice now uses the `WorkspaceRepository` port in `packages/contracts/src/persistence.ts` and the `D1WorkspaceRepository` adapter in `apps/api/src/d1-workspace-repository.ts`. Task, agent, memory, audit, usage and migration paths remain Cloudflare-coupled.
 - AUTHCORE is configured as an external OIDC/JWKS identity issuer. It is not yet behind a replaceable identity adapter.
 - Existing Cloudflare deployments are not evidence that the whole platform can already be moved to another provider.
 
-This milestone introduces a shared capability and eligibility contract. It does not claim that all adapters have been implemented or that a second provider is ready.
+This milestone introduces shared capability and eligibility contracts, the browser-provider lifecycle port, and the first workspace persistence port. It does not claim that all adapters have been implemented or that a second provider is ready.
 
 ## Provider boundary
 
@@ -53,7 +53,7 @@ The evaluator is a policy gate, not a cloud scanner. Provider adapters and the d
 
 1. **Capability contract (this milestone):** establish provider-neutral capability names, evidence semantics and the $0 eligibility gate.
 2. **Browser runtime port:** split local Docker, generic CDP and any future hosted-browser integrations into independently testable adapters behind one browser-provider interface. Preserve the existing egress and production attestation guards.
-3. **Persistence ports:** move API domain logic from direct D1 calls into repository interfaces. Keep the current D1 implementation as the first adapter; add another database adapter only after migration, transaction, concurrency and backup semantics are tested.
+3. **Persistence ports (in progress):** extract API domain logic from direct D1 calls into repository interfaces. The first workspace/session slice is implemented with a shared contract, a D1 adapter and adapter tests. Continue with task, agent, memory, audit and usage repositories. Keep D1 as the first adapter; add another database adapter only after migration, transaction, concurrency and backup semantics are tested.
 4. **Identity and secrets ports:** define OIDC/JWKS and secret-store contracts; keep current AUTHCORE/Worker bindings as adapters until a replacement is verified.
 5. **Compute/network adapters:** keep container images and health contracts portable; implement host-specific firewall rules only in an adapter or deployment layer. No provider gets a security exemption.
 6. **Observability and operations:** standardize health, metrics, structured audit events, backup/restore, restart and incident evidence.
