@@ -63,7 +63,54 @@ export type TaskFailureOutcome = "retry_scheduled" | "failed" | "lease_lost";
  * lease_lost rather than mutating a task whose worker lease is no longer valid.
  * Idempotency for delegated tasks is scoped to the parent task and delegation key.
  */
+export interface TaskListRecord {
+  id: string;
+  agentId: string | null;
+  title: string;
+  status: string;
+  priority: number;
+  attemptCount: number;
+  maxAttempts: number;
+  lastError: string | null;
+  parentTaskId: string | null;
+  delegatedByAgentId: string | null;
+  delegationDepth: number;
+  scheduleId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskEventRecord {
+  id: string;
+  eventType: string;
+  payloadJson: string;
+  createdAt: string;
+}
+
+export interface CreateTaskInput {
+  id: string;
+  workspaceId: string;
+  agentId: string | null;
+  title: string;
+  inputJson: string;
+  priority: number;
+  actorId: string;
+}
+
+export interface CreatedTask {
+  id: string;
+  title: string;
+  agentId: string | null;
+  status: "queued";
+  priority: number;
+  attemptCount: 0;
+  maxAttempts: 3;
+}
+
 export interface TaskRepository {
+  listForWorkspace(workspaceId: string): Promise<TaskListRecord[]>;
+  createForWorkspace(input: CreateTaskInput): Promise<CreatedTask | null>;
+  listEventsForTask(workspaceId: string, taskId: string): Promise<TaskEventRecord[] | null>;
   claimNext(workspaceId: string, workerId: string, leaseSeconds?: number): Promise<ClaimedTask | null>;
   complete(task: ClaimedTask, result: unknown): Promise<boolean>;
   fail(task: ClaimedTask, errorCode: string): Promise<TaskFailureOutcome>;
