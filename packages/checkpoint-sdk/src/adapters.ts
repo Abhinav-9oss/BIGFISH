@@ -1,7 +1,7 @@
 import type { CheckpointAdapter, CheckpointManifest } from "./index.js";
 
 const SENSITIVE_VALUE_PATTERNS = [
-  /(["']?(?:password|passwd|secret|token|api[_-]?key|authorization)["']?\s*[:=]\s*["']?)[^"'\\s,;}]+/gi,
+  /(["']?(?:password|passwd|secret|token|api[_-]?key|authorization)["']?\s*[:=]\s*["']?)[^"'\s,;}]+/gi,
   /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi,
 ];
 function redactCheckpointText(value: string): string {
