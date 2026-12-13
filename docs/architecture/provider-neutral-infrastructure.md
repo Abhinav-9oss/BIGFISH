@@ -17,7 +17,7 @@ The current repository is only partially provider-neutral:
 - AUTHCORE is configured as an external OIDC/JWKS identity issuer. It is not yet behind a replaceable identity adapter.
 - Existing Cloudflare deployments are not evidence that the whole platform can already be moved to another provider.
 
-This milestone introduces shared capability and eligibility contracts, the browser-provider lifecycle port, and initial workspace and task persistence ports. It does not claim that all adapters have been implemented or that a second provider is ready.
+This milestone now includes shared capability and eligibility contracts, the browser-provider lifecycle port, and initial workspace, task, agent, project, user-memory, schedule and usage persistence ports. These are first-provider adapters only; remaining persistence, identity, secrets, compute, network and observability boundaries are still in progress. This does not claim that a second provider is ready or that provider independence has been production-proven.
 
 ## Provider boundary
 
