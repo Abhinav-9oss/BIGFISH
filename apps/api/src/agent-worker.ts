@@ -4,6 +4,7 @@ import { D1TaskStore } from "./task-store.js";
 
 interface AgentWorkerEnv {
   DB: D1Database;
+  WORKER_AGENT_WORKSPACE_ID?: string;
   LOCAL_RUNTIME_URL?: string;
   LOCAL_RUNTIME_TOKEN?: string;
   LOCAL_MODEL_ID?: string;
@@ -170,14 +171,15 @@ async function recordRuntimeHeartbeat(
   ).bind(status, modelId, ready ? 1 : 0, memoryMb, errorCode).run();
 }
 
-async function enqueueDueSchedules(db: D1Database): Promise<number> {
+export async function enqueueDueSchedules(db: D1Database, workspaceId: string): Promise<number> {
   const due = await db.prepare(
     "SELECT s.id,s.workspace_id,s.agent_id,s.title,s.input_json,s.interval_minutes,s.next_run_at " +
     "FROM agent_schedules s JOIN agents a ON a.id=s.agent_id AND a.workspace_id=s.workspace_id " +
     "WHERE s.status='active' AND s.next_run_at <= datetime('now') AND a.status='active' " +
+    "AND s.workspace_id=? " +
     "AND COALESCE(json_extract(a.configuration_json,'$.allowScheduling'),0)=1 " +
     "ORDER BY s.next_run_at ASC LIMIT 10",
-  ).all<{id:string;workspace_id:string;agent_id:string;title:string;input_json:string;interval_minutes:number;next_run_at:string}>();
+  ).bind(workspaceId).all<{id:string;workspace_id:string;agent_id:string;title:string;input_json:string;interval_minutes:number;next_run_at:string}>();
   let created = 0;
   for (const schedule of due.results ?? []) {
     const taskId = crypto.randomUUID();
@@ -211,7 +213,15 @@ export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
   processed?: number;
   schedulesEnqueued?: number;
 }> {
-  const schedulesEnqueued = await enqueueDueSchedules(env.DB);
+  // A single configured local runtime must be explicitly assigned to one
+  // workspace. Never infer ownership from queued tasks or impersonate every
+  // workspace owner with the same operator-controlled runtime.
+  const workspaceId = env.WORKER_AGENT_WORKSPACE_ID?.trim();
+  if (!workspaceId || workspaceId.length > 80) {
+    await recordRuntimeHeartbeat(env.DB, "not_configured", env.LOCAL_MODEL_ID?.trim() || null, false, null, "WORKER_WORKSPACE_SCOPE_MISSING");
+    return { status: "disabled", schedulesEnqueued: 0 };
+  }
+  const schedulesEnqueued = await enqueueDueSchedules(env.DB, workspaceId);
   const runtimeUrl = env.LOCAL_RUNTIME_URL?.trim();
   const runtimeToken = env.LOCAL_RUNTIME_TOKEN?.trim() ?? "";
   const modelId = env.LOCAL_MODEL_ID?.trim();
@@ -240,19 +250,44 @@ export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
   }
   await recordRuntimeHeartbeat(env.DB, "ready", modelId, true, health.availableMemoryMb ?? null, null);
 
-  const workspaces = await env.DB.prepare(
-    "SELECT workspace_id FROM tasks WHERE status = 'queued' " +
-    "AND (scheduled_at IS NULL OR scheduled_at <= datetime('now')) " +
-    "GROUP BY workspace_id ORDER BY MIN(priority) ASC, MIN(created_at) ASC LIMIT 3",
-  ).all<{ workspace_id: string }>();
-
-  const workspaceIds = (workspaces.results ?? []).map((row) => row.workspace_id);
-  if (workspaceIds.length === 0) return { status: "idle", processed: 0 };
-
   const configuredConcurrency = Number(env.LOCAL_RUNTIME_MAX_CONCURRENCY ?? "1");
   const nodeConcurrency = Number.isFinite(configuredConcurrency)
     ? Math.max(1, Math.min(4, Math.floor(configuredConcurrency)))
     : 1;
+  const owner = await env.DB.prepare(
+    "SELECT user_id FROM workspace_members WHERE workspace_id=? AND role='owner' ORDER BY user_id ASC LIMIT 1",
+  ).bind(workspaceId).first<{ user_id: string }>();
+  if (!owner) {
+    await recordRuntimeHeartbeat(env.DB, "not_configured", modelId, false, null, "WORKER_WORKSPACE_OWNER_MISSING");
+    return { status: "disabled", schedulesEnqueued };
+  }
+
+  // Refresh the configured native node on every successful cron tick, even
+  // when its workspace has no queued tasks. This keeps idle capacity visible.
+  const nodeId = await nativeNodeId(runtimeUrl, workspaceId);
+  const capabilities = {
+    taskClasses: ["private_local", "public_batch"],
+    modelIds: health.modelIds,
+    webgpu: false,
+    wasm: true,
+    memoryMb: health.availableMemoryMb ?? 0,
+    concurrency: nodeConcurrency,
+  };
+  await env.DB.prepare(
+    "INSERT INTO compute_nodes (id,workspace_id,owner_id,node_type,status,capabilities_json,volunteer_consent,sandbox_verified,last_seen_at,updated_at) " +
+    "VALUES (?,?,?,'native','online',?,0,0,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')) " +
+    "ON CONFLICT(id) DO UPDATE SET status='online',capabilities_json=excluded.capabilities_json,last_seen_at=excluded.last_seen_at,updated_at=excluded.updated_at " +
+    "WHERE compute_nodes.workspace_id=excluded.workspace_id AND compute_nodes.owner_id=excluded.owner_id AND compute_nodes.status NOT IN ('revoked','paused')",
+  ).bind(nodeId, workspaceId, owner.user_id, JSON.stringify(capabilities)).run();
+
+  const workspaces = await env.DB.prepare(
+    "SELECT workspace_id FROM tasks WHERE workspace_id=? AND status = 'queued' " +
+    "AND (scheduled_at IS NULL OR scheduled_at <= datetime('now')) " +
+    "GROUP BY workspace_id ORDER BY MIN(priority) ASC, MIN(created_at) ASC LIMIT 1",
+  ).bind(workspaceId).all<{ workspace_id: string }>();
+
+  const workspaceIds = (workspaces.results ?? []).map((row) => row.workspace_id);
+  if (workspaceIds.length === 0) return { status: "idle", processed: 0 };
   const configuredDailyLimit = Number(env.COMPUTE_MAX_DAILY_TASKS ?? env.LOCAL_RUNTIME_MAX_DAILY_TASKS ?? "50");
   const dailyTaskLimit = Number.isFinite(configuredDailyLimit)
     ? Math.max(1, Math.min(500, Math.floor(configuredDailyLimit)))
@@ -324,26 +359,6 @@ export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
   const engine = new AgentExecutionEngine(tasks, agents, models);
   let processed = 0;
   for (const workspaceId of workspaceIds) {
-    const owner = await env.DB.prepare(
-      "SELECT user_id FROM workspace_members WHERE workspace_id=? AND role='owner' ORDER BY user_id ASC LIMIT 1",
-    ).bind(workspaceId).first<{ user_id: string }>();
-    if (!owner) continue;
-    const nodeId = await nativeNodeId(runtimeUrl, workspaceId);
-    const capabilities = {
-      taskClasses: ["private_local", "public_batch"],
-      modelIds: health.modelIds,
-      webgpu: false,
-      wasm: true,
-      memoryMb: health.availableMemoryMb ?? 0,
-      concurrency: nodeConcurrency,
-    };
-    await env.DB.prepare(
-      "INSERT INTO compute_nodes (id,workspace_id,owner_id,node_type,status,capabilities_json,volunteer_consent,sandbox_verified,last_seen_at,updated_at) " +
-      "VALUES (?,?,?,'native','online',?,0,0,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now')) " +
-      "ON CONFLICT(id) DO UPDATE SET status='online',capabilities_json=excluded.capabilities_json,last_seen_at=excluded.last_seen_at,updated_at=excluded.updated_at " +
-      "WHERE compute_nodes.workspace_id=excluded.workspace_id AND compute_nodes.owner_id=excluded.owner_id AND compute_nodes.status NOT IN ('revoked','paused')",
-    ).bind(nodeId, workspaceId, owner.user_id, JSON.stringify(capabilities)).run();
-
     const nodeRows = await env.DB.prepare(
       "SELECT id,owner_id,node_type,status,capabilities_json,volunteer_consent,sandbox_verified,last_seen_at " +
       "FROM compute_nodes WHERE workspace_id=? AND status='online' AND last_seen_at>datetime('now','-10 minutes') LIMIT 50",
