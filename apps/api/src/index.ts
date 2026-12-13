@@ -812,8 +812,15 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       await env.DB.prepare(
         "INSERT INTO compute_nodes (id,workspace_id,owner_id,node_type,status,capabilities_json,volunteer_consent,sandbox_verified,last_seen_at) VALUES (?,?,?,?, 'online',?,?,0,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET status='online',capabilities_json=excluded.capabilities_json,volunteer_consent=excluded.volunteer_consent,last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE compute_nodes.workspace_id=excluded.workspace_id AND compute_nodes.owner_id=excluded.owner_id AND compute_nodes.status!='revoked'",
       ).bind(nodeId,session.membership.workspace_id,session.membership.id,nodeType,JSON.stringify(capabilities),nodeType === "volunteer" ? 1 : 0).run();
-      const saved = await env.DB.prepare("SELECT id FROM compute_nodes WHERE id=? AND workspace_id=? AND owner_id=? AND status='online'").bind(nodeId,session.membership.workspace_id,session.membership.id).first();
-      if (!saved) return json({ error: "COMPUTE_NODE_ID_CONFLICT" }, 409, corsOrigin);
+      const saved = await env.DB.prepare(
+        "SELECT id,node_type,status FROM compute_nodes WHERE id=? AND workspace_id=? AND owner_id=? LIMIT 1",
+      ).bind(nodeId,session.membership.workspace_id,session.membership.id).first<{id:string;node_type:string;status:string}>();
+      if (!saved || saved.node_type !== nodeType) return json({ error: "COMPUTE_NODE_ID_CONFLICT" }, 409, corsOrigin);
+      // A revoked identity is permanently blocked. Never translate revocation
+      // into an ID-collision retry, which would let the same browser silently
+      // enroll again under a freshly generated identifier.
+      if (saved.status === "revoked") return json({ error: "COMPUTE_NODE_REVOKED" }, 403, corsOrigin);
+      if (saved.status !== "online") return json({ error: "COMPUTE_NODE_NOT_ACTIVE" }, 409, corsOrigin);
       return json({ nodeId, state: "online", volunteerEnabled: nodeType === "volunteer" && env.COMMUNITY_COMPUTE_ENABLED === "true", sandboxVerified: false }, 201, corsOrigin);
     } catch { return json({ error: "COMPUTE_NODE_REGISTER_FAILED" }, 503, corsOrigin); }
   }
