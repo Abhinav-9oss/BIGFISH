@@ -45,14 +45,17 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
 
   const handleExpiredSession = useCallback((reason: unknown) => {
     const message = reason instanceof Error ? reason.message : "";
-    if (message !== "BROWSER_SESSION_EXPIRED" && message !== "BROWSER_SESSION_NOT_FOUND") return false;
+    if (message !== "BROWSER_SESSION_EXPIRED" && message !== "BROWSER_SESSION_NOT_FOUND"
+        && message !== "BROWSER_RUNTIME_UNAVAILABLE") return false;
     sessionStorage.removeItem("nexus.browser.session." + userId);
     if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
     imageUrlRef.current = "";
     setSessionId("");
     setImageUrl("");
-    setStatus("Browser session expired");
-    setError("Your secure browser session ended. Start a new session to continue.");
+    setStatus(message === "BROWSER_RUNTIME_UNAVAILABLE" ? "Browser unavailable" : "Browser session expired");
+    setError(message === "BROWSER_RUNTIME_UNAVAILABLE"
+      ? "The browser runtime is reconnecting. Start a fresh session when it is available."
+      : "Your secure browser session ended. Start a new session to continue.");
     return true;
   }, [userId]);
 
