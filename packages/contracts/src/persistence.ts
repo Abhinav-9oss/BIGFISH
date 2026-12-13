@@ -305,3 +305,46 @@ export interface UsageLedger {
 }
 
 
+
+
+export interface GlobalChatMessageRecord {
+  id: string;
+  userId: string;
+  displayName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface ListGlobalChatInput {
+  after: string | null;
+  afterId: string;
+  limit: number;
+}
+
+export type CreateGlobalChatMessageResult =
+  | { status: "created"; message: GlobalChatMessageRecord }
+  | { status: "rate_limited" }
+  | { status: "daily_limit" };
+
+export type ReportGlobalChatMessageResult =
+  | "created"
+  | "not_found"
+  | "own_message"
+  | "already_reported";
+
+/** Global community chat with atomic per-user send limits and unique reports. */
+export interface GlobalChatRepository {
+  listMessages(input: ListGlobalChatInput): Promise<GlobalChatMessageRecord[]>;
+  createMessage(input: {
+    id: string;
+    userId: string;
+    displayName: string;
+    body: string;
+  }): Promise<CreateGlobalChatMessageResult>;
+  reportMessage(
+    messageId: string,
+    reporterId: string,
+    reason: "spam" | "harassment" | "unsafe" | "other",
+  ): Promise<ReportGlobalChatMessageResult>;
+}
+
