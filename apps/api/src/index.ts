@@ -826,10 +826,20 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     const nodeId = decodeURIComponent(computeNodeAction[1]);
     const action = computeNodeAction[2];
     const nextState = action === "pause" ? "paused" : action === "revoke" ? "revoked" : "online";
-    const result = await env.DB.prepare(
-      "UPDATE compute_nodes SET status=?,last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=? AND owner_id=? AND status!='revoked'",
-    ).bind(nextState,nodeId,session.membership.workspace_id,session.membership.id).run();
-    if (result.meta.changes !== 1) return json({ error: "COMPUTE_NODE_NOT_FOUND" }, 404, corsOrigin);
+    // A heartbeat is liveness-only. It must never undo an explicit pause;
+    // a user must deliberately start/re-register the runtime to resume it.
+    const result = action === "heartbeat"
+      ? await env.DB.prepare(
+          "UPDATE compute_nodes SET last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=? AND owner_id=? AND status='online'",
+        ).bind(nodeId,session.membership.workspace_id,session.membership.id).run()
+      : await env.DB.prepare(
+          "UPDATE compute_nodes SET status=?,last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=? AND owner_id=? AND status!='revoked'",
+        ).bind(nextState,nodeId,session.membership.workspace_id,session.membership.id).run();
+    if (result.meta.changes !== 1) {
+      return action === "heartbeat"
+        ? json({ error: "COMPUTE_NODE_NOT_ACTIVE" }, 409, corsOrigin)
+        : json({ error: "COMPUTE_NODE_NOT_FOUND" }, 404, corsOrigin);
+    }
     return json({ nodeId, state: nextState }, 200, corsOrigin);
   }
 
