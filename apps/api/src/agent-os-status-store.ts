@@ -31,10 +31,10 @@ export class D1AgentOsStatusRepository implements AgentOsStatusRepository {
     const [agentRows, taskRows, eventRows, scheduleRows, runtimeHeartbeat] = await Promise.all([
       this.db.prepare(
         "SELECT id,name,description,role,status,created_at," +
-        "json_extract(configuration_json,'$.managerAgentId') AS manager_agent_id," +
-        "COALESCE(json_extract(configuration_json,'$.allowDelegation'),0) AS allow_delegation," +
-        "COALESCE(json_extract(configuration_json,'$.allowScheduling'),0) AS allow_scheduling," +
-        "COALESCE(json_extract(configuration_json,'$.maxConcurrency'),1) AS max_concurrency " +
+        "CASE WHEN json_valid(configuration_json) THEN json_extract(configuration_json,'$.managerAgentId') ELSE NULL END AS manager_agent_id," +
+        "COALESCE(CASE WHEN json_valid(configuration_json) THEN json_extract(configuration_json,'$.allowDelegation') ELSE NULL END,0) AS allow_delegation," +
+        "COALESCE(CASE WHEN json_valid(configuration_json) THEN json_extract(configuration_json,'$.allowScheduling') ELSE NULL END,0) AS allow_scheduling," +
+        "COALESCE(CASE WHEN json_valid(configuration_json) THEN json_extract(configuration_json,'$.maxConcurrency') ELSE NULL END,1) AS max_concurrency " +
         "FROM agents WHERE workspace_id=? ORDER BY created_at DESC LIMIT 50",
       ).bind(workspaceId).all<AgentRow>(),
       this.db.prepare(
@@ -73,8 +73,8 @@ export class D1AgentOsStatusRepository implements AgentOsStatusRepository {
         managerAgentId: row.manager_agent_id,
         allowDelegation: Boolean(Number(row.allow_delegation)),
         allowScheduling: Boolean(Number(row.allow_scheduling)),
-        maxConcurrency: Number.isInteger(Number(row.max_concurrency)) && Number(row.max_concurrency) > 0
-          ? Number(row.max_concurrency) : 1,
+        maxConcurrency: Number.isInteger(Number(row.max_concurrency))
+          ? Math.min(5, Math.max(1, Number(row.max_concurrency))) : 1,
       })),
       tasks: counts,
       schedules: (scheduleRows.results ?? []).map((row) => ({
