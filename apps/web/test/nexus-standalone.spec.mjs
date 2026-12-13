@@ -14,7 +14,7 @@ test("NEXUS starts independently without BIGFISH authentication or API calls", a
 });
 
 test("NEXUS Browser runs locally without a remote browser service", async ({ page }) => {
-  await page.route("https://www.google.com/**", route => route.fulfill({
+  await page.route("https://www.youtube.com/**", route => route.fulfill({
     status: 200,
     contentType: "text/html",
     body: "<!doctype html><title>Local iframe fixture</title><p>Embedded fixture</p>",
@@ -23,7 +23,7 @@ test("NEXUS Browser runs locally without a remote browser service", async ({ pag
   await expect(page.getByText("100% LOCAL WORKSPACE · NO CLOUD BROWSER")).toBeVisible();
   await page.getByRole("button", { name: "NEXUS Browser" }).first().click();
   const frame = page.getByTitle("NEXUS local web browser");
-  await expect(frame).toHaveAttribute("src", "https://www.google.com/");
+  await expect(frame).toHaveAttribute("src", "about:blank");
   await page.getByRole("button", { name: "YouTube" }).click();
   await expect(frame).toHaveAttribute("src", "https://www.youtube.com/");
   await expect(page.getByText(/no cloud computer|no paid browser service/i)).toBeVisible();
