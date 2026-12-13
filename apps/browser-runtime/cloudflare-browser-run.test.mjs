@@ -5,7 +5,7 @@ import { connectCloudflareBrowserRun } from "./cloudflare-browser-run.mjs";
 const accountId = "0123456789abcdef0123456789abcdef";
 const token = "cloudflare-test-token-value-never-log";
 const sessionId = "1909cef7-23e8-4394-bc31-27404bf4348f";
-const websocketUrl = `wss://api.cloudflare.com/client/v4/accounts/${accountId}/browser-rendering/devtools/browser/${sessionId}`;
+const websocketUrl = `wss://api.cloudflare.com/client/v4/accounts/${accountId}/browser-run/devtools/browser/${sessionId}`;
 const env = {
   CLOUDFLARE_ACCOUNT_ID: accountId,
   CLOUDFLARE_API_TOKEN: token,
@@ -49,7 +49,7 @@ test("creates a Cloudflare Browser Run session, connects over CDP, and terminate
   assert.equal(connected.provider, "cloudflare-browser-run");
   assert.equal(connected.sessionId, sessionId);
   assert.equal(connected.browser, browser);
-  assert.equal(calls[0].url, `https://api.cloudflare.com/client/v4/accounts/${accountId}/browser-rendering/devtools/browser?keep_alive=600000`);
+  assert.equal(calls[0].url, `https://api.cloudflare.com/client/v4/accounts/${accountId}/browser-run/devtools/browser?keep_alive=600000`);
   assert.equal(calls[0].options.headers.Authorization, `Bearer ${token}`);
   assert.equal(calls[1].url, websocketUrl);
   assert.deepEqual(calls[1].options, {
@@ -61,7 +61,7 @@ test("creates a Cloudflare Browser Run session, connects over CDP, and terminate
   await connected.close();
   assert.equal(browser.closed, true);
   assert.equal(calls.filter((call) => call.kind === "DELETE").length, 1);
-  assert.equal(calls[2].url, `https://api.cloudflare.com/client/v4/accounts/${accountId}/browser-rendering/devtools/browser/${sessionId}`);
+  assert.equal(calls[2].url, `https://api.cloudflare.com/client/v4/accounts/${accountId}/browser-run/devtools/browser/${sessionId}`);
 });
 
 test("accepts Cloudflare's enveloped API response", async () => {
