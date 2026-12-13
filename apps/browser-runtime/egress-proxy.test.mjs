@@ -337,33 +337,40 @@ test("HTTP cancellation during DNS resolution never opens a late upstream reques
 });
 
 
-test("HTTP client disconnect closes an already-open upstream response", { timeout: 10_000 }, async () => {
+test("HTTP client disconnect closes an already-open upstream response", { timeout: 5_000 }, async () => {
   let markUpstreamStarted;
   let markUpstreamClosed;
   const upstreamStarted = new Promise((resolve) => { markUpstreamStarted = resolve; });
   const upstreamClosed = new Promise((resolve) => { markUpstreamClosed = resolve; });
-  const fixture = http.createServer((_request, response) => {
-    response.writeHead(200, { "content-type": "text/plain" });
-    response.flushHeaders();
-    markUpstreamStarted();
-    response.once("close", markUpstreamClosed);
-  });
-
+  let upstreamResponse;
   let proxy;
   let client;
-  try {
-    fixture.listen(0, "127.0.0.1");
-    await once(fixture, "listening");
-    const fixtureAddress = fixture.address();
-    assert.ok(fixtureAddress && typeof fixtureAddress === "object");
 
-    proxy = await createPinnedEgressProxy({ allowLoopbackForTests: true });
+  try {
+    proxy = await createPinnedEgressProxy({
+      allowLoopbackForTests: true,
+      httpRequest: (_options, onResponse) => {
+        const upstreamRequest = new PassThrough();
+        upstreamRequest.setTimeout = () => upstreamRequest;
+        upstreamResponse = new PassThrough();
+        upstreamResponse.statusCode = 200;
+        upstreamResponse.headers = { "content-type": "text/plain" };
+        upstreamResponse.once("close", markUpstreamClosed);
+        // Keep the upstream response open until the downstream client leaves.
+        queueMicrotask(() => {
+          onResponse(upstreamResponse);
+          markUpstreamStarted();
+        });
+        return upstreamRequest;
+      },
+    });
+
     client = http.request({
       host: "127.0.0.1",
       port: Number(new URL(proxy.url).port),
       method: "GET",
-      path: "http://127.0.0.1:" + fixtureAddress.port + "/hold",
-      headers: { host: "127.0.0.1:" + fixtureAddress.port },
+      path: "http://127.0.0.1:8080/hold",
+      headers: { host: "127.0.0.1:8080" },
     });
     client.on("error", () => {});
     client.end();
@@ -371,10 +378,10 @@ test("HTTP client disconnect closes an already-open upstream response", { timeou
     await upstreamStarted;
     client.destroy();
     await upstreamClosed;
+    assert.equal(upstreamResponse.destroyed, true);
   } finally {
     client?.destroy();
+    upstreamResponse?.destroy();
     if (proxy) await proxy.close();
-    fixture.closeAllConnections?.();
-    if (fixture.listening) await new Promise((resolve) => fixture.close(resolve));
   }
 });
