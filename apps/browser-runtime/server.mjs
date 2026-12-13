@@ -507,7 +507,7 @@ const cleanup = setInterval(() => {
 }, 30_000);
 cleanup.unref();
 
-const reconnectDelays = [1_000, 2_000, 5_000, 10_000, 20_000];
+const reconnectDelays = [1_000, 2_000, 5_000, 10_000, 20_000, 30_000, 60_000];
 
 async function connectRuntimeBrowser() {
   const testOnlyNoSandbox = process.env.NODE_ENV === "test" && process.env.BROWSER_RUNTIME_TEST_ALLOW_NO_SANDBOX === "1";
@@ -536,9 +536,11 @@ async function connectRuntimeBrowser() {
 async function reconnectRuntimeBrowserWithBackoff() {
   if (reconnecting || shuttingDown) return;
   reconnecting = true;
+  let attempt = 0;
   try {
-    for (let attempt = 0; attempt < reconnectDelays.length; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, reconnectDelays[attempt]));
+    while (!shuttingDown) {
+      const delay = reconnectDelays[Math.min(attempt, reconnectDelays.length - 1)];
+      await new Promise((resolve) => setTimeout(resolve, delay));
       if (shuttingDown) return;
       try {
         await connectRuntimeBrowser();
@@ -549,23 +551,31 @@ async function reconnectRuntimeBrowserWithBackoff() {
         }));
         return;
       } catch {
-        console.error("BROWSER_RUNTIME_PROVIDER_RECONNECT_FAILED", attempt + 1);
+        attempt = Math.min(attempt + 1, reconnectDelays.length - 1);
+        console.error("BROWSER_RUNTIME_PROVIDER_RECONNECT_FAILED", attempt);
       }
     }
-    console.error("BROWSER_RUNTIME_PROVIDER_RECONNECT_EXHAUSTED");
   } finally {
     reconnecting = false;
   }
 }
 
 async function start() {
-  await connectRuntimeBrowser();
+  try {
+    await connectRuntimeBrowser();
+  } catch {
+    // Keep the HTTP service available but unready while provider recovery runs.
+    // This lets health checks report 503 and avoids a tight container restart loop.
+    console.error("BROWSER_RUNTIME_INITIAL_PROVIDER_CONNECTION_FAILED");
+    void reconnectRuntimeBrowserWithBackoff();
+  }
   server.listen(PORT, "0.0.0.0", () => {
     console.log(JSON.stringify({
       event: "bigfish.browser_runtime.started",
       port: PORT,
       provider: browserProvider,
       maxSessions: MAX_SESSIONS,
+      ready: Boolean(browserConnection?.isConnected()),
     }));
   });
 }
