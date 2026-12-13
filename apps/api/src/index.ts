@@ -10,6 +10,10 @@ import { D1ScheduleRepository } from "./schedule-store.js";
 import { D1AgentRepository } from "./agent-store.js";
 import { D1ProjectRepository } from "./d1-project-repository.js";
 import { getWorkspaceMetrics } from "./status-metrics.js";
+import { D1IntelligenceRequestRepository } from "./intelligence-request-store.js";
+import { D1IdempotencyStore, D1OutboxStore } from "./reliability-store.js";
+import { drainOutbox, ServiceBindingOutboxSink } from "./outbox-delivery.js";
+import { hashIdempotencyRequest, parseIdempotencyResponse } from "./idempotency-request.js";
 
 interface Env {
   DB: D1Database;
@@ -31,6 +35,8 @@ interface Env {
   LOCAL_RUNTIME_MAX_OUTPUT_TOKENS?: string;
   COMMUNITY_COMPUTE_ENABLED?: string;
   COMPUTE_MAX_DAILY_TASKS?: string;
+  OUTBOX_SINK?: { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> };
+  OUTBOX_DELIVERY_SECRET?: string;
 }
 
 interface AuthClaims {
@@ -1060,6 +1066,35 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     return json({ requestId: task.id, status: task.status, result, errorCode: task.last_error, createdAt: task.created_at, updatedAt: task.updated_at }, 200, corsOrigin);
   }
 
+  const intelligenceRequestMatch = url.pathname.match(/^\/v1\/intelligence\/requests\/([^/]+)$/);
+  if (intelligenceRequestMatch && request.method === "GET") {
+    let session;
+    try { session = await requireSession(request, env); } catch {
+      return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    let taskId: string;
+    try { taskId = decodeURIComponent(intelligenceRequestMatch[1]); } catch {
+      return json({ error: "INVALID_INTELLIGENCE_REQUEST_ID" }, 400, corsOrigin);
+    }
+    try {
+      const task = await new D1IntelligenceRequestRepository(env.DB).getForWorkspace(
+        session.membership.workspace_id, taskId,
+      );
+      if (!task) return json({ error: "INTELLIGENCE_REQUEST_NOT_FOUND" }, 404, corsOrigin);
+      let result: unknown = null;
+      if (task.resultJson) {
+        try { result = JSON.parse(task.resultJson) as unknown; } catch { result = null; }
+      }
+      return json({
+        requestId: task.id, status: task.status, result, errorCode: task.lastError,
+        createdAt: task.createdAt, updatedAt: task.updatedAt,
+      }, 200, corsOrigin);
+    } catch {
+      return json({ error: "INTELLIGENCE_REQUEST_UNAVAILABLE" }, 503, corsOrigin);
+    }
+  }
+
   if (request.method === "POST" && url.pathname === "/v1/intelligence/requests") {
     let session;
     try { session = await requireSession(request, env); } catch {
@@ -1083,24 +1118,82 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
     const instructions = messages.map((message) => message.role.toUpperCase() + ": " + message.content).join("\n\n");
     if (instructions.length > 12000) return json({ error: "INTELLIGENCE_INPUT_TOO_LARGE" }, 413, corsOrigin);
-    const agent = await env.DB.prepare("SELECT id FROM agents WHERE id=? AND workspace_id=? AND status='active' LIMIT 1")
-      .bind(agentId, session.membership.workspace_id).first<{id:string}>();
-    if (!agent) return json({ error: "ACTIVE_AGENT_NOT_FOUND" }, 404, corsOrigin);
     const id = crypto.randomUUID();
-    const taskType = ["chat","analysis","coding","agent"].includes(String(body.taskType)) ? String(body.taskType) : "chat";
+    const taskType = ["chat","analysis","coding","agent"].includes(String(body.taskType))
+      ? String(body.taskType) as "chat" | "analysis" | "coding" | "agent"
+      : "chat";
+    const responseBody = { requestId: id, taskId: id, status: "queued", execution: "browser_local_runtime" };
+    const idempotencyKey = request.headers.get("Idempotency-Key");
+    const idempotencyStore = idempotencyKey ? new D1IdempotencyStore(env.DB) : null;
+    let requestHash: string | null = null;
+    let responseJson: string | null = null;
+    if (idempotencyKey !== null) {
+      if (!/^[\\x21-\\x7E]{1,255}$/.test(idempotencyKey)) {
+        return json({ error: "INVALID_IDEMPOTENCY_KEY" }, 400, corsOrigin);
+      }
+      try {
+        requestHash = await hashIdempotencyRequest({
+          method: request.method,
+          path: url.pathname,
+          workspaceId: session.membership.workspace_id,
+          userId: session.membership.id,
+          body: { agentId, messages, taskType },
+        });
+        const started = await idempotencyStore!.begin({
+          id: crypto.randomUUID(),
+          workspaceId: session.membership.workspace_id,
+          key: idempotencyKey,
+          requestHash,
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        });
+        if (started.status === "replay") {
+          const replay = parseIdempotencyResponse(started.responseJson);
+          return replay
+            ? json(replay.body, replay.status, corsOrigin)
+            : json({ error: "IDEMPOTENCY_REPLAY_UNAVAILABLE" }, 503, corsOrigin);
+        }
+        if (started.status === "key_conflict") return json({ error: "IDEMPOTENCY_KEY_REUSED" }, 409, corsOrigin);
+        if (started.status === "in_progress") return json({ error: "REQUEST_IN_PROGRESS" }, 409, corsOrigin);
+        if (started.status === "failed") return json({ error: "PREVIOUS_REQUEST_FAILED_USE_NEW_KEY" }, 409, corsOrigin);
+        responseJson = JSON.stringify({ status: 202, body: responseBody });
+      } catch {
+        return json({ error: "IDEMPOTENCY_UNAVAILABLE" }, 503, corsOrigin);
+      }
+    }
+
     try {
-      await env.DB.batch([
-        env.DB.prepare("INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority) VALUES (?,?,?,?,?,?)")
-          .bind(id, session.membership.workspace_id, agentId, "Intelligence " + taskType + " request", JSON.stringify({ instructions, taskType }), 3),
-        env.DB.prepare("INSERT INTO task_events (id,workspace_id,task_id,actor_id,event_type,payload_json) VALUES (?,?,?,?,?,?)")
-          .bind(crypto.randomUUID(), session.membership.workspace_id, id, session.membership.id, "intelligence.request_queued", JSON.stringify({ agentId, taskType })),
-      ]);
-      return json({ requestId: id, taskId: id, status: "queued", execution: "browser_local_runtime" }, 202, corsOrigin);
-    } catch { return json({ error: "INTELLIGENCE_REQUEST_QUEUE_FAILED" }, 503, corsOrigin); }
+      const created = await new D1IntelligenceRequestRepository(env.DB).createForWorkspace({
+        id,
+        workspaceId: session.membership.workspace_id,
+        agentId,
+        actorId: session.membership.id,
+        title: "Intelligence " + taskType + " request",
+        instructions,
+        taskType,
+        ...(idempotencyKey && requestHash && responseJson ? {
+          idempotency: { key: idempotencyKey, requestHash, responseJson },
+        } : {}),
+      });
+      if (created.status === "agent_not_found") {
+        if (idempotencyStore && requestHash && idempotencyKey) {
+          await idempotencyStore.fail(session.membership.workspace_id, idempotencyKey, requestHash).catch(() => false);
+        }
+        return json({ error: "ACTIVE_AGENT_NOT_FOUND" }, 404, corsOrigin);
+      }
+      if (created.status === "idempotency_record_unavailable") {
+        if (idempotencyStore && requestHash && idempotencyKey) {
+          await idempotencyStore.fail(session.membership.workspace_id, idempotencyKey, requestHash).catch(() => false);
+        }
+        return json({ error: "IDEMPOTENCY_RECORD_EXPIRED" }, 409, corsOrigin);
+      }
+      return json(responseBody, 202, corsOrigin);
+    } catch {
+      if (idempotencyStore && requestHash && idempotencyKey) {
+        await idempotencyStore.fail(session.membership.workspace_id, idempotencyKey, requestHash).catch(() => false);
+      }
+      return json({ error: "INTELLIGENCE_REQUEST_QUEUE_FAILED" }, 503, corsOrigin);
+    }
   }
-
-
-
 
   const browserSessionMatch = url.pathname.match(/^\/v1\/browser\/sessions(?:\/([^/]+)\/(navigate|inspect|screenshot|close|follow-link|search))?$/);
   if (browserSessionMatch) {
@@ -1295,6 +1388,20 @@ export default {
     } catch (error) {
       console.error(JSON.stringify({
         event: "agent_worker.error",
+        name: error instanceof Error ? error.name : "UnknownError",
+      }));
+    }
+
+    if (!env.OUTBOX_SINK || !env.OUTBOX_DELIVERY_SECRET) return;
+    try {
+      const sink = new ServiceBindingOutboxSink(env.OUTBOX_SINK, env.OUTBOX_DELIVERY_SECRET);
+      const result = await drainOutbox(
+        new D1OutboxStore(env.DB), sink, "outbox-" + crypto.randomUUID(), 20,
+      );
+      console.log(JSON.stringify({ event: "outbox_worker.tick", cron: controller.cron, ...result }));
+    } catch (error) {
+      console.error(JSON.stringify({
+        event: "outbox_worker.error",
         name: error instanceof Error ? error.name : "UnknownError",
       }));
     }
