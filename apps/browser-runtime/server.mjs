@@ -531,6 +531,15 @@ async function connectRuntimeBrowser() {
     await oldClose?.().catch(() => {});
     void reconnectRuntimeBrowserWithBackoff();
   });
+  if (!browserConnection.isConnected()) {
+    const failedClose = closeBrowserProvider;
+    browserConnection.dispose();
+    browserConnection = null;
+    browser = null;
+    closeBrowserProvider = null;
+    await failedClose?.().catch(() => {});
+    throw new Error("BROWSER_RUNTIME_BROWSER_DISCONNECTED_DURING_CONNECT");
+  }
 }
 
 async function reconnectRuntimeBrowserWithBackoff() {
