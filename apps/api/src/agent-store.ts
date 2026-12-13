@@ -156,7 +156,7 @@ export class D1AgentRepository implements AgentRepository {
       ).bind(updatedJson, agentId, workspaceId, row.configuration_json),
       this.db.prepare(
         "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id,metadata_json) " +
-        "SELECT ?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM agents WHERE id=? AND workspace_id=? AND configuration_json=?)",
+        "SELECT ?,?,?,?,?,?,? WHERE changes() = 1 AND EXISTS (SELECT 1 FROM agents WHERE id=? AND workspace_id=? AND configuration_json=?)",
       ).bind(
         crypto.randomUUID(), workspaceId, actorId, "agent.policy_updated", "agent", agentId, updatedJson,
         agentId, workspaceId, updatedJson,
@@ -178,7 +178,7 @@ export class D1AgentRepository implements AgentRepository {
       ).bind(status, agentId, workspaceId),
       this.db.prepare(
         "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) " +
-        "SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM agents WHERE id = ? AND workspace_id = ? AND status = ?)",
+        "SELECT ?,?,?,?,?,? WHERE changes() = 1 AND EXISTS (SELECT 1 FROM agents WHERE id = ? AND workspace_id = ? AND status = ?)",
       ).bind(crypto.randomUUID(), workspaceId, actorId, action, "agent", agentId, agentId, workspaceId, status),
     ]);
     return results[0]?.meta.changes === 1;
