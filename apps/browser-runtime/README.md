@@ -51,12 +51,20 @@ Cloudflare Browser Run was evaluated as a Docker-free host for NEXUS. It is not 
 - Browser Run sessions are identified as automated browsers; changing the user agent does not remove that identification. Social websites may therefore restrict sign-in or features.
 - Live View provides real-time remote interaction, but it is a hosted Cloudflare interface. It must not be assumed to be embeddable inside NEXUS without a separate browser/CSP verification.
 - Usage beyond included plan allowances can incur charges. Do not upgrade plans, create paid resources, or enable an uncapped provider without explicit approval.
+- Render Free can deploy Docker services without a card, but its free web-service allocation is only 512 MB RAM and 0.1 CPU. It also has 750 instance hours per workspace each month and spins down after 15 minutes without inbound traffic. That is a poor fit for a Chromium browser serving media-heavy social sites; keep it as a possible smoke-test host, not the default runtime.
+- Koyeb Free has the same 512 MB RAM / 0.1 vCPU class and scales to zero after one hour of inactivity, so it does not solve the resource or availability problem.
+- Northflank's Sandbox offers up to $20/month of included resources and always-on services, but requires a valid payment method. It is excluded from the strict no-payment-method baseline.
 
 Official references:
 - https://developers.cloudflare.com/browser-run/limits/
 - https://developers.cloudflare.com/browser-run/pricing/
 - https://developers.cloudflare.com/browser-run/playwright/
 - https://developers.cloudflare.com/browser-run/features/live-view/
+- https://render.com/docs/free
+- https://render.com/docs/compute-plans
+- https://www.koyeb.com/docs/reference/instances
+- https://www.koyeb.com/docs/run-and-scale/scale-to-zero
+- https://northflank.com/pricing
 
 Keep the existing browser-runtime HTTP contract provider-neutral. A future $0 provider must demonstrate persistent Chromium support, WebSocket connectivity, session isolation, safe outbound-network controls, reliable uptime without forced idle suspension, and no paid usage after its free allowance. Do not treat free trials or temporary credits as a durable hosting solution.
 
