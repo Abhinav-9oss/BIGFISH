@@ -1056,7 +1056,19 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       }
       return json({ error: "BROWSER_ACTION_NOT_FOUND" }, 404, corsOrigin);
     } catch (error) {
-      if (error instanceof BrowserRuntimeError) return json({ error: error.message }, error.status, corsOrigin);
+      if (error instanceof BrowserRuntimeError) {
+        const sessionInvalid = error.status === 404 || error.status === 410
+          || error.message === "BROWSER_RUNTIME_UNAVAILABLE";
+        if (sessionInvalid) {
+          await env.DB.prepare(
+            "DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?",
+          ).bind(publicSessionId, session.membership.workspace_id, session.membership.id).run().catch(() => {});
+        }
+        if (error.status === 404 || error.status === 410) {
+          return json({ error: "BROWSER_SESSION_EXPIRED" }, 410, corsOrigin);
+        }
+        return json({ error: error.message }, error.status, corsOrigin);
+      }
       return json({ error: "BROWSER_RUNTIME_REQUEST_FAILED" }, 503, corsOrigin);
     }
   }
