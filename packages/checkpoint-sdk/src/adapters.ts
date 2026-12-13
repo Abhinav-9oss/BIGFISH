@@ -1,5 +1,14 @@
 import type { CheckpointAdapter, CheckpointManifest } from "./index.js";
 
+const SENSITIVE_VALUE_PATTERNS = [
+  /\\b(password|passwd|secret|token|api[_-]?key|authorization)\\b\\s*[:=]\\s*(?:"[^"]*"|'[^']*'|[^\\s,;]+)/gi,
+  /\\bBearer\\s+[A-Za-z0-9._~+/-]+=*/gi,
+];
+function redactCheckpointText(value: string): string {
+  return SENSITIVE_VALUE_PATTERNS.reduce((text, pattern, index) =>
+    text.replace(pattern, index === 0 ? "$1=[REDACTED]" : "Bearer [REDACTED]"), value);
+}
+
 export interface BrowserSessionSnapshot {
   taskId: string;
   title: string;
@@ -16,7 +25,7 @@ export class BrowserCheckpointAdapter implements CheckpointAdapter<BrowserSessio
       throw new Error("BROWSER_CHECKPOINT_INVALID");
     return {
       taskId: state.taskId, title: state.title.slice(0, 500), phase: state.phase,
-      ...(typeof state.result === "string" ? { result: state.result.slice(0, 12000) } : {}),
+      ...(typeof state.result === "string" ? { result: redactCheckpointText(state.result.slice(0, 12000)) } : {}),
       ...(Array.isArray(state.tabUrls) ? { tabUrls: state.tabUrls.filter((url) => typeof url === "string").slice(0, 20) } : {}),
       ...(Number.isFinite(state.savedAt) ? { savedAt: state.savedAt } : {}),
     };
@@ -27,7 +36,7 @@ export class BrowserCheckpointAdapter implements CheckpointAdapter<BrowserSessio
     if (typeof v.taskId !== "string" || typeof v.title !== "string" || !["claimed", "result_ready"].includes(String(v.phase)))
       throw new Error("BROWSER_CHECKPOINT_INVALID");
     return { taskId: v.taskId, title: v.title, phase: v.phase as BrowserSessionSnapshot["phase"],
-      ...(typeof v.result === "string" ? { result: v.result } : {}),
+      ...(typeof v.result === "string" ? { result: redactCheckpointText(v.result) } : {}),
       ...(Array.isArray(v.tabUrls) ? { tabUrls: v.tabUrls.filter((x): x is string => typeof x === "string") } : {}),
       ...(typeof v.savedAt === "number" ? { savedAt: v.savedAt } : {}) };
   }
@@ -49,12 +58,12 @@ export class TerminalCheckpointAdapter implements CheckpointAdapter<TerminalSess
       if (!entry || !/^[a-zA-Z0-9-]{8,80}$/.test(entry.commandId) || typeof entry.command !== "string" || entry.command.length > 1000 ||
         typeof entry.output !== "string" || entry.output.length > 8000 || !Number.isInteger(entry.exitCode) || !Number.isFinite(entry.completedAt))
         throw new Error("TERMINAL_CHECKPOINT_HISTORY_INVALID");
-      return { commandId:entry.commandId, command:entry.command, output:entry.output, exitCode:entry.exitCode, completedAt:entry.completedAt };
+      return { commandId:entry.commandId, command:redactCheckpointText(entry.command), output:redactCheckpointText(entry.output), exitCode:entry.exitCode, completedAt:entry.completedAt };
     }) : undefined;
     return { sessionId: state.sessionId, workingDirectory: state.workingDirectory.slice(0, 1024), shell: state.shell,
       ...(state.lastCommandId ? { lastCommandId: state.lastCommandId.slice(0, 120) } : {}),
       ...(typeof state.lastExitCode === "number" || state.lastExitCode === null ? { lastExitCode: state.lastExitCode } : {}),
-      ...(typeof state.outputTail === "string" ? { outputTail: state.outputTail.slice(-8000) } : {}),
+      ...(typeof state.outputTail === "string" ? { outputTail: redactCheckpointText(state.outputTail.slice(-8000)) } : {}),
       ...(commandHistory ? { commandHistory } : {}), ...(Number.isFinite(state.createdAt) ? { createdAt:state.createdAt } : {}),
       interrupted: state.interrupted === true };
   }
@@ -75,7 +84,7 @@ export class TerminalCheckpointAdapter implements CheckpointAdapter<TerminalSess
     return { sessionId:v.sessionId, workingDirectory:v.workingDirectory, shell:v.shell as TerminalSessionSnapshot["shell"],
       ...(typeof v.lastCommandId==="string"?{lastCommandId:v.lastCommandId}:{}),
       ...(typeof v.lastExitCode==="number"||v.lastExitCode===null?{lastExitCode:v.lastExitCode as number|null}:{}),
-      ...(typeof v.outputTail==="string"?{outputTail:v.outputTail}:{}), ...(commandHistory?{commandHistory}:{}),
+      ...(typeof v.outputTail==="string"?{outputTail:redactCheckpointText(v.outputTail)}:{}), ...(commandHistory?{commandHistory}:{}),
       ...(typeof v.createdAt==="number"?{createdAt:v.createdAt}:{}), interrupted:v.interrupted===true };
   }
 }
