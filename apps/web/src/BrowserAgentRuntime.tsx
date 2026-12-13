@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Cpu, LoaderCircle, Play, ShieldCheck, Square } from "lucide-react";
+import { Cpu, LoaderCircle, Play, RefreshCw, ShieldCheck, Square } from "lucide-react";
 import { takeTaskClaim, releaseTaskTerminalOperation, createBrowserSessionForClaim, isCurrentTaskClaim } from "./task-claim-lifecycle.mjs";
 import { loadBrowserCheckpoint, saveBrowserCheckpoint, deleteBrowserCheckpoint } from "./browser-checkpoint.mjs";
+import { clearRuntimeCheckpoint, loadRuntimeCheckpoint, loadRuntimeSettings, markRuntimeInterrupted, saveRuntimeCheckpoint, saveRuntimeSettings } from "./runtime-persistence.mjs";
 
 type DeviceMode = "webgpu" | "wasm";
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
@@ -83,6 +84,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   const terminalOperationRef = useRef(false);
   const pollingRef = useRef(false);
   const runningRef = useRef(false);
+  const autoResumeStartedRef = useRef(false);
   const heartbeatRef = useRef<number | null>(null);
   const heartbeatInFlightRef = useRef(false);
   const browserSessionRef = useRef<string | null>(null);
@@ -96,6 +98,8 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
   const [error, setError] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
   const [webGpuAvailable] = useState(() => typeof navigator !== "undefined" && "gpu" in navigator);
+  const [autoResume, setAutoResume] = useState(false);
+  const [resumeDevice, setResumeDevice] = useState<DeviceMode>("webgpu");
 
   const apiPost = useCallback(async (path: string, body?: unknown) => {
     const response = await fetch(apiBase + path, {
@@ -165,6 +169,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
       } catch { /* the server lease will expire and be retried safely */ }
       await closeBrowserSession();
       claimRef.current = null;
+      clearRuntimeCheckpoint();
       messagesRef.current = [];
       browserStepsRef.current = 0;
       lastUrlRef.current = "";
@@ -217,6 +222,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     } finally {
       await closeBrowserSession();
       claimRef.current = null;
+      clearRuntimeCheckpoint();
       messagesRef.current = [];
       browserStepsRef.current = 0;
       lastUrlRef.current = "";
@@ -337,6 +343,8 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
 
   const start = (device: DeviceMode) => {
     if (loading || ready || running) return;
+    setResumeDevice(device);
+    if (autoResume) saveRuntimeSettings({ autoResume: true, device });
     setLoading(true);
     setError("");
     setStatus(device === "webgpu" ? "Loading Qwen3 with WebGPU…" : "Loading Qwen3 with CPU / WASM…");
@@ -378,6 +386,13 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     worker.postMessage({ type: "load", device });
   };
 
+  const toggleAutoResume = () => {
+    const next = !autoResume;
+    setAutoResume(next);
+    saveRuntimeSettings({ autoResume: next, device: resumeDevice });
+    if (!next) clearRuntimeCheckpoint();
+  };
+
   const stop = async () => {
     runningRef.current = false;
     setRunning(false);
@@ -391,6 +406,27 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     await failCurrentTask("BROWSER_RUNTIME_STOPPED");
     setStatus("Browser runtime stopped");
   };
+
+  useEffect(() => {
+    const settings = loadRuntimeSettings();
+    const checkpoint = loadRuntimeCheckpoint();
+    const selectedDevice = settings.device === "webgpu" && !webGpuAvailable ? "wasm" : settings.device;
+    setAutoResume(settings.autoResume);
+    setResumeDevice(selectedDevice);
+    if (settings.autoResume && !autoResumeStartedRef.current) {
+      autoResumeStartedRef.current = true;
+      if (checkpoint) setStatus("Recovering previous task after restart…");
+      if (selectedDevice !== settings.device) saveRuntimeSettings({ autoResume: true, device: selectedDevice });
+      start(selectedDevice);
+    }
+    const onPageHide = () => {
+      if (loadRuntimeSettings().autoResume) markRuntimeInterrupted();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+    // Run once when this authenticated runtime mounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!ready || !running) return;
@@ -412,6 +448,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
           return;
         }
         claimRef.current = claim;
+        saveRuntimeCheckpoint({ taskId: claim.task.id, title: claim.task.title, startedAt: new Date().toISOString(), state: "running" });
         browserStepsRef.current = 0;
         lastUrlRef.current = "";
         messagesRef.current = [];
@@ -521,6 +558,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
     runningRef.current = false;
     stopHeartbeat();
     const activeClaim = claimRef.current;
+    if (activeClaim) markRuntimeInterrupted();
     claimRef.current = null;
     if (activeClaim) {
       void apiPost("/v1/agent-os/runtime/fail", {
@@ -546,11 +584,14 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
           </button>
           {webGpuAvailable && <button className="secondary" onClick={() => start("wasm")} disabled={loading}>Use CPU / WASM</button>}
         </> : <button className="secondary" onClick={() => void stop()}><Square size={13} /> Stop runtime</button>}
+        <button className="secondary" onClick={toggleAutoResume} title="Automatically start the local model after you reopen BIGFISH">
+          <RefreshCw size={13} /> Auto-resume {autoResume ? "On" : "Off"}
+        </button>
         <span className="browser-runtime-status">{status}</span>
       </div>
       {taskTitle && <div className="browser-runtime-task">Current task: <b>{taskTitle}</b></div>}
       {error && <div className="notice error-notice">{error}</div>}
-      <small><ShieldCheck size={12} /> Keep this BIGFISH tab open while tasks execute. A local checkpoint is saved in this browser profile for up to 24 hours. It includes recent task instructions, page text and the last URL; it does not save cookies or form values. Avoid using checkpoint recovery on sensitive pages. Checkpoints are deleted when a task completes.</small>
+      <small><ShieldCheck size={12} /> Keep this BIGFISH tab open while tasks execute. Auto-resume is opt-in and only restores the local model preference after you return and authenticate. D1 leases recover interrupted tasks; the separate local runtime marker stores only task ID, title and start time, never credentials or task content.</small>
     </article>
   );
 }
