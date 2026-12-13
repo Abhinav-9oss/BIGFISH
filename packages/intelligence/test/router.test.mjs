@@ -258,3 +258,66 @@ test("agent engine refuses delegation beyond direct reports", async () => {
   assert.equal(result.status, "completed");
   assert.equal(created, 0);
 });
+
+
+// Budget-aware fallback regression coverage.
+test("routing skips an unknown-price preferred model and selects a verified fallback", () => {
+  const decision = selectModelRoute(request, [
+    model("unknown-primary", "local", { inputUsdPerMillionTokens: undefined, priority: 1 }),
+    model("priced-backup", "managed", { priority: 2 })
+  ], policy, usage);
+  assert.equal(decision.status, "selected");
+  if (decision.status === "selected") {
+    assert.equal(decision.model.id, "priced-backup");
+    assert.deepEqual(decision.fallbackModelIds, []);
+  }
+});
+
+test("routing skips an over-budget preferred model and retains affordable fallbacks", () => {
+  const decision = selectModelRoute(request, [
+    model("expensive-primary", "managed", { inputUsdPerMillionTokens: 1_000_000, outputUsdPerMillionTokens: 1_000_000, priority: 1 }),
+    model("affordable-backup", "managed", { priority: 2 }),
+    model("second-backup", "managed", { priority: 3 })
+  ], policy, usage);
+  assert.equal(decision.status, "selected");
+  if (decision.status === "selected") {
+    assert.equal(decision.model.id, "affordable-backup");
+    assert.deepEqual(decision.fallbackModelIds, ["second-backup"]);
+  }
+});
+
+test("zero-cost local inference remains available when the daily paid budget is zero", () => {
+  const zeroBudgetPolicy = { ...policy, maxDailySpendUsd: 0, maxCostPerRequestUsd: 0 };
+  const decision = selectModelRoute(request, [
+    model("free-local", "local", { inputUsdPerMillionTokens: 0, outputUsdPerMillionTokens: 0 })
+  ], zeroBudgetPolicy, { ...usage, spendTodayUsd: 0 });
+  assert.equal(decision.status, "selected");
+  if (decision.status === "selected") assert.equal(decision.estimatedCostUsd, 0);
+});
+
+test("zero-cost local inference remains available after the paid daily budget is exhausted", () => {
+  const decision = selectModelRoute(request, [
+    model("free-local", "local", { inputUsdPerMillionTokens: 0, outputUsdPerMillionTokens: 0 }),
+    model("paid-backup", "managed", { priority: 2 })
+  ], { ...policy, maxDailySpendUsd: 10 }, { ...usage, spendTodayUsd: 10 });
+  assert.equal(decision.status, "selected");
+  if (decision.status === "selected") {
+    assert.equal(decision.model.id, "free-local");
+    assert.deepEqual(decision.fallbackModelIds, []);
+  }
+});
+
+test("routing fails closed for invalid cost metadata and token budgets", () => {
+  assert.equal(estimateCostUsd(model("negative-price", "managed", { inputUsdPerMillionTokens: -1 }), 1, 1), null);
+  assert.equal(estimateCostUsd(model("infinite-price", "managed", { outputUsdPerMillionTokens: Infinity }), 1, 1), null);
+  assert.equal(estimateCostUsd(model("fractional-tokens", "managed"), 1.5, 1), null);
+});
+
+test("routing fails closed when budget configuration is invalid", () => {
+  const negativeCap = selectModelRoute(request, [model("local", "local")], { ...policy, maxCostPerRequestUsd: -1 }, usage);
+  assert.equal(negativeCap.status, "unavailable");
+  if (negativeCap.status === "unavailable") assert.equal(negativeCap.code, "REQUEST_BUDGET_EXCEEDED");
+  const invalidSpend = selectModelRoute(request, [model("local", "local")], policy, { ...usage, spendTodayUsd: Number.NaN });
+  assert.equal(invalidSpend.status, "unavailable");
+  if (invalidSpend.status === "unavailable") assert.equal(invalidSpend.code, "DAILY_BUDGET_EXCEEDED");
+});
