@@ -107,3 +107,12 @@ test("does not claim success when a session has already been removed", async () 
     "workspace-1", "user-1", "missing",
   ), false);
 });
+
+test("rejects a runtime lease whose idle expiry exceeds its hard lifetime", async () => {
+  const fake = fakeD1();
+  await assert.rejects(new D1BrowserSessionRepository(fake.db).setRuntimeSession(
+    "workspace-1", "user-1", "session-1", "runtime-1",
+    "2026-12-13T15:06:00.000Z", "2026-12-13T15:05:00.000Z",
+  ), /INVALID_BROWSER_RUNTIME_SESSION/);
+  assert.equal(fake.prepared.length, 0);
+});

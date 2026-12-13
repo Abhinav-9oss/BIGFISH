@@ -1029,6 +1029,9 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       session.membership.workspace_id, session.membership.id, publicSessionId,
     );
     if (!owned) return json({ error: "BROWSER_SESSION_NOT_FOUND" }, 404, corsOrigin);
+    if (owned.runtimeSessionId.startsWith("pending:")) {
+      return json({ error: "BROWSER_SESSION_INITIALIZING" }, 503, corsOrigin);
+    }
     if (owned.expiresAt <= new Date().toISOString() || owned.hardExpiresAt <= new Date().toISOString()) {
       await repository.deleteForUser(session.membership.workspace_id, session.membership.id, publicSessionId);
       return json({ error: "BROWSER_SESSION_EXPIRED" }, 410, corsOrigin);
@@ -1072,10 +1075,10 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         const body = await readActionBody();
         const target = typeof body.url === "string" ? body.url.trim() : "";
         if (!target || target.length > 2048) return json({ error: "INVALID_BROWSER_URL" }, 400, corsOrigin);
-        return json(await runtime.navigate(owned.runtime_session_id, target), 200, corsOrigin);
+        return json(await runtime.navigate(owned.runtimeSessionId, target), 200, corsOrigin);
       }
       if (action === "inspect") {
-        return json(await runtime.inspect(owned.runtime_session_id), 200, corsOrigin);
+        return json(await runtime.inspect(owned.runtimeSessionId), 200, corsOrigin);
       }
       if (action === "follow-link") {
         const body = await readActionBody();
@@ -1083,16 +1086,16 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= 25) {
           return json({ error: "INVALID_BROWSER_LINK_INDEX" }, 400, corsOrigin);
         }
-        return json(await runtime.followLink(owned.runtime_session_id, index), 200, corsOrigin);
+        return json(await runtime.followLink(owned.runtimeSessionId, index), 200, corsOrigin);
       }
       if (action === "search") {
         const body = await readActionBody();
         const query = typeof body.query === "string" ? body.query.trim() : "";
         if (!query || query.length > 300) return json({ error: "INVALID_SEARCH_QUERY" }, 400, corsOrigin);
-        return json(await runtime.search(owned.runtime_session_id, query), 200, corsOrigin);
+        return json(await runtime.search(owned.runtimeSessionId, query), 200, corsOrigin);
       }
       if (action === "screenshot") {
-        const image = await runtime.screenshot(owned.runtime_session_id);
+        const image = await runtime.screenshot(owned.runtimeSessionId);
         const headers = responseHeaders(corsOrigin);
         headers.set("Content-Type", "image/png");
         headers.set("Content-Length", String(image.byteLength));

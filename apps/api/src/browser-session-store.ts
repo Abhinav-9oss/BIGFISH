@@ -29,7 +29,7 @@ export class D1BrowserSessionRepository implements BrowserSessionRepository {
         input.maxActiveSessions > 2 ||
         !Number.isFinite(Date.parse(input.expiresAt)) ||
         !Number.isFinite(Date.parse(input.hardExpiresAt)) ||
-        input.expiresAt > input.hardExpiresAt) {
+        Date.parse(input.expiresAt) > Date.parse(input.hardExpiresAt)) {
       throw new Error("INVALID_BROWSER_SESSION_RESERVATION");
     }
     const result = await this.db.prepare(
@@ -55,7 +55,7 @@ export class D1BrowserSessionRepository implements BrowserSessionRepository {
   ): Promise<boolean> {
     if (!runtimeSessionId || runtimeSessionId.startsWith("pending:") ||
         !Number.isFinite(Date.parse(expiresAt)) ||
-        !Number.isFinite(Date.parse(hardExpiresAt)) || expiresAt > hardExpiresAt) {
+        !Number.isFinite(Date.parse(hardExpiresAt)) || Date.parse(expiresAt) > Date.parse(hardExpiresAt)) {
       throw new Error("INVALID_BROWSER_RUNTIME_SESSION");
     }
     const result = await this.db.prepare(
