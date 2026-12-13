@@ -118,6 +118,15 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
     assert.ok(typedBody.snapshot.text.includes("NEXUS browser input"));
     const pressed = await post("/v1/input", { sessionId, kind: "key", key: "Enter" });
     assert.equal(pressed.status, 200);
+    const selectAll = await post("/v1/input", { sessionId, kind: "key", key: "Control+A" });
+    assert.equal(selectAll.status, 200);
+    const replacedText = await post("/v1/input", { sessionId, kind: "text", text: "replacement text" });
+    assert.equal(replacedText.status, 200);
+    const replacedBody = await replacedText.json();
+    assert.ok(replacedBody.snapshot.text.includes("replacement text"));
+    assert.equal(replacedBody.snapshot.text.includes("NEXUS browser input"), false);
+    const reverseTab = await post("/v1/input", { sessionId, kind: "key", key: "Shift+Tab" });
+    assert.equal(reverseTab.status, 200);
     const scrolled = await post("/v1/input", { sessionId, kind: "scroll", deltaX: 0, deltaY: 200 });
     assert.equal(scrolled.status, 200);
     const invalidKey = await post("/v1/input", { sessionId, kind: "key", key: "Control+L" });
