@@ -1,12 +1,9 @@
 import type { CheckpointAdapter, CheckpointManifest } from "./index.js";
 
-const SENSITIVE_VALUE_PATTERNS = [
-  /(["']?(?:password|passwd|secret|token|api[_-]?key|authorization)["']?\s*[:=]\s*["']?)[^"'\s,;}]+/gi,
-  /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi,
-];
 function redactCheckpointText(value: string): string {
-  return SENSITIVE_VALUE_PATTERNS.reduce((text, pattern, index) =>
-    text.replace(pattern, index === 0 ? "$1=[REDACTED]" : "Bearer [REDACTED]"), value);
+  return value
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]")
+    .replace(/(["']?(?:password|passwd|secret|token|api[_-]?key|authorization)["']?\s*[:=]\s*["']?)[^"'\s,;}]+/gi, "$1[REDACTED]");
 }
 
 export interface BrowserSessionSnapshot {
