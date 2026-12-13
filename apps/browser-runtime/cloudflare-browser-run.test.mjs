@@ -83,12 +83,25 @@ test("rejects missing credentials and invalid keep-alive values before network a
   for (const invalidEnv of [
     { ...env, CLOUDFLARE_ACCOUNT_ID: "" },
     { ...env, CLOUDFLARE_API_TOKEN: "" },
-    { ...env, BROWSER_RUNTIME_CLOUDFLARE_KEEP_ALIVE_MS: "600001" },
+    { ...env, BROWSER_RUNTIME_CLOUDFLARE_KEEP_ALIVE_MS: "1200001" },
     { ...env, BROWSER_RUNTIME_CLOUDFLARE_KEEP_ALIVE_MS: "not-a-number" },
   ]) {
     await assert.rejects(connectCloudflareBrowserRun({ chromium, env: invalidEnv, fetchImpl }));
   }
   assert.equal(calls, 0);
+});
+
+test("accepts the documented 20-minute keep-alive maximum", async () => {
+  const maxEnv = { ...env, BROWSER_RUNTIME_CLOUDFLARE_KEEP_ALIVE_MS: "1200000" };
+  const chromium = { connectOverCDP: async () => fakeBrowser() };
+  const fetchImpl = async (url, options) => {
+    assert.match(url, /keep_alive=1200000/);
+    return options.method === "POST"
+      ? response({ sessionId, webSocketDebuggerUrl: websocketUrl })
+      : response({ status: "closed" });
+  };
+  const connected = await connectCloudflareBrowserRun({ chromium, env: maxEnv, fetchImpl });
+  await connected.close();
 });
 
 test("rejects unexpected provider WebSocket origins and paths", async () => {
