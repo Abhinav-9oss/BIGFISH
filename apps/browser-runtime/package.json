@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test *.test.mjs"
+    "test": "node --test --test-timeout=120000 --test-force-exit *.test.mjs"
   },
   "dependencies": {
     "playwright": "1.56.1"
