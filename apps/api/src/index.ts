@@ -899,7 +899,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     } catch { return json({ error: "TASK_COMPLETION_FAILED" }, 503, corsOrigin); }
   }
 
-  const intelligenceRequestMatch = url.pathname.match(/^\\/v1\\/intelligence\\/requests\\/([^/]+)$/);
+  const intelligenceRequestMatch = url.pathname.match(/^\/v1\/intelligence\/requests\/([^/]+)$/);
   if (intelligenceRequestMatch && request.method === "GET") {
     let session;
     try { session = await requireSession(request, env); } catch {
@@ -949,7 +949,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       }
       messages.push({ role: String(message.role), content: message.content });
     }
-    const instructions = messages.map((message) => message.role.toUpperCase() + ": " + message.content).join("\\n\\n");
+    const instructions = messages.map((message) => message.role.toUpperCase() + ": " + message.content).join("\n\n");
     if (instructions.length > 12000) return json({ error: "INTELLIGENCE_INPUT_TOO_LARGE" }, 413, corsOrigin);
     const id = crypto.randomUUID();
     const taskType = ["chat","analysis","coding","agent"].includes(String(body.taskType))
