@@ -214,8 +214,9 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     try {
       const workspaceId = session.membership.workspace_id;
       const snapshot = await new D1AgentOsStatusRepository(env.DB).getWorkspaceStatus(workspaceId);
+      const localRuntimeToken = await secrets.getSecret("local_runtime_token");
       const runtimeConfigured = Boolean(
-        env.LOCAL_RUNTIME_URL?.trim() && env.LOCAL_RUNTIME_TOKEN?.trim() && env.LOCAL_MODEL_ID?.trim(),
+        env.LOCAL_RUNTIME_URL?.trim() && localRuntimeToken && env.LOCAL_MODEL_ID?.trim(),
       );
       return json({
         agentOs: { name: "BIGFISH AGENT OS", version: 1 },
@@ -975,13 +976,14 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (session.membership.role !== "owner" && session.membership.role !== "admin") {
       return json({ error: "FORBIDDEN" }, 403, corsOrigin);
     }
-    if (!env.BROWSER_RUNTIME_URL?.trim() || !env.BROWSER_RUNTIME_TOKEN?.trim()) {
+    const browserRuntimeToken = await secrets.getSecret("browser_runtime_token");
+    if (!env.BROWSER_RUNTIME_URL?.trim() || !browserRuntimeToken) {
       return json({ error: "BROWSER_RUNTIME_NOT_CONFIGURED" }, 503, corsOrigin);
     }
 
     let runtime: HttpBrowserRuntime;
     try {
-      runtime = new HttpBrowserRuntime(env.BROWSER_RUNTIME_URL, env.BROWSER_RUNTIME_TOKEN);
+      runtime = new HttpBrowserRuntime(env.BROWSER_RUNTIME_URL, browserRuntimeToken);
     } catch {
       return json({ error: "BROWSER_RUNTIME_CONFIGURATION_INVALID" }, 503, corsOrigin);
     }
@@ -1129,8 +1131,10 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
 export default {
   fetch: fetchHandler,
   async scheduled(controller: ScheduledController, env: Env) {
+    const secrets = getSecretProvider(env);
+    const localRuntimeToken = await secrets.getSecret("local_runtime_token");
     try {
-      const result = await runAgentWorker(env);
+      const result = await runAgentWorker({ ...env, LOCAL_RUNTIME_TOKEN: localRuntimeToken ?? undefined });
       console.log(JSON.stringify({
         event: "agent_worker.tick",
         cron: controller.cron,
@@ -1145,9 +1149,10 @@ export default {
     }
 
     // Do not claim events unless a private sink and its shared secret are configured.
-    if (!env.OUTBOX_SINK || !env.OUTBOX_DELIVERY_SECRET) return;
+    const outboxDeliverySecret = await secrets.getSecret("outbox_delivery_secret");
+    if (!env.OUTBOX_SINK || !outboxDeliverySecret) return;
     try {
-      const sink = new ServiceBindingOutboxSink(env.OUTBOX_SINK, env.OUTBOX_DELIVERY_SECRET);
+      const sink = new ServiceBindingOutboxSink(env.OUTBOX_SINK, outboxDeliverySecret);
       const result = await drainOutbox(
         new D1OutboxStore(env.DB), sink, "outbox-" + crypto.randomUUID(), 20,
       );
