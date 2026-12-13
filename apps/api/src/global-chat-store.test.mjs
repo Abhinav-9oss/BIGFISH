@@ -84,3 +84,15 @@ test("reports only another user's message and relies on unique constraints for d
   const missing = fakeD1({ runChanges: 0, firstRows: [null] });
   assert.equal(await new D1GlobalChatRepository(missing.db).reportMessage("missing", "u2", "spam"), "not_found");
 });
+
+test("rejects credential-like values from public chat before database writes", async () => {
+  const fake = fakeD1();
+  const repo = new D1GlobalChatRepository(fake.db);
+  await assert.rejects(repo.createMessage({
+    id: "m1", userId: "u1", displayName: "Member", body: "Authorization: Bearer abcdef123456",
+  }), /INVALID_GLOBAL_CHAT_MESSAGE/);
+  await assert.rejects(repo.createMessage({
+    id: "m2", userId: "u1", displayName: "Member", body: "api_key=supersecret",
+  }), /INVALID_GLOBAL_CHAT_MESSAGE/);
+  assert.equal(fake.calls.length, 0);
+});
