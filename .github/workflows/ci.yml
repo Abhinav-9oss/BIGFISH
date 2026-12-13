@@ -32,10 +32,12 @@ jobs:
         run: |
           # Cloudflare Pages branch aliases are limited to 28 characters.
           branch_slug="$(printf '%s' "$GITHUB_HEAD_REF" | tr '[:upper:]' '[:lower:]' | tr '/' '-' | cut -c1-28)"
+          # A DNS label cannot end in a hyphen; trimming after truncation keeps the alias valid.
+          branch_slug="${branch_slug%-}"
           preview="https://${branch_slug}.bigfish-web.pages.dev"
           echo "NEXUS_PREVIEW_URL=$preview" >> "$GITHUB_ENV"
           ready=0
-          for attempt in $(seq 1 60); do
+          for attempt in $(seq 1 120); do
             status=$(curl --silent --show-error --location --max-time 15 --dump-header /tmp/nexus-preview-headers.txt --output /tmp/nexus-preview-executor.html --write-out "%{http_code}" "$preview/nexus-executor.html" || true)
             page_status=$(curl --silent --show-error --location --max-time 15 --dump-header /tmp/nexus-preview-page-headers.txt --output /dev/null --write-out "%{http_code}" "$preview/nexus.html" || true)
             if [ "$status" = "200" ] \
@@ -47,7 +49,7 @@ jobs:
               ready=1
               break
             fi
-            echo "NEXUS preview not ready with the current page and isolated executor CSP (attempt $attempt/60)"
+            echo "NEXUS preview not ready with the current page and isolated executor CSP (attempt $attempt/120)"
             sleep 10
           done
           if [ "$ready" != "1" ]; then
