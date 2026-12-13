@@ -1,9 +1,9 @@
-import type { AgentRepository, ExecutableAgent } from "@bigfish/intelligence";
+import type { AgentRecord, AgentRepository } from "@bigfish/contracts";
 
 export class D1AgentRepository implements AgentRepository {
   constructor(private readonly db: D1Database) {}
 
-  async get(workspaceId: string, agentId: string): Promise<ExecutableAgent | null> {
+  async get(workspaceId: string, agentId: string): Promise<AgentRecord | null> {
     const row = await this.db.prepare(
       "SELECT id,workspace_id,name,description,role,status,configuration_json FROM agents WHERE id = ? AND workspace_id = ?",
     ).bind(agentId, workspaceId).first<{
