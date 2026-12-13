@@ -190,3 +190,20 @@ test("cleans up a created session when Cloudflare returns an unexpected endpoint
   assert.equal(calls.length, 2);
   assert.equal(calls[1].method, "DELETE");
 });
+
+test("retries provider session deletion after a transient cleanup failure", async () => {
+  const browser = fakeBrowser();
+  const chromium = { connectOverCDP: async () => browser };
+  let deleteCalls = 0;
+  const fetchImpl = async (_url, options) => {
+    if (options.method === "POST") return response({ sessionId, webSocketDebuggerUrl: websocketUrl });
+    deleteCalls += 1;
+    return deleteCalls === 1
+      ? response({ error: "temporary provider error" }, 503)
+      : response({ status: "closed" });
+  };
+  const connected = await connectCloudflareBrowserRun({ chromium, env, fetchImpl });
+  await assert.rejects(connected.close(), /request was rejected/);
+  await assert.doesNotReject(connected.close());
+  assert.equal(deleteCalls, 2);
+});
