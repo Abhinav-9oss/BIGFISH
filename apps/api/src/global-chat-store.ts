@@ -48,7 +48,8 @@ export class D1GlobalChatRepository implements GlobalChatRepository {
     body: string;
   }): Promise<CreateGlobalChatMessageResult> {
     if (!input.id || !input.userId || !input.displayName.trim() || input.displayName.length > 60 ||
-        !input.body.trim() || input.body.length > 1000) {
+        !input.body.trim() || input.body.length > 1000 ||
+        /\bBearer\s+[A-Za-z0-9._~+/-]{8,}|(["']?(?:password|passwd|secret|token|api[_-]?key|authorization)["']?\s*[:=]\s*["']?)[^"'\s,;}]+/i.test(input.body)) {
       throw new Error("INVALID_GLOBAL_CHAT_MESSAGE");
     }
 
