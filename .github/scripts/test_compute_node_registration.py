@@ -68,9 +68,13 @@ SET last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
     updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
 WHERE id=? AND workspace_id=? AND owner_id=? AND status='online'
 """
-paused_result = db.execute(heartbeat, ("paused-node-1234", "workspace-a", "owner-a"))
+db.execute(
+    "INSERT INTO compute_nodes (id,workspace_id,owner_id,node_type,status,capabilities_json) VALUES (?,?,?,?,?,?)",
+    ("heartbeat-paused-node-1234", "workspace-a", "owner-a", "browser", "paused", "{}"),
+)
+paused_result = db.execute(heartbeat, ("heartbeat-paused-node-1234", "workspace-a", "owner-a"))
 assert paused_result.rowcount == 0
-assert db.execute("SELECT status FROM compute_nodes WHERE id='paused-node-1234'").fetchone()[0] == "online"
+assert db.execute("SELECT status FROM compute_nodes WHERE id='heartbeat-paused-node-1234'").fetchone()[0] == "paused"
 
 db.execute(
     "INSERT INTO compute_nodes (id,workspace_id,owner_id,node_type,status,capabilities_json) VALUES (?,?,?,?,?,?)",
