@@ -3,6 +3,7 @@ import { handleOutboundWorkerRequest } from "./outbound-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
 import { BrowserRuntimeError, HttpBrowserRuntime } from "./browser-execution-client.js";
 import { D1WorkspaceRepository } from "./d1-workspace-repository.js";
+import { D1UsageLedger } from "./usage-ledger.js";
 import { D1MemoryRepository } from "./d1-memory-repository.js";
 import { D1ScheduleRepository } from "./schedule-store.js";
 import { D1AgentRepository } from "./agent-store.js";
@@ -643,23 +644,17 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     let session;
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
-    const [budget, totals] = await Promise.all([
-      env.DB.prepare("SELECT enabled,daily_limit_usd,per_request_limit_usd FROM usage_budgets WHERE workspace_id = ?")
-        .bind(session.membership.workspace_id).first<{ enabled: number; daily_limit_usd: number; per_request_limit_usd: number }>(),
-      env.DB.prepare(
-        "SELECT COALESCE((SELECT SUM(actual_cost_usd) FROM usage_records WHERE workspace_id = ? AND date(created_at) = date('now')),0) AS spent, COALESCE((SELECT SUM(reserved_usd) FROM usage_reservations WHERE workspace_id = ? AND status = 'reserved' AND date(created_at) = date('now')),0) AS reserved",
-      ).bind(session.membership.workspace_id, session.membership.workspace_id).first<{ spent: number; reserved: number }>(),
-    ]);
+    const usage = await new D1UsageLedger(env.DB).getBudgetSnapshot(session.membership.workspace_id);
     return json({
-      enabled: budget?.enabled === 1,
-      dailyLimitUsd: Number(budget?.daily_limit_usd ?? 0),
-      perRequestLimitUsd: Number(budget?.per_request_limit_usd ?? 0),
-      spendTodayUsd: Number(totals?.spent ?? 0),
-      reservedTodayUsd: Number(totals?.reserved ?? 0),
+      enabled: usage.enabled,
+      dailyLimitUsd: usage.dailyLimitUsd,
+      perRequestLimitUsd: usage.perRequestLimitUsd,
+      spendTodayUsd: usage.spendTodayUsd,
+      reservedTodayUsd: usage.reservedTodayUsd,
     }, 200, corsOrigin);
   }
 
-  if (request.method === "GET" && url.pathname === "/v1/memories") {
+    if (request.method === "GET" && url.pathname === "/v1/memories") {
     let session;
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
