@@ -1,169 +1,198 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
-import { D1AgentRepository } from "../.test-dist/agent-store.js";
+import type {
+  AgentDirectReport,
+  AgentListRecord,
+  AgentPolicy,
+  AgentPolicyUpdateResult,
+  AgentRecord,
+  AgentRepository,
+  CreateAgentInput,
+  CreatedAgent,
+} from "@bigfish/contracts";
 
-function createFakeD1({
-  agentRow = null,
-  agentRows = [],
-  reportRows = [],
-  runChanges = 1,
-  batchChanges = 1,
-} = {}) {
-  const prepared = [];
-  const batches = [];
-  const db = {
-    prepare(sql) {
-      const statement = {
-        sql,
-        values: [],
-        bind(...values) { this.values = values; return this; },
-        async first() {
-          if (sql.includes("SELECT id,workspace_id,name,description,role,status,configuration_json")) return agentRow;
-          if (sql.includes("SELECT configuration_json FROM agents")) return agentRow ? { configuration_json: agentRow.configuration_json } : null;
-          return null;
-        },
-        async all() {
-          return { results: sql.includes("SELECT id,name FROM agents") ? reportRows : agentRows };
-        },
-        async run() {
-          return { success: true, meta: { changes: runChanges } };
-        },
-      };
-      prepared.push(statement);
-      return statement;
-    },
-    async batch(statements) {
-      batches.push(statements);
-      return statements.map(() => ({ success: true, meta: { changes: batchChanges } }));
-    },
-  };
-  return { db, prepared, batches };
+interface AgentRow {
+  id: string;
+  name: string;
+  description: string;
+  role: string;
+  status: string;
+  created_at: string;
+  configuration_json: string;
 }
 
-test("rejects agent creation without an authenticated audit actor before writing", async () => {
-  const fake = createFakeD1();
-  await assert.rejects(() => new D1AgentRepository(fake.db).createForWorkspace({
-    id: "agent-1", workspaceId: "workspace-1", createdBy: "", name: "Research",
-    description: "", role: "research", managerAgentId: null,
-    allowDelegation: false, allowScheduling: false, maxConcurrency: 1,
-  }), /INVALID_AGENT/);
-  assert.equal(fake.batches.length, 0);
-  assert.equal(fake.prepared.length, 0);
-});
+function readConfiguration(value: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
 
-test("loads a workspace-scoped agent and safely normalizes configuration", async () => {
-  const fake = createFakeD1({ agentRow: {
-    id: "agent-1", workspace_id: "workspace-1", name: "Research",
-    description: "Research tasks", role: "research", status: "active",
-    configuration_json: JSON.stringify({ managerAgentId: "manager-1", allowDelegation: true }),
-  } });
-  const result = await new D1AgentRepository(fake.db).get("workspace-1", "agent-1");
-  assert.deepEqual(result, {
-    id: "agent-1", workspaceId: "workspace-1", name: "Research",
-    description: "Research tasks", role: "research", status: "active",
-    managerAgentId: "manager-1", allowDelegation: true,
-  });
-  assert.deepEqual(fake.prepared[0].values, ["agent-1", "workspace-1"]);
-});
+function normalizedConcurrency(value: unknown): number {
+  return Number.isInteger(value) ? Math.min(5, Math.max(1, Number(value))) : 1;
+}
 
-test("lists agents within a workspace and normalizes provider configuration", async () => {
-  const fake = createFakeD1({ agentRows: [{
-    id: "agent-1", name: "Research", description: "Research tasks",
-    role: "research", status: "active", created_at: "2026-12-01T10:00:00Z",
-    configuration_json: JSON.stringify({
-      managerAgentId: "manager-1", allowDelegation: true,
-      allowScheduling: true, maxConcurrency: 99,
-    }),
-  }] });
-  const result = await new D1AgentRepository(fake.db).listForWorkspace("workspace-1");
-  assert.deepEqual(result, [{
-    id: "agent-1", name: "Research", description: "Research tasks",
-    role: "research", status: "active", createdAt: "2026-12-01T10:00:00Z",
-    managerAgentId: "manager-1", allowDelegation: true,
-    allowScheduling: true, maxConcurrency: 5,
-  }]);
-  assert.deepEqual(fake.prepared[0].values, ["workspace-1"]);
-  assert.match(fake.prepared[0].sql, /WHERE workspace_id = \?/);
-});
+export class D1AgentRepository implements AgentRepository {
+  constructor(private readonly db: D1Database) {}
 
-test("creates an agent only when its optional manager belongs to the workspace", async () => {
-  const fake = createFakeD1();
-  const result = await new D1AgentRepository(fake.db).createForWorkspace({
-    id: "agent-1", workspaceId: "workspace-1", createdBy: "owner-1", name: "Research",
-    description: "Research tasks", role: "research", managerAgentId: "manager-1",
-    allowDelegation: true, allowScheduling: false, maxConcurrency: 2,
-  });
-  assert.deepEqual(result, {
-    id: "agent-1", name: "Research", description: "Research tasks",
-    role: "research", managerAgentId: "manager-1", allowDelegation: true,
-    allowScheduling: false, maxConcurrency: 2, status: "draft",
-  });
-  assert.equal(fake.batches.length, 1);
-  assert.match(fake.batches[0][0].sql, /EXISTS/);
-  assert.deepEqual(fake.batches[0][0].values.slice(-3), ["manager-1", "manager-1", "workspace-1"]);
-  assert.match(fake.batches[0][1].sql, /changes\(\) = 1/);
-  assert.equal(fake.batches[0][1].values[3], "agent.created");
-  assert.deepEqual(fake.batches[0][1].values.slice(1), [
-    "workspace-1", "owner-1", "agent.created", "agent", "agent-1", "agent-1", "workspace-1",
-  ]);
-});
+  async get(workspaceId: string, agentId: string): Promise<AgentRecord | null> {
+    const row = await this.db.prepare(
+      "SELECT id,workspace_id,name,description,role,status,configuration_json FROM agents WHERE id = ? AND workspace_id = ?",
+    ).bind(agentId, workspaceId).first<{
+      id: string;
+      workspace_id: string;
+      name: string;
+      description: string;
+      role: string;
+      status: string;
+      configuration_json: string;
+    }>();
+    if (!row) return null;
+    if (row.status !== "draft" && row.status !== "active" && row.status !== "paused") return null;
+    const config = readConfiguration(row.configuration_json) ?? {};
+    return {
+      id: row.id,
+      workspaceId: row.workspace_id,
+      name: row.name,
+      description: row.description,
+      role: row.role,
+      status: row.status,
+      managerAgentId: typeof config.managerAgentId === "string" ? config.managerAgentId : null,
+      allowDelegation: config.allowDelegation === true,
+    };
+  }
 
-test("returns null when the manager is outside the workspace", async () => {
-  const fake = createFakeD1({ batchChanges: 0 });
-  const result = await new D1AgentRepository(fake.db).createForWorkspace({
-    id: "agent-1", workspaceId: "workspace-1", createdBy: "owner-1", name: "Research",
-    description: "", role: "research", managerAgentId: "foreign-manager",
-    allowDelegation: false, allowScheduling: false, maxConcurrency: 1,
-  });
-  assert.equal(result, null);
-});
+  async listDirectReports(workspaceId: string, managerAgentId: string): Promise<AgentDirectReport[]> {
+    const rows = await this.db.prepare(
+      "SELECT id,name FROM agents WHERE workspace_id=? AND status='active' AND json_extract(configuration_json,'$.managerAgentId')=? ORDER BY created_at ASC LIMIT 20",
+    ).bind(workspaceId, managerAgentId).all<AgentDirectReport>();
+    return rows.results ?? [];
+  }
 
-test("updates policy while preserving other configuration and recording an audit event", async () => {
-  const original = JSON.stringify({ managerAgentId: "manager-1", customFlag: true });
-  const fake = createFakeD1({ agentRow: { configuration_json: original } });
-  const result = await new D1AgentRepository(fake.db).updatePolicy(
-    "workspace-1", "agent-1", "owner-1",
-    { allowDelegation: true, allowScheduling: false, maxConcurrency: 3 },
-  );
-  assert.equal(result, "updated");
-  assert.equal(fake.batches.length, 1);
-  const updated = JSON.parse(fake.batches[0][0].values[0]);
-  assert.deepEqual(updated, {
-    managerAgentId: "manager-1", customFlag: true,
-    allowDelegation: true, allowScheduling: false, maxConcurrency: 3,
-  });
-  assert.equal(fake.batches[0][0].values[1], "agent-1");
-  assert.equal(fake.batches[0][0].values[2], "workspace-1");
-  assert.equal(fake.batches[0][0].values[3], original);
-  assert.match(fake.batches[0][1].sql, /changes\(\) = 1/);
-  assert.equal(fake.batches[0][1].values[2], "owner-1");
-  assert.equal(fake.batches[0][1].values[3], "agent.policy_updated");
-});
+  async listForWorkspace(workspaceId: string): Promise<AgentListRecord[]> {
+    const rows = await this.db.prepare(
+      "SELECT id,name,description,role,status,created_at,configuration_json FROM agents " +
+      "WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100",
+    ).bind(workspaceId).all<AgentRow>();
 
-test("rejects malformed agent configuration without writing", async () => {
-  const fake = createFakeD1({ agentRow: { configuration_json: "{" } });
-  const result = await new D1AgentRepository(fake.db).updatePolicy(
-    "workspace-1", "agent-1", "owner-1",
-    { allowDelegation: true, allowScheduling: true, maxConcurrency: 1 },
-  );
-  assert.equal(result, "invalid_configuration");
-  assert.equal(fake.batches.length, 0);
-});
+    return (rows.results ?? []).flatMap((row) => {
+      if (row.status !== "draft" && row.status !== "active" && row.status !== "paused") return [];
+      const config = readConfiguration(row.configuration_json) ?? {};
+      return [{
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        role: row.role,
+        status: row.status,
+        createdAt: row.created_at,
+        managerAgentId: typeof config.managerAgentId === "string" ? config.managerAgentId : null,
+        allowDelegation: config.allowDelegation === true,
+        allowScheduling: config.allowScheduling === true,
+        maxConcurrency: normalizedConcurrency(config.maxConcurrency),
+      }];
+    });
+  }
 
-test("sets status and audits only a successful workspace-scoped transition", async () => {
-  const fake = createFakeD1();
-  assert.equal(await new D1AgentRepository(fake.db).setStatus(
-    "workspace-1", "agent-1", "owner-1", "active",
-  ), true);
-  assert.deepEqual(fake.batches[0][0].values, ["active", "agent-1", "workspace-1"]);
-  assert.match(fake.batches[0][1].sql, /changes\(\) = 1/);
-  assert.equal(fake.batches[0][1].values[2], "owner-1");
-  assert.equal(fake.batches[0][1].values[3], "agent.activated");
-});
+  async createForWorkspace(input: CreateAgentInput): Promise<CreatedAgent | null> {
+    if (!input.id || !input.workspaceId || !input.createdBy || !input.name.trim() || input.name.length > 60 ||
+        input.description.length > 500 || !/^[a-z0-9_-]{2,30}$/i.test(input.role) ||
+        !Number.isInteger(input.maxConcurrency) || input.maxConcurrency < 1 || input.maxConcurrency > 5) {
+      throw new Error("INVALID_AGENT");
+    }
+    const configuration = JSON.stringify({
+      managerAgentId: input.managerAgentId,
+      allowDelegation: input.allowDelegation,
+      allowScheduling: input.allowScheduling,
+      maxConcurrency: input.maxConcurrency,
+    });
+    // Keep agent creation and its audit evidence in one provider transaction.
+    // The audit row is conditional on the successful workspace-scoped insert.
+    const results = await this.db.batch([
+      this.db.prepare(
+        "INSERT INTO agents (id,workspace_id,name,description,role,configuration_json,status) " +
+        "SELECT ?,?,?,?,?,?,'draft' WHERE ? IS NULL OR EXISTS " +
+        "(SELECT 1 FROM agents WHERE id = ? AND workspace_id = ?)",
+      ).bind(
+        input.id, input.workspaceId, input.name, input.description, input.role, configuration,
+        input.managerAgentId, input.managerAgentId, input.workspaceId,
+      ),
+      this.db.prepare(
+        "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) " +
+        "SELECT ?,?,?,?,?,? WHERE changes() = 1 AND EXISTS (SELECT 1 FROM agents WHERE id = ? AND workspace_id = ?)",
+      ).bind(
+        crypto.randomUUID(), input.workspaceId, input.createdBy,
+        "agent.created", "agent", input.id, input.id, input.workspaceId,
+      ),
+    ]);
+    if (results[0]?.meta.changes !== 1) return null;
+    if (results[1]?.meta.changes !== 1) throw new Error("AGENT_CREATE_AUDIT_FAILED");
 
-test("does not audit status changes for missing agents", async () => {
-  const fake = createFakeD1({ batchChanges: 0 });
-  assert.equal(await new D1AgentRepository(fake.db).setStatus(
-    "workspace-1", "missing-agent", "owner-1", "paused",
-  ), false);
-});
+    return {
+      id: input.id,
+      name: input.name,
+      description: input.description,
+      role: input.role,
+      managerAgentId: input.managerAgentId,
+      allowDelegation: input.allowDelegation,
+      allowScheduling: input.allowScheduling,
+      maxConcurrency: input.maxConcurrency,
+      status: "draft",
+    };
+  }
+
+  async updatePolicy(
+    workspaceId: string,
+    agentId: string,
+    actorId: string,
+    policy: AgentPolicy,
+  ): Promise<AgentPolicyUpdateResult> {
+    const row = await this.db.prepare(
+      "SELECT configuration_json FROM agents WHERE id = ? AND workspace_id = ?",
+    ).bind(agentId, workspaceId).first<{ configuration_json: string }>();
+    if (!row) return "not_found";
+    const config = readConfiguration(row.configuration_json);
+    if (!config) return "invalid_configuration";
+
+    const updatedConfig = {
+      ...config,
+      allowDelegation: policy.allowDelegation,
+      allowScheduling: policy.allowScheduling,
+      maxConcurrency: policy.maxConcurrency,
+    };
+    const updatedJson = JSON.stringify(updatedConfig);
+    const results = await this.db.batch([
+      this.db.prepare(
+        "UPDATE agents SET configuration_json=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
+        "WHERE id=? AND workspace_id=? AND configuration_json=?",
+      ).bind(updatedJson, agentId, workspaceId, row.configuration_json),
+      this.db.prepare(
+        "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id,metadata_json) " +
+        "SELECT ?,?,?,?,?,?,? WHERE changes() = 1 AND EXISTS (SELECT 1 FROM agents WHERE id=? AND workspace_id=? AND configuration_json=?)",
+      ).bind(
+        crypto.randomUUID(), workspaceId, actorId, "agent.policy_updated", "agent", agentId, updatedJson,
+        agentId, workspaceId, updatedJson,
+      ),
+    ]);
+    return results[0]?.meta.changes === 1 ? "updated" : "conflict";
+  }
+
+  async setStatus(
+    workspaceId: string,
+    agentId: string,
+    actorId: string,
+    status: "active" | "paused",
+  ): Promise<boolean> {
+    const action = status === "active" ? "agent.activated" : "agent.paused";
+    const results = await this.db.batch([
+      this.db.prepare(
+        "UPDATE agents SET status = ? WHERE id = ? AND workspace_id = ?",
+      ).bind(status, agentId, workspaceId),
+      this.db.prepare(
+        "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) " +
+        "SELECT ?,?,?,?,?,? WHERE changes() = 1 AND EXISTS (SELECT 1 FROM agents WHERE id = ? AND workspace_id = ? AND status = ?)",
+      ).bind(crypto.randomUUID(), workspaceId, actorId, action, "agent", agentId, agentId, workspaceId, status),
+    ]);
+    return results[0]?.meta.changes === 1;
+  }
+}
