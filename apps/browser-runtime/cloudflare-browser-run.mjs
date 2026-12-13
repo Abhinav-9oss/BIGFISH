@@ -2,7 +2,7 @@
  * Cloudflare Browser Run session provisioning adapter.
  *
  * API contract is based on Cloudflare's documented CDP session-management API:
- * POST /accounts/{account}/browser-rendering/devtools/browser?keep_alive=...
+ * POST /accounts/{account}/browser-run/devtools/browser?keep_alive=...
  * DELETE /accounts/{account}/browser-rendering/devtools/browser/{sessionId}
  *
  * Provider credentials are read only from the runtime environment and are
@@ -12,7 +12,7 @@ const API_ORIGIN = "https://api.cloudflare.com";
 const API_PREFIX = "/client/v4/accounts";
 const DEFAULT_KEEP_ALIVE_MS = 600_000;
 const MIN_KEEP_ALIVE_MS = 60_000;
-const MAX_KEEP_ALIVE_MS = 600_000;
+const MAX_KEEP_ALIVE_MS = 1_200_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 
 function readConfiguration(env) {
