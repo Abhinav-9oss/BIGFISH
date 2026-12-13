@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
-import { AppWindow, Code2, FilePlus2, FileText, Folder, FolderPlus, Globe2, HardDrive, LayoutGrid, Maximize2, Minus, Monitor, Play, Save, Settings2, Square, Trash2, Upload, Download, X } from "lucide-react";
+import { AppWindow, BookOpen, Code2, FilePlus2, FileText, Folder, FolderPlus, Globe2, HardDrive, LayoutGrid, Maximize2, Minus, Monitor, Play, Save, Settings2, Square, Trash2, Upload, Download, X } from "lucide-react";
 import { deleteFile, loadSettings, moveFile, putFile, putFiles, replaceFiles, saveSettings, seedWorkspace, validateBackup, type NexusFile, type NexusSettings } from "./nexus-local-store";
 import NexusBrowserApp from "./NexusBrowserApp";
+import NexusGuideApp from "./NexusGuideApp";
 
-type AppId = "files" | "code" | "settings" | "system" | "browser";
+type AppId = "files" | "code" | "settings" | "system" | "browser" | "guide";
 type WindowState = { id: AppId; minimized: boolean; maximized: boolean; z: number };
 const APP_INFO: Record<AppId, { title: string; icon: typeof Folder; description: string }> = {
   files: { title: "File Manager", icon: Folder, description: "Manage files stored on this device" },
@@ -11,8 +12,9 @@ const APP_INFO: Record<AppId, { title: string; icon: typeof Folder; description:
   settings: { title: "Settings", icon: Settings2, description: "Personalize and back up NEXUS" },
   system: { title: "System", icon: Monitor, description: "Local runtime and storage information" },
   browser: { title: "NEXUS Browser", icon: Globe2, description: "Open websites locally inside your NEXUS PC" },
+  guide: { title: "NEXUS Knowledge", icon: BookOpen, description: "Offline guides and practical help" },
 };
-const DEFAULT_SETTINGS: NexusSettings = { id: "desktop", wallpaper: "aurora", windows: [], installedApps: ["files", "code", "settings", "system", "browser"] };
+const DEFAULT_SETTINGS: NexusSettings = { id: "desktop", wallpaper: "aurora", windows: [], installedApps: ["files", "code", "settings", "system", "browser", "guide"] };
 const validPath = (path: string) => path.length > 0 && path.length <= 240 && !path.startsWith("/") && !path.includes("..") && path.split("/").length <= 8 && path.split("/").every(part => /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(part));
 const bytes = (value: string) => new TextEncoder().encode(value).byteLength;
 const MAX_BACKUP_BYTES = 32_000_000;
@@ -277,6 +279,7 @@ export default function NexusPCApp() {
             {item.id === "code" && <div className="nx-code"><div className="nx-code-toolbar"><select aria-label="Choose source file" value={selectedPath} onChange={event => { const file = files.find(f => f.path === event.target.value); if (file) { setSelectedPath(file.path); setSource(draftsRef.current[file.path] ?? file.content); } }}><option value="" disabled>Select a file</option>{files.map(file => <option key={file.path} value={file.path}>{file.path}</option>)}</select><button onClick={() => void saveEditor()}><Save size={14}/> Save</button><button onClick={runCode} disabled={running}><Play size={14}/> Run</button><button onClick={stopExecution} disabled={!running}><Square size={13}/> Stop</button></div>{error && <p className="nx-error">{error}</p>}<textarea aria-label="Code editor" spellCheck={false} value={source} onChange={event => { const value = event.target.value; setSource(value); if (selectedPath) draftsRef.current[selectedPath] = value; }}/><div className="nx-output-head">OUTPUT <span>{running ? "RUNNING" : "OPAQUE SANDBOX"}</span></div><pre className="nx-output">{output.join("\n")}</pre><p className="nx-hint">JavaScript only · opaque-origin sandbox · 3-second limit · no workspace storage or network access. This is not a Linux terminal.</p></div>}
             {item.id === "settings" && <div className="nx-settings"><h2>Desktop settings</h2><p>Personalize your local NEXUS desktop.</p><label>Wallpaper</label><div className="nx-wallpapers">{(["aurora","violet","ocean","sunset"] as const).map(wallpaper => <button key={wallpaper} className={"nx-wallpaper-choice nx-wallpaper-" + wallpaper + (settings.wallpaper === wallpaper ? " selected" : "")} onClick={() => setSettings(current => ({ ...current, wallpaper }))}>{wallpaper}</button>)}</div><h3>Workspace backup</h3><p>Export your files as JSON or restore a previously exported NEXUS backup.</p><div className="nx-backup-actions"><button onClick={exportBackup}><Download size={15}/> Export backup</button><button onClick={() => importInputRef.current?.click()}><Upload size={15}/> Import backup</button><input ref={importInputRef} hidden type="file" accept="application/json,.json" onChange={importBackup}/></div>{error && <p className="nx-error">{error}</p>}</div>}
             {item.id === "browser" && <NexusBrowserApp />}
+            {item.id === "guide" && <NexusGuideApp />}
             {item.id === "system" && <div className="nx-system"><div className="nx-system-icon"><HardDrive size={28}/></div><h2>NEXUS PC</h2><p>Independent local browser desktop</p><dl><div><dt>Authentication</dt><dd>Not required</dd></div><div><dt>Cloud dependency</dt><dd>None</dd></div><div><dt>File storage</dt><dd>IndexedDB · local browser</dd></div><div><dt>Code runtime</dt><dd>Opaque-origin sandboxed frame</dd></div><div><dt>Workspace files</dt><dd>{files.length}</dd></div><div><dt>Stored content</dt><dd>{used.toLocaleString()} bytes</dd></div><div><dt>Browser</dt><dd>{navigator.userAgent.includes("Chrome") ? "Chromium-based" : "Web browser"}</dd></div></dl><p className="nx-hint">NEXUS runs inside the browser sandbox. It does not provide a native operating system, Linux VM, or unrestricted terminal.</p></div>}
           </div>
         </section>;
