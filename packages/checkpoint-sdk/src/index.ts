@@ -220,3 +220,5 @@ export class WorkflowRecoveryEngine {
       idempotencyKey:"wf:"+await sha256Hex(snapshot.workflowId+"|"+snapshot.workflowVersion+"|"+stepId+"|workflow"),payload,compatibility});
   }
 }
+
+export * from "./adapters.js";
