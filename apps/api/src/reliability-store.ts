@@ -34,7 +34,7 @@ export class D1IdempotencyStore implements IdempotencyStore {
 
   async begin(input: BeginIdempotencyInput): Promise<BeginIdempotencyResult> {
     const expiry = Date.parse(input.expiresAt);
-    if (!input.id || !input.workspaceId || !input.key || input.key.length > 255 ||
+    if (!input.id || !input.workspaceId || !input.key.trim() || input.key.length > 255 ||
         !/^[a-f0-9]{64}$/i.test(input.requestHash) ||
         !Number.isFinite(expiry) || expiry <= Date.now()) {
       throw new Error("INVALID_IDEMPOTENCY_REQUEST");
@@ -45,7 +45,7 @@ export class D1IdempotencyStore implements IdempotencyStore {
       ).bind(input.workspaceId, input.key),
       this.db.prepare(
         "INSERT OR IGNORE INTO idempotency_records (id,workspace_id,idempotency_key,request_hash,status,expires_at) VALUES (?,?,?,?,'pending',?)",
-      ).bind(input.id, input.workspaceId, input.key, input.requestHash.toLowerCase(), input.expiresAt),
+      ).bind(input.id, input.workspaceId, input.key, input.requestHash.toLowerCase(), new Date(expiry).toISOString()),
     ]);
     if (results[1]?.meta.changes === 1) return { status: "started" };
 

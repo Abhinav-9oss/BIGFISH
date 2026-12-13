@@ -48,6 +48,10 @@ test("rejects malformed or already-expired idempotency requests before writes", 
     requestHash: "bad", expiresAt: "2099-01-01T00:00:00.000Z",
   }), /INVALID_IDEMPOTENCY_REQUEST/);
   await assert.rejects(new D1IdempotencyStore(fake.db).begin({
+    id: "idem-1", workspaceId: "workspace-1", key: "   ",
+    requestHash: hash, expiresAt: "2099-01-01T00:00:00.000Z",
+  }), /INVALID_IDEMPOTENCY_REQUEST/);
+  await assert.rejects(new D1IdempotencyStore(fake.db).begin({
     id: "idem-1", workspaceId: "workspace-1", key: "request-1",
     requestHash: hash, expiresAt: "2000-01-01T00:00:00.000Z",
   }), /INVALID_IDEMPOTENCY_REQUEST/);
