@@ -53,7 +53,7 @@ test("checkpoint insert enforces retention inside the atomic SQL statement", asy
   const insert = fake.prepared.find((statement) => statement.sql.startsWith("INSERT INTO universal_checkpoints"));
   assert.ok(insert);
   assert.match(insert.sql, /SELECT COUNT\(\*\) FROM universal_checkpoints WHERE environment_id=\?\) < \?/);
-  assert.deepEqual(insert.values.slice(-4), ["env-1", 499, "env-1", 500]);
+  assert.deepEqual(insert.values.slice(-4), ["11111111-1111-4111-8111-111111111111", 499, "11111111-1111-4111-8111-111111111111", 500]);
 });
 
 test("idempotency keys cannot replay the same payload under different checkpoint metadata", async () => {
