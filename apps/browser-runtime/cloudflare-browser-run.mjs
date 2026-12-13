@@ -75,6 +75,7 @@ async function providerRequest(fetchImpl, url, options) {
     // Do not surface response bodies: provider errors can contain account or session details.
     throw Object.assign(new Error("Cloudflare Browser Run request was rejected."), {
       status: response.status === 429 ? 503 : 502,
+      providerStatus: response.status,
     });
   }
   return response;
@@ -147,7 +148,7 @@ export async function connectCloudflareBrowserRun({
           headers,
         });
       } catch (error) {
-        if (error?.status !== 404) throw error;
+        if (error?.providerStatus !== 404) throw error;
       }
     },
   };
