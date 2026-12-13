@@ -28,7 +28,7 @@ export class D1MemoryRepository implements UserMemoryRepository {
   async listForUser(workspaceId: string, userId: string): Promise<UserMemoryRecord[]> {
     const rows = await this.db.prepare(
       "SELECT id,memory_type,content,metadata_json,source,training_consent,created_at,expires_at " +
-      "FROM memories WHERE workspace_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 100",
+      "FROM memories WHERE workspace_id = ? AND user_id = ? AND scope = 'user' ORDER BY created_at DESC LIMIT 100",
     ).bind(workspaceId, userId).all<MemoryRow>();
 
     return (rows.results ?? []).map((row) => ({
