@@ -53,6 +53,17 @@ export async function registerBrowserComputeNode(apiBase: string, token: string)
   return nodeId;
 }
 
+export class ComputeNodeActionError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(message);
+    this.name = "ComputeNodeActionError";
+  }
+}
+
 export async function sendComputeNodeAction(
   apiBase: string,
   token: string,
@@ -66,6 +77,7 @@ export async function sendComputeNodeAction(
   });
   if (!response.ok) {
     const result = await response.json().catch(() => ({})) as { error?: string };
-    throw new Error(result.error || "Compute node update failed.");
+    const code = result.error || "COMPUTE_NODE_UPDATE_FAILED";
+    throw new ComputeNodeActionError(code, response.status, code);
   }
 }
