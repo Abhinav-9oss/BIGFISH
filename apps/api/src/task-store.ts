@@ -1,9 +1,96 @@
-import type { ClaimedTask, TaskRepository } from "@bigfish/contracts";
+import type { ClaimedTask, CreateTaskInput, CreatedTask, TaskEventRecord, TaskListRecord, TaskRepository } from "@bigfish/contracts";
 
 export type { ClaimedTask } from "@bigfish/contracts";
 
 export class D1TaskStore implements TaskRepository {
   constructor(private readonly db: D1Database) {}
+
+  async listForWorkspace(workspaceId: string): Promise<TaskListRecord[]> {
+    const rows = await this.db.prepare(
+      "SELECT id,agent_id,title,status,priority,attempt_count,max_attempts,last_error,parent_task_id,delegated_by_agent_id,delegation_depth,schedule_id,created_at,updated_at " +
+      "FROM tasks WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100",
+    ).bind(workspaceId).all<{
+      id: string; agent_id: string | null; title: string; status: string; priority: number;
+      attempt_count: number; max_attempts: number; last_error: string | null;
+      parent_task_id: string | null; delegated_by_agent_id: string | null; delegation_depth: number;
+      schedule_id: string | null; created_at: string; updated_at: string;
+    }>();
+
+    return (rows.results ?? []).map((row) => ({
+      id: row.id,
+      agentId: row.agent_id,
+      title: row.title,
+      status: row.status,
+      priority: row.priority,
+      attemptCount: row.attempt_count,
+      maxAttempts: row.max_attempts,
+      lastError: row.last_error,
+      parentTaskId: row.parent_task_id,
+      delegatedByAgentId: row.delegated_by_agent_id,
+      delegationDepth: row.delegation_depth,
+      scheduleId: row.schedule_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  async createForWorkspace(input: CreateTaskInput): Promise<CreatedTask | null> {
+    if (!input.id || !input.workspaceId || !input.actorId ||
+        !input.title.trim() || input.title.length > 160 ||
+        input.inputJson.length > 12000 ||
+        !Number.isInteger(input.priority) || input.priority < 1 || input.priority > 5) {
+      throw new Error("INVALID_TASK");
+    }
+
+    const results = await this.db.batch([
+      this.db.prepare(
+        "INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority) " +
+        "SELECT ?,?,?,?,?,? WHERE ? IS NULL OR EXISTS (SELECT 1 FROM agents WHERE id = ? AND workspace_id = ?)",
+      ).bind(
+        input.id, input.workspaceId, input.agentId, input.title, input.inputJson, input.priority,
+        input.agentId, input.agentId, input.workspaceId,
+      ),
+      this.db.prepare(
+        "INSERT INTO task_events (id,workspace_id,task_id,actor_id,event_type,payload_json) " +
+        "SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM tasks WHERE id = ? AND workspace_id = ?)",
+      ).bind(
+        crypto.randomUUID(), input.workspaceId, input.id, input.actorId,
+        "task.created", JSON.stringify({ priority: input.priority, agentId: input.agentId }),
+        input.id, input.workspaceId,
+      ),
+    ]);
+    if (results[0]?.meta.changes !== 1) return null;
+
+    return {
+      id: input.id,
+      title: input.title,
+      agentId: input.agentId,
+      status: "queued",
+      priority: input.priority,
+      attemptCount: 0,
+      maxAttempts: 3,
+    };
+  }
+
+  async listEventsForTask(workspaceId: string, taskId: string): Promise<TaskEventRecord[] | null> {
+    const task = await this.db.prepare(
+      "SELECT id FROM tasks WHERE id = ? AND workspace_id = ?",
+    ).bind(taskId, workspaceId).first<{ id: string }>();
+    if (!task) return null;
+
+    const events = await this.db.prepare(
+      "SELECT id,event_type,payload_json,created_at FROM task_events " +
+      "WHERE workspace_id = ? AND task_id = ? ORDER BY created_at ASC LIMIT 200",
+    ).bind(workspaceId, taskId).all<{
+      id: string; event_type: string; payload_json: string; created_at: string;
+    }>();
+    return (events.results ?? []).map((event) => ({
+      id: event.id,
+      eventType: event.event_type,
+      payloadJson: event.payload_json,
+      createdAt: event.created_at,
+    }));
+  }
 
   async claimNext(workspaceId: string, workerId: string, leaseSeconds = 90): Promise<ClaimedTask | null> {
     if (!workerId || workerId.length > 100 || !Number.isInteger(leaseSeconds) || leaseSeconds < 15 || leaseSeconds > 300) {
