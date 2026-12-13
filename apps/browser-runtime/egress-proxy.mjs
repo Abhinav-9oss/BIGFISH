@@ -205,12 +205,19 @@ export async function createPinnedEgressProxy({
 
   server.on("connect", async (request, clientSocket, head) => {
     let upstream;
+    let clientClosed = clientSocket.destroyed;
+    // Track closure from the moment the CONNECT request arrives. The socket's
+    // destroyed flag alone can lag a peer disconnect while DNS is pending.
+    clientSocket.once("close", () => {
+      clientClosed = true;
+      upstream?.destroy();
+    });
     try {
       const target = parseConnectTarget(request.url || "");
       const pinned = await resolvePinnedAddress(target.host, { resolver, allowLoopbackForTests });
       // DNS can outlive the requesting socket or proxy. Never open a late
       // upstream connection after either side has begun closing.
-      if (closing || clientSocket.destroyed) return;
+      if (closing || clientClosed || clientSocket.destroyed) return;
       upstream = connect({
         host: pinned.address,
         family: pinned.family,
@@ -235,7 +242,6 @@ export async function createPinnedEgressProxy({
           else clientSocket.destroy();
         }
       });
-      clientSocket.once("close", () => upstream.destroy());
     } catch (error) {
       upstream?.destroy();
       if (!clientSocket.destroyed) {
