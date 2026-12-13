@@ -3,7 +3,7 @@
  *
  * API contract is based on Cloudflare's documented CDP session-management API:
  * POST /accounts/{account}/browser-run/devtools/browser?keep_alive=...
- * DELETE /accounts/{account}/browser-rendering/devtools/browser/{sessionId}
+ * DELETE /accounts/{account}/browser-run/devtools/browser/{sessionId}
  *
  * Provider credentials are read only from the runtime environment and are
  * never included in errors, logs, returned objects, or source-controlled files.
@@ -11,7 +11,7 @@
 const API_ORIGIN = "https://api.cloudflare.com";
 const API_PREFIX = "/client/v4/accounts";
 const DEFAULT_KEEP_ALIVE_MS = 600_000;
-const MIN_KEEP_ALIVE_MS = 60_000;
+const MIN_KEEP_ALIVE_MS = 10_000;
 const MAX_KEEP_ALIVE_MS = 1_200_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 
@@ -30,13 +30,13 @@ function readConfiguration(env) {
     throw new Error("CLOUDFLARE_API_TOKEN is required and must be a valid secret.");
   }
   if (!Number.isInteger(keepAliveMs) || keepAliveMs < MIN_KEEP_ALIVE_MS || keepAliveMs > MAX_KEEP_ALIVE_MS) {
-    throw new Error("BROWSER_RUNTIME_CLOUDFLARE_KEEP_ALIVE_MS must be between 60000 and 600000.");
+    throw new Error("BROWSER_RUNTIME_CLOUDFLARE_KEEP_ALIVE_MS must be between 10000 and 1200000.");
   }
   return { accountId, apiToken, keepAliveMs };
 }
 
 function sessionPath(accountId, sessionId) {
-  return `${API_PREFIX}/${accountId}/browser-rendering/devtools/browser/${sessionId}`;
+  return `${API_PREFIX}/${accountId}/browser-run/devtools/browser/${sessionId}`;
 }
 
 function validateSessionResponse(payload, accountId) {
@@ -94,7 +94,7 @@ export async function connectCloudflareBrowserRun({
   }
 
   const { accountId, apiToken, keepAliveMs } = readConfiguration(env);
-  const basePath = `${API_PREFIX}/${accountId}/browser-rendering/devtools/browser`;
+  const basePath = `${API_PREFIX}/${accountId}/browser-run/devtools/browser`;
   const createUrl = `${API_ORIGIN}${basePath}?keep_alive=${keepAliveMs}`;
   const headers = {
     Authorization: `Bearer ${apiToken}`,
