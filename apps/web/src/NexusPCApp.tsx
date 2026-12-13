@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
-import { Globe2 } from "lucide-react";
+import { AppWindow, Code2, FilePlus2, FileText, Folder, FolderPlus, Globe2, HardDrive, LayoutGrid, Maximize2, Minus, Monitor, Play, Save, Settings2, Square, Trash2, Upload, Download, X } from "lucide-react";
+import { deleteFile, loadSettings, moveFile, putFile, putFiles, replaceFiles, saveSettings, seedWorkspace, validateBackup, type NexusFile, type NexusSettings } from "./nexus-local-store";
 import NexusBrowserApp from "./NexusBrowserApp";
 
 const NEXUS_API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || "http://127.0.0.1:8787").replace(/\/$/, "");
 const NEXUS_AUTHCORE_URL = "https://authcore.qurix-ai.workers.dev/";
-import { AppWindow, Code2, FilePlus2, FileText, Folder, FolderPlus, HardDrive, LayoutGrid, Maximize2, Minus, Monitor, Play, Save, Settings2, Square, Trash2, Upload, Download, X } from "lucide-react";
-import { deleteFile, loadSettings, moveFile, putFile, putFiles, replaceFiles, saveSettings, seedWorkspace, validateBackup, type NexusFile, type NexusSettings } from "./nexus-local-store";
 
 type AppId = "files" | "code" | "settings" | "system" | "browser";
 type WindowState = { id: AppId; minimized: boolean; maximized: boolean; z: number };
@@ -16,7 +15,7 @@ const APP_INFO: Record<AppId, { title: string; icon: typeof Folder; description:
   system: { title: "System", icon: Monitor, description: "Local runtime and storage information" },
   browser: { title: "NEXUS Browser", icon: Globe2, description: "Open websites inside your NEXUS PC" },
 };
-const DEFAULT_SETTINGS: NexusSettings = { id: "desktop", wallpaper: "aurora", windows: [], installedApps: ["files", "code", "settings", "system"] };
+const DEFAULT_SETTINGS: NexusSettings = { id: "desktop", wallpaper: "aurora", windows: [], installedApps: ["files", "code", "settings", "system", "browser"] };
 const validPath = (path: string) => path.length > 0 && path.length <= 240 && !path.startsWith("/") && !path.includes("..") && path.split("/").length <= 8 && path.split("/").every(part => /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(part));
 const bytes = (value: string) => new TextEncoder().encode(value).byteLength;
 const MAX_BACKUP_BYTES = 32_000_000;

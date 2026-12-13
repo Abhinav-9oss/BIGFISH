@@ -30,7 +30,7 @@ JSON request bodies are capped at 64 KiB. At most four sessions can exist per pr
 
 - Only HTTP and HTTPS navigation is accepted.
 - Loopback, private, link-local, multicast, reserved IPv4/IPv6 ranges, and local/internal hostnames are blocked. Every browser request and redirect is checked again before it is sent.
-- Downloads are disabled and cancelled; service workers and WebSockets are blocked.
+- Downloads are disabled and cancelled; service workers are blocked. WebSocket connections are allowed only after the same public-address validation as HTTP(S) requests, which supports modern real-time sites without opening access to private networks.
 - DOM snapshots never collect input values, including passwords and other form contents. Snapshot metadata and total response size are bounded, and inspection has a five-second deadline.
 - The service does not expose a generic proxy, arbitrary JavaScript evaluation, filesystem, shell, or CDP endpoint. Input actions are explicit and bounded; typed text is not included in logs or DOM snapshots.
 - Use HTTPS/Tunnel between BIGFISH's control plane and this service. Do not expose port 8790 directly to the public internet. The only sandbox exception is an explicit test-mode flag used by CI against a local fixture; production always launches Chromium with sandboxing enabled.
@@ -39,7 +39,7 @@ DNS checks reduce SSRF risk but cannot provide a formal network boundary against
 
 ## Current milestone boundary
 
-This is the browser execution foundation, not complete TinyFish parity. Agent orchestration integration, explicit interaction policies, durable session checkpoints, visual reasoning, and end-to-end agent workflows remain subsequent milestones. Full remote-browser UI, continuous frame transport, session recovery, and deployment wiring remain separate milestones. Login and site interactions must be manually initiated by the user; platform restrictions and browser security controls are not bypassed.
+This is the browser execution foundation, not complete TinyFish parity. Agent orchestration integration, explicit interaction policies, durable session checkpoints, visual reasoning, and end-to-end agent workflows remain subsequent milestones. The NEXUS desktop now provides an in-app remote-browser window with screenshot refresh, mouse clicks, keyboard text/keys, and scrolling. It is screenshot-polling rather than low-latency video streaming; sessions remain temporary and are not restored after expiry. Login and site interactions must be manually initiated by the user; platform restrictions and browser security controls are not bypassed.
 
 
 ## BIGFISH API integration
@@ -51,6 +51,7 @@ The Cloudflare Worker exposes authenticated workspace-scoped endpoints:
 - `POST /v1/browser/sessions/{id}/inspect`
 - `POST /v1/browser/sessions/{id}/follow-link` with `{"index":0}`
 - `POST /v1/browser/sessions/{id}/search` with `{"query":"search terms"}`; only GET forms are allowed
+- `POST /v1/browser/sessions/{id}/input` with a bounded `click`, `text`, `key`, or `scroll` action
 - `POST /v1/browser/sessions/{id}/screenshot` (returns PNG bytes)
 - `POST /v1/browser/sessions/{id}/close`
 
@@ -58,4 +59,4 @@ The Worker stores a private mapping between the public session ID and the runtim
 
 To connect a separately hosted runtime, configure the Worker-side `BROWSER_RUNTIME_URL` (HTTPS endpoint) and `BROWSER_RUNTIME_TOKEN` (same secret configured as `BROWSER_RUNTIME_TOKEN` on the browser service). Use Cloudflare secrets or the dashboard; never commit the token. Apply the additive browser-session D1 migration through the normal staging process before enabling the endpoints.
 
-No production URL, secret, tunnel or migration is configured or applied by this pull request.
+No production URL, secret, tunnel or migration is configured or applied by this pull request. To self-host the browser service with the runtime stack, set `BROWSER_RUNTIME_TOKEN` in `.env`, start the `browser-runtime` Compose service, and configure a Cloudflare Tunnel public hostname to route to `http://browser-runtime:8790`. Then set Worker secrets `BROWSER_RUNTIME_URL` and `BROWSER_RUNTIME_TOKEN`. The NEXUS browser remains unavailable until those steps are completed.
