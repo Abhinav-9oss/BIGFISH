@@ -106,15 +106,27 @@ export class D1AgentRepository implements AgentRepository {
       allowScheduling: input.allowScheduling,
       maxConcurrency: input.maxConcurrency,
     });
-    const result = await this.db.prepare(
-      "INSERT INTO agents (id,workspace_id,name,description,role,configuration_json,status) " +
-      "SELECT ?,?,?,?,?,?,'draft' WHERE ? IS NULL OR EXISTS " +
-      "(SELECT 1 FROM agents WHERE id = ? AND workspace_id = ?)",
-    ).bind(
-      input.id, input.workspaceId, input.name, input.description, input.role, configuration,
-      input.managerAgentId, input.managerAgentId, input.workspaceId,
-    ).run();
-    if (result.meta.changes !== 1) return null;
+    // Keep agent creation and its audit evidence in one provider transaction.
+    // The audit row is conditional on the successful workspace-scoped insert.
+    const results = await this.db.batch([
+      this.db.prepare(
+        "INSERT INTO agents (id,workspace_id,name,description,role,configuration_json,status) " +
+        "SELECT ?,?,?,?,?,?,'draft' WHERE ? IS NULL OR EXISTS " +
+        "(SELECT 1 FROM agents WHERE id = ? AND workspace_id = ?)",
+      ).bind(
+        input.id, input.workspaceId, input.name, input.description, input.role, configuration,
+        input.managerAgentId, input.managerAgentId, input.workspaceId,
+      ),
+      this.db.prepare(
+        "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) " +
+        "SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM agents WHERE id = ? AND workspace_id = ?)",
+      ).bind(
+        crypto.randomUUID(), input.workspaceId, input.createdBy,
+        "agent.created", "agent", input.id, input.id, input.workspaceId,
+      ),
+    ]);
+    if (results[0]?.meta.changes !== 1) return null;
+    if (results[1]?.meta.changes !== 1) throw new Error("AGENT_CREATE_AUDIT_FAILED");
 
     return {
       id: input.id,
