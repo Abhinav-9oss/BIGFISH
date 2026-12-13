@@ -44,3 +44,14 @@ test("browser checkpoints reject unsafe schemes and redact URL credentials", () 
   assert.equal(restored.tabUrls.length, 3);
   assert.doesNotMatch(JSON.stringify(restored), /javascript:|password|secretvalue|fragmentsecret/);
 });
+
+test("browser checkpoint result redacts credential-like text", () => {
+  const adapter = new BrowserCheckpointAdapter();
+  const captured = adapter.capture({
+    taskId: "task-1", title: "Result", phase: "result_ready",
+    result: "Authorization: Bearer abcdef123456 token=supersecret",
+  });
+  assert.doesNotMatch(JSON.stringify(captured), /abcdef123456|supersecret/);
+  const restored = adapter.restore(captured, { manifest });
+  assert.doesNotMatch(JSON.stringify(restored), /abcdef123456|supersecret/);
+});
