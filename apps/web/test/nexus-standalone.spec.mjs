@@ -176,19 +176,31 @@ test("file manager creates, saves, renames, and deletes files", async ({ page })
   await expect(page.locator(".nx-file-row").filter({ hasText: "renamed-lifecycle.js" })).toHaveCount(0);
 });
 
-test("file manager creates and deletes folders", async ({ page }) => {
+test("file manager creates and atomically deletes nested folder contents", async ({ page }) => {
   await page.goto("/nexus.html");
   await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
   await page.getByRole("button", { name: "File Manager" }).first().click();
 
   page.once("dialog", dialog => dialog.accept("project-notes"));
   await page.getByRole("button", { name: "New folder" }).click();
+  page.once("dialog", dialog => dialog.accept("project-notes/notes.txt"));
+  await page.getByRole("button", { name: "New file" }).click();
+
+  await page.getByRole("button", { name: "File Manager" }).first().click();
   const folderRow = page.locator(".nx-file-row").filter({ hasText: "project-notes/" });
+  const nestedFileRow = page.locator(".nx-file-row").filter({ hasText: "project-notes/notes.txt" });
   await expect(folderRow).toBeVisible();
+  await expect(nestedFileRow).toBeVisible();
 
   page.once("dialog", dialog => dialog.accept());
   await folderRow.getByTitle("Delete folder project-notes").click();
   await expect(folderRow).toHaveCount(0);
+  await expect(nestedFileRow).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "File Manager" }).first().click();
+  await expect(page.locator(".nx-file-row").filter({ hasText: "project-notes" })).toHaveCount(0);
 });
 
 test("workspace backup exports and restores files", async ({ page }) => {
