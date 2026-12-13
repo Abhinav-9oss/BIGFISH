@@ -276,6 +276,10 @@ test("CONNECT cancellation during DNS resolution never opens a late upstream soc
       await clientClosed;
     }
 
+    // The client-side close event can precede delivery of the peer-close
+    // event to the proxy's server socket. Let that event be observed before
+    // releasing the deliberately pending DNS lookup.
+    await new Promise((resolve) => setTimeout(resolve, 10));
     releaseDns([{ address: "93.184.216.34", family: 4 }]);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(connectCalls, 0, closeProxy ? "proxy shutdown" : "client cancellation");
@@ -316,6 +320,8 @@ test("HTTP cancellation during DNS resolution never opens a late upstream reques
   const requestClosed = new Promise((resolve) => request.once("close", resolve));
   request.destroy();
   await requestClosed;
+  // Allow the proxy-side socket-close event to run before DNS completes.
+  await new Promise((resolve) => setTimeout(resolve, 10));
   releaseDns([{ address: "93.184.216.34", family: 4 }]);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(upstreamRequestCalls, 0);
