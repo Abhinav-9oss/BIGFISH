@@ -13,7 +13,7 @@ function normalizeAddress(value: string): string | null {
   try {
     const parsed = new URL(candidate);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
-    if (!parsed.hostname || parsed.username || parsed.password) return null;
+    if (!parsed.hostname || parsed.username || parsed.password || parsed.origin === window.location.origin) return null;
     return parsed.href;
   } catch {
     return null;
