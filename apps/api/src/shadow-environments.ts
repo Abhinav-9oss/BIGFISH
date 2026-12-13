@@ -19,8 +19,8 @@ export async function handleShadowEnvironmentRequest(
   if (url.pathname === "/v1/shadow/environments" && request.method === "GET") {
     try {
       const rows = await db.prepare(
-        "SELECT id,name,status,runtime_type,host_node_id,created_at,updated_at,last_active_at FROM shadow_environments WHERE workspace_id=? ORDER BY created_at DESC LIMIT 50",
-      ).bind(workspaceId).all<{
+        "SELECT id,name,status,runtime_type,host_node_id,created_at,updated_at,last_active_at FROM shadow_environments WHERE workspace_id=? AND owner_id=? ORDER BY created_at DESC LIMIT 50",
+      ).bind(workspaceId, userId).all<{
         id:string;name:string;status:string;runtime_type:string;host_node_id:string|null;
         created_at:string;updated_at:string;last_active_at:string|null;
       }>();
