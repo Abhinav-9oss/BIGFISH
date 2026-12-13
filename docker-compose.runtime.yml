@@ -25,6 +25,16 @@ services:
   runtime:
     build: ./apps/runtime
     restart: unless-stopped
+    init: true
+    mem_limit: 2g
+    cpus: "1.0"
+    pids_limit: 64
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
     depends_on:
       model-init:
         condition: service_completed_successfully
@@ -40,13 +50,6 @@ services:
       - "8788"
     volumes:
       - bigfish_runtime_state:/var/lib/bigfish
-    read_only: true
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,size=64m
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8788/health',{headers:{authorization:'Bearer '+process.env.LOCAL_RUNTIME_TOKEN}}).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 15s
