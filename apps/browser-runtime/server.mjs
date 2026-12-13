@@ -429,7 +429,7 @@ async function handle(req, res) {
           const allowedKeys = new Set([
             "Enter", "Tab", "Shift+Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown",
             "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Space",
-            "Control+A", "Control+C", "Control+X", "Control+Z", "Control+Y",
+            "Control+A", "Control+Z", "Control+Y",
             "Control+ArrowLeft", "Control+ArrowRight", "Control+Backspace",
           ]);
           if (typeof body.key !== "string" || !allowedKeys.has(body.key)) {
