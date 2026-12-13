@@ -218,3 +218,14 @@ Still not complete:
 - Resource quotas currently cover task starts and native model limits; browser inference memory/time budgets, UI quota controls, free-tier exhaustion and broader multi-node load testing remain outstanding.
 
 Do not mark all roadmap phases complete until these items pass the acceptance criteria above.
+
+
+## Workspace isolation and native-node liveness hardening
+
+- The scheduled native runtime now requires `WORKER_AGENT_WORKSPACE_ID`. If it is absent or invalid, execution fails closed and no schedule or task discovery runs.
+- Due-schedule discovery and queued-task discovery are both constrained by that configured workspace. A single operator-configured runtime can no longer impersonate each workspace owner or consume queued work across tenants.
+- The configured native node is registered/refreshed on each successful worker tick, even when its workspace has no queued tasks. Paused and revoked node states remain authoritative.
+- The API's online freshness window is seven minutes, which accommodates the five-minute scheduled-worker cadence without displaying a healthy native node as offline between ticks.
+- Regression tests cover missing workspace scope, workspace-filtered schedule discovery, workspace-filtered task discovery and idle native-node heartbeats.
+
+The native worker is intentionally limited to one explicitly configured workspace/runtime pair. Multi-tenant native runtime pools require a separate per-workspace credential and ownership model; they must not be inferred from a shared global URL.
