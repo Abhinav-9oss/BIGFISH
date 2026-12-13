@@ -34,7 +34,7 @@ test("lists projects only for the requested workspace and maps provider rows", a
     status: "active", createdAt: "2026-12-01T10:00:00Z", updatedAt: "2026-12-02T10:00:00Z",
   }]);
   assert.deepEqual(fake.prepared[0].values, ["workspace-1"]);
-  assert.match(fake.prepared[0].sql, /WHERE workspace_id = \\?/);
+  assert.match(fake.prepared[0].sql, /WHERE workspace_id = \?/);
   assert.match(fake.prepared[0].sql, /ORDER BY updated_at DESC LIMIT 100/);
 });
 
