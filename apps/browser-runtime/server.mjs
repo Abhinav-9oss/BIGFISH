@@ -546,10 +546,10 @@ async function reconnectRuntimeBrowserWithBackoff() {
   if (reconnecting || shuttingDown) return;
   reconnecting = true;
   let attempt = 0;
+  let nextDelay = reconnectDelays[0];
   try {
     while (!shuttingDown) {
-      const delay = reconnectDelays[Math.min(attempt, reconnectDelays.length - 1)];
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await new Promise((resolve) => setTimeout(resolve, nextDelay));
       if (shuttingDown) return;
       try {
         await connectRuntimeBrowser();
@@ -559,8 +559,13 @@ async function reconnectRuntimeBrowserWithBackoff() {
           attempt: attempt + 1,
         }));
         return;
-      } catch {
+      } catch (error) {
         attempt = Math.min(attempt + 1, reconnectDelays.length - 1);
+        const exponentialDelay = reconnectDelays[attempt];
+        const providerDelay = Number(error?.retryAfterMs);
+        nextDelay = Number.isFinite(providerDelay) && providerDelay >= 0
+          ? Math.max(exponentialDelay, providerDelay)
+          : exponentialDelay;
         console.error("BROWSER_RUNTIME_PROVIDER_RECONNECT_FAILED", attempt);
       }
     }
