@@ -26,6 +26,8 @@ let browser;
 let browserProvider = "local";
 let browserConnection;
 let closeBrowserProvider;
+let reconnecting = false;
+let shuttingDown = false;
 
 if (TOKEN.length < 32) {
   console.error("BROWSER_RUNTIME_TOKEN must contain at least 32 characters.");
@@ -501,17 +503,58 @@ const cleanup = setInterval(() => {
 }, 30_000);
 cleanup.unref();
 
-async function start() {
+const reconnectDelays = [1_000, 2_000, 5_000, 10_000, 20_000];
+
+async function connectRuntimeBrowser() {
   const testOnlyNoSandbox = process.env.NODE_ENV === "test" && process.env.BROWSER_RUNTIME_TEST_ALLOW_NO_SANDBOX === "1";
   const connected = await connectBrowser({ chromium, env: process.env, testOnlyNoSandbox });
+  if (shuttingDown) {
+    await (connected.close?.() || connected.browser.close()).catch(() => {});
+    throw new Error("BROWSER_RUNTIME_SHUTTING_DOWN");
+  }
   browser = connected.browser;
   browserProvider = connected.provider;
   closeBrowserProvider = connected.close || (() => browser?.close?.());
   browserConnection = watchBrowserConnection(browser, async () => {
     console.error("BROWSER_RUNTIME_BROWSER_DISCONNECTED");
+    const oldClose = closeBrowserProvider;
+    browserConnection?.dispose();
+    browserConnection = null;
+    browser = null;
+    closeBrowserProvider = null;
     await Promise.all([...sessions.keys()].map((id) => closeSession(id)));
-    await closeBrowserProvider?.().catch(() => {});
+    await oldClose?.().catch(() => {});
+    void reconnectRuntimeBrowserWithBackoff();
   });
+}
+
+async function reconnectRuntimeBrowserWithBackoff() {
+  if (reconnecting || shuttingDown) return;
+  reconnecting = true;
+  try {
+    for (let attempt = 0; attempt < reconnectDelays.length; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, reconnectDelays[attempt]));
+      if (shuttingDown) return;
+      try {
+        await connectRuntimeBrowser();
+        console.log(JSON.stringify({
+          event: "bigfish.browser_runtime.reconnected",
+          provider: browserProvider,
+          attempt: attempt + 1,
+        }));
+        return;
+      } catch {
+        console.error("BROWSER_RUNTIME_PROVIDER_RECONNECT_FAILED", attempt + 1);
+      }
+    }
+    console.error("BROWSER_RUNTIME_PROVIDER_RECONNECT_EXHAUSTED");
+  } finally {
+    reconnecting = false;
+  }
+}
+
+async function start() {
+  await connectRuntimeBrowser();
   server.listen(PORT, "0.0.0.0", () => {
     console.log(JSON.stringify({
       event: "bigfish.browser_runtime.started",
@@ -527,6 +570,7 @@ start().catch((error) => {
 });
 
 async function shutdown() {
+  shuttingDown = true;
   clearInterval(cleanup);
   for (const id of [...sessions.keys()]) await closeSession(id);
   await new Promise((resolve) => server.close(() => resolve()));
