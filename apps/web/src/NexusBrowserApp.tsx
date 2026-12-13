@@ -188,7 +188,7 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
     if (event.altKey) return;
     if (event.ctrlKey || event.metaKey) {
       const shortcutMap: Record<string, string> = {
-        a: "Control+A", c: "Control+C", x: "Control+X", z: "Control+Z", y: "Control+Y",
+        a: "Control+A", c:  x:  z: "Control+Z", y: "Control+Y",
         ArrowLeft: "Control+ArrowLeft", ArrowRight: "Control+ArrowRight",
         Backspace: "Control+Backspace",
       };
