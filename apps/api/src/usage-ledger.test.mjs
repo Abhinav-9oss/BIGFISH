@@ -102,3 +102,24 @@ test("releases only the matching active reservation", async () => {
   assert.deepEqual(fake.prepared[0].values.slice(1), ["reservation-1", "workspace-1"]);
   assert.match(fake.prepared[0].sql, /status = 'reserved'/);
 });
+
+test("rejects negative, fractional, and unsafe token counts before writing", async () => {
+  const fake = createFakeD1();
+  const ledger = new D1UsageLedger(fake.db);
+  for (const [inputTokens, outputTokens] of [[-1, 0], [0, -1], [1.5, 0], [0, Number.MAX_SAFE_INTEGER + 1]]) {
+    await assert.rejects(ledger.settle(
+      "workspace-1", "reservation-1", { providerId: "local", modelId: "model-a" },
+      inputTokens, outputTokens, 0.1,
+    ), /Invalid token usage/);
+  }
+  assert.equal(fake.batches.length, 0);
+});
+
+test("rejects empty or oversized provider identity before writing", async () => {
+  const fake = createFakeD1();
+  await assert.rejects(new D1UsageLedger(fake.db).settle(
+    "workspace-1", "reservation-1", { providerId: "", modelId: "model-a" },
+    1, 1, 0.1,
+  ), /Invalid usage identity/);
+  assert.equal(fake.batches.length, 0);
+});
