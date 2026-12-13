@@ -60,7 +60,7 @@ test("idempotency keys cannot replay the same payload under different checkpoint
   const digest = await sha256Hex(JSON.stringify(requestBody.payload));
   const fake = fakeD1({ prior: {
     id: "cp-existing", adapter_type: "workflow", adapter_version: "1.0.0",
-    task_id: null, step_id: "step-1", payload_sha256: digest,
+    task_id: null, step_id: "step-1", payload_sha256: digest, compatibility_json: "{}",
     sequence: 12, created_at: "2026-12-13T17:00:00.000Z",
   } });
   const response = await handleShadowEnvironmentRequest(
@@ -69,4 +69,18 @@ test("idempotency keys cannot replay the same payload under different checkpoint
   );
   assert.equal(response.status, 409);
   assert.equal(fake.prepared.some((statement) => statement.sql.startsWith("INSERT INTO universal_checkpoints")), false);
+});
+
+test("idempotency keys cannot replay with different compatibility requirements", async () => {
+  const digest = await sha256Hex(JSON.stringify(requestBody.payload));
+  const fake = fakeD1({ prior: {
+    id: "cp-existing", adapter_type: "workflow", adapter_version: "1.0.0",
+    task_id: null, step_id: "step-1", payload_sha256: digest,
+    compatibility_json: "{}", sequence: 12, created_at: "2026-12-13T17:00:00.000Z",
+  } });
+  const response = await handleShadowEnvironmentRequest(
+    makeRequest({ ...requestBody, compatibility: { requiredFeatures: ["terminal-v2"] } }),
+    fake.db, "workspace-1", "user-1", respond,
+  );
+  assert.equal(response.status, 409);
 });
