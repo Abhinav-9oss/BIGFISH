@@ -4,7 +4,10 @@
     "noEmit": false,
     "declaration": false,
     "rootDir": "src",
-    "outDir": ".test-dist"
+    "outDir": ".test-dist",
+    "allowImportingTsExtensions": false
   },
-  "include": ["src/**/*.ts"]
+  "include": [
+    "src/**/*.ts"
+  ]
 }
