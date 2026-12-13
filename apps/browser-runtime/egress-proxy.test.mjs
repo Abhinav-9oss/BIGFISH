@@ -266,9 +266,12 @@ test("CONNECT cancellation during DNS resolution never opens a late upstream soc
     client.write("CONNECT cancel.example.test:443 HTTP/1.1\r\nHost: cancel.example.test:443\r\n\r\n");
     await dnsStarted;
 
+    let closePromise;
     if (closeProxy) {
       const clientClosed = once(client, "close");
-      await proxy.close();
+      // Start shutdown, but do not await it while the deliberately pending
+      // DNS promise is unresolved: server.close may wait for this handler.
+      closePromise = proxy.close();
       await clientClosed;
     } else {
       const clientClosed = once(client, "close");
@@ -283,7 +286,8 @@ test("CONNECT cancellation during DNS resolution never opens a late upstream soc
     releaseDns([{ address: "93.184.216.34", family: 4 }]);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(connectCalls, 0, closeProxy ? "proxy shutdown" : "client cancellation");
-    if (!closeProxy) await proxy.close();
+    if (closeProxy) await closePromise;
+    else await proxy.close();
   }
 });
 
