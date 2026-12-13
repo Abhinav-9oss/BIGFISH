@@ -271,13 +271,15 @@ test("CONNECT cancellation during DNS resolution never opens a late upstream soc
 
     let closePromise;
     if (closeProxy) {
-      const clientClosed = once(client, "close");
+      // Ignore the expected ECONNRESET/error event and wait for the actual
+      // close event. events.once(socket, "close") rejects when "error" fires.
+      const clientClosed = new Promise((resolve) => client.once("close", resolve));
       // Start shutdown, but do not await it while the deliberately pending
       // DNS promise is unresolved: server.close may wait for this handler.
       closePromise = proxy.close();
       await clientClosed;
     } else {
-      const clientClosed = once(client, "close");
+      const clientClosed = new Promise((resolve) => client.once("close", resolve));
       client.destroy();
       await clientClosed;
     }
