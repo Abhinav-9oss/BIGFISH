@@ -67,16 +67,27 @@ export class D1ScheduleRepository implements ScheduleRepository {
     }
 
     const inputJson = JSON.stringify({ instructions: input.instructions });
-    const inserted = await this.db.prepare(
-      "INSERT INTO agent_schedules (id,workspace_id,agent_id,created_by,title,input_json,interval_minutes,next_run_at) " +
-      "SELECT ?,?,?,?,?,?,?,datetime('now','+' || ? || ' minutes') " +
-      "WHERE EXISTS (SELECT 1 FROM agents WHERE id=? AND workspace_id=? AND status='active' AND configuration_json=?)",
-    ).bind(
-      input.id, input.workspaceId, input.agentId, input.createdBy, input.title,
-      inputJson, input.intervalMinutes, input.intervalMinutes,
-      input.agentId, input.workspaceId, agent.configuration_json,
-    ).run();
-    if (inserted.meta.changes !== 1) return { status: "agent_changed" };
+    const results = await this.db.batch([
+      this.db.prepare(
+        "INSERT INTO agent_schedules (id,workspace_id,agent_id,created_by,title,input_json,interval_minutes,next_run_at) " +
+        "SELECT ?,?,?,?,?,?,?,datetime('now','+' || ? || ' minutes') " +
+        "WHERE EXISTS (SELECT 1 FROM agents WHERE id=? AND workspace_id=? AND status='active' AND configuration_json=?)",
+      ).bind(
+        input.id, input.workspaceId, input.agentId, input.createdBy, input.title,
+        inputJson, input.intervalMinutes, input.intervalMinutes,
+        input.agentId, input.workspaceId, agent.configuration_json,
+      ),
+      this.db.prepare(
+        "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id,metadata_json) " +
+        "SELECT ?,?,?,?,?,?,? WHERE changes() = 1 AND EXISTS " +
+        "(SELECT 1 FROM agent_schedules WHERE id=? AND workspace_id=?)",
+      ).bind(
+        crypto.randomUUID(), input.workspaceId, input.createdBy, "schedule.created",
+        "schedule", input.id, JSON.stringify({ agentId: input.agentId, intervalMinutes: input.intervalMinutes }),
+        input.id, input.workspaceId,
+      ),
+    ]);
+    if (results[0]?.meta.changes !== 1) return { status: "agent_changed" };
 
     return {
       status: "created",
@@ -90,10 +101,26 @@ export class D1ScheduleRepository implements ScheduleRepository {
     };
   }
 
-  async setStatus(workspaceId: string, scheduleId: string, status: "active" | "paused"): Promise<boolean> {
-    const updated = await this.db.prepare(
-      "UPDATE agent_schedules SET status=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=?",
-    ).bind(status, scheduleId, workspaceId).run();
-    return updated.meta.changes === 1;
+  async setStatus(
+    workspaceId: string,
+    scheduleId: string,
+    actorId: string,
+    status: "active" | "paused",
+  ): Promise<boolean> {
+    const action = status === "active" ? "schedule.resumed" : "schedule.paused";
+    const results = await this.db.batch([
+      this.db.prepare(
+        "UPDATE agent_schedules SET status=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND workspace_id=?",
+      ).bind(status, scheduleId, workspaceId),
+      this.db.prepare(
+        "INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) " +
+        "SELECT ?,?,?,?,?,? WHERE changes() = 1 AND EXISTS " +
+        "(SELECT 1 FROM agent_schedules WHERE id=? AND workspace_id=? AND status=?)",
+      ).bind(
+        crypto.randomUUID(), workspaceId, actorId, action, "schedule", scheduleId,
+        scheduleId, workspaceId, status,
+      ),
+    ]);
+    return results[0]?.meta.changes === 1;
   }
 }
