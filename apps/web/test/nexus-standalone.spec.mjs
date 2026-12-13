@@ -620,3 +620,26 @@ test("renaming a file at the full workspace capacity is atomic and persists", as
   await expect(page.getByRole("button", { name: "renamed-capacity-0.txt" })).toBeVisible();
   await expect(page.getByRole("button", { name: "capacity-0.txt", exact: true })).toHaveCount(0);
 });
+
+
+test("JavaScript execution cannot flood the executor through worker-global postMessage", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("Local workspace ready · IndexedDB")).toBeVisible();
+  await page.getByRole("button", { name: "Code Studio" }).first().click();
+  await page.getByRole("textbox", { name: "Code editor" }).fill(`
+    console.log("WORKER_POSTMESSAGE_API_" + typeof self.postMessage);
+    console.log("WORKER_GLOBAL_POSTMESSAGE_API_" + typeof postMessage);
+    if (typeof self.postMessage === "function") {
+      self.postMessage({ type: "untrusted-flood", payload: "x".repeat(1000000) });
+      console.log("WORKER_POSTMESSAGE_REMAINS_ENABLED");
+    } else {
+      console.log("WORKER_POSTMESSAGE_BLOCKED");
+    }
+  `);
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  const output = page.locator(".nx-output");
+  await expect(output).toContainText("WORKER_POSTMESSAGE_API_undefined", { timeout: 7000 });
+  await expect(output).toContainText("WORKER_GLOBAL_POSTMESSAGE_API_undefined");
+  await expect(output).toContainText("WORKER_POSTMESSAGE_BLOCKED");
+  await expect(output).not.toContainText("WORKER_POSTMESSAGE_REMAINS_ENABLED");
+});
