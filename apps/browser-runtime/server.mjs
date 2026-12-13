@@ -145,8 +145,16 @@ async function installRequestGuard(context) {
       await route.abort("blockedbyclient");
     }
   });
-  await context.routeWebSocket("**/*", (socket) => {
-    socket.close({ code: 1008, reason: "WebSockets are disabled by browser network policy" });
+  await context.routeWebSocket("**/*", async (route) => {
+    try {
+      const target = new URL(route.url());
+      if (target.protocol !== "ws:" && target.protocol !== "wss:") throw new Error("UNSUPPORTED_WEBSOCKET_SCHEME");
+      target.protocol = target.protocol === "wss:" ? "https:" : "http:";
+      await assertPublicHttpUrl(target.href);
+      await route.connectToServer();
+    } catch {
+      route.close({ code: 1008, reason: "WebSocket target blocked by browser network policy" });
+    }
   });
   context.on("page", (page) => {
     page.on("download", (download) => { void download.cancel().catch(() => {}); });

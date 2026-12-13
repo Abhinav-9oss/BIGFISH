@@ -1,0 +1,203 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type WheelEvent } from "react";
+import { Camera, Globe2, Instagram, LoaderCircle, LogIn, Music2, RefreshCw, ShieldCheck, X, Youtube } from "lucide-react";
+
+type AuthStatus = "checking" | "signed-out" | "ready" | "forbidden" | "error";
+type Props = { apiBase: string; token: string; authStatus: AuthStatus; userId: string; onSignIn: () => void };
+type BrowserAction =
+  | { kind: "click"; x: number; y: number }
+  | { kind: "text"; text: string }
+  | { kind: "key"; key: string }
+  | { kind: "scroll"; deltaX: number; deltaY: number };
+
+const QUICK_APPS = [
+  { id: "youtube", title: "YouTube", url: "https://www.youtube.com/", icon: Youtube },
+  { id: "instagram", title: "Instagram", url: "https://www.instagram.com/", icon: Instagram },
+  { id: "tiktok", title: "TikTok", url: "https://www.tiktok.com/", icon: Music2 },
+  { id: "snapchat", title: "Snapchat", url: "https://web.snapchat.com/", icon: Camera },
+];
+
+export default function NexusBrowserApp({ apiBase, token, authStatus, userId, onSignIn }: Props) {
+  const [sessionId, setSessionId] = useState("");
+  const [address, setAddress] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
+  const [status, setStatus] = useState("Browser session not started");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const busyRef = useRef(false);
+  const imageUrlRef = useRef("");
+
+  const api = useCallback(async (path: string, body?: unknown, image = false) => {
+    const response = await fetch(apiBase + path, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token, ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(image ? { Accept: "image/png" } : {}) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({})) as { error?: string };
+      throw new Error(data.error || "Browser request failed (" + response.status + ")");
+    }
+    return image ? response.blob() : response.json();
+  }, [apiBase, token]);
+
+  const refreshFrame = useCallback(async (id: string) => {
+    const blob = await api("/v1/browser/sessions/" + encodeURIComponent(id) + "/screenshot", undefined, true) as Blob;
+    const nextUrl = URL.createObjectURL(blob);
+    if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+    imageUrlRef.current = nextUrl;
+    setImageUrl(nextUrl);
+  }, [api]);
+
+  useEffect(() => {
+    if (authStatus !== "ready" || !token || !userId) return;
+    let cancelled = false;
+    const key = "nexus.browser.session." + userId;
+    const start = async () => {
+      setError("");
+      setStatus("Connecting to secure browser runtime…");
+      try {
+        let id = sessionStorage.getItem(key) || "";
+        if (id) {
+          try { await api("/v1/browser/sessions/" + encodeURIComponent(id) + "/inspect"); }
+          catch { sessionStorage.removeItem(key); id = ""; }
+        }
+        if (!id) {
+          const created = await api("/v1/browser/sessions") as { session?: { id?: string } };
+          id = created.session?.id || "";
+          if (!id) throw new Error("Browser runtime did not return a session.");
+          sessionStorage.setItem(key, id);
+        }
+        if (cancelled) return;
+        setSessionId(id);
+        setStatus("Browser ready · click the page and type normally");
+        await refreshFrame(id);
+      } catch (reason) {
+        if (!cancelled) {
+          setError(reason instanceof Error ? reason.message : "Could not start the browser.");
+          setStatus("Browser unavailable");
+        }
+      }
+    };
+    void start();
+    return () => { cancelled = true; };
+  }, [api, authStatus, refreshFrame, token, userId]);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    const timer = window.setInterval(() => {
+      if (!busyRef.current) void refreshFrame(sessionId).catch(() => {});
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [refreshFrame, sessionId]);
+
+  useEffect(() => () => {
+    if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
+  }, []);
+
+  const perform = useCallback(async (action: BrowserAction) => {
+    if (!sessionId || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await api("/v1/browser/sessions/" + encodeURIComponent(sessionId) + "/input", action);
+      await refreshFrame(sessionId);
+      setError("");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Browser input failed.");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, [api, refreshFrame, sessionId]);
+
+  const navigate = useCallback(async (target: string) => {
+    if (!sessionId) return;
+    let url: URL;
+    try { url = new URL(/^https?:\/\//i.test(target) ? target : "https://" + target); }
+    catch { setError("Enter a valid website address."); return; }
+    if (url.protocol !== "https:" && url.protocol !== "http:") {
+      setError("Only HTTP and HTTPS websites are supported.");
+      return;
+    }
+    setAddress(url.href);
+    setError("");
+    setStatus("Loading " + url.hostname + "…");
+    setBusy(true);
+    busyRef.current = true;
+    try {
+      await api("/v1/browser/sessions/" + encodeURIComponent(sessionId) + "/navigate", { url: url.href });
+      await refreshFrame(sessionId);
+      setStatus("Connected · " + url.hostname);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not open this website.");
+      setStatus("Navigation failed");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, [api, refreshFrame, sessionId]);
+
+  const submitAddress = (event: FormEvent) => { event.preventDefault(); void navigate(address); };
+  const handleClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (!imageUrl || !stageRef.current) return;
+    const target = stageRef.current.querySelector("img");
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    const x = Math.max(0, Math.min(1279, (event.clientX - rect.left) / rect.width * 1280));
+    const y = Math.max(0, Math.min(799, (event.clientY - rect.top) / rect.height * 800));
+    stageRef.current.focus();
+    void perform({ kind: "click", x, y });
+  };
+  const handleKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key.length === 1) {
+      event.preventDefault();
+      void perform({ kind: "text", text: event.key });
+      return;
+    }
+    const keyMap: Record<string, string> = {
+      Enter: "Enter", Tab: "Tab", Escape: "Escape", Backspace: "Backspace",
+      Delete: "Delete", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown",
+      ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight", Home: "Home",
+      End: "End", PageUp: "PageUp", PageDown: "PageDown", " ": "Space",
+    };
+    const key = keyMap[event.key];
+    if (key) { event.preventDefault(); void perform({ kind: "key", key }); }
+  };
+  const handleWheel = (event: WheelEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    void perform({ kind: "scroll", deltaX: Math.max(-1200, Math.min(1200, event.deltaX)), deltaY: Math.max(-1200, Math.min(1200, event.deltaY)) });
+  };
+  const endSession = async () => {
+    if (!sessionId) return;
+    try { await api("/v1/browser/sessions/" + encodeURIComponent(sessionId) + "/close"); } catch { /* runtime TTL is cleanup fallback */ }
+    sessionStorage.removeItem("nexus.browser.session." + userId);
+    setSessionId("");
+    setImageUrl("");
+    setStatus("Browser session ended");
+  };
+
+  if (authStatus === "checking") return <div className="nx-browser"><div className="nx-browser-login"><LoaderCircle size={25}/><h2>Checking secure sign-in</h2><p>Verifying your NEXUS browser access.</p></div></div>;
+  if (authStatus === "signed-out" || authStatus === "error") return <div className="nx-browser"><div className="nx-browser-login"><Globe2 size={30}/><h2>Sign in to NEXUS Browser</h2><p>Your local files and desktop stay available without an account. The remote browser needs a verified BIGFISH account so sessions stay private to your workspace.</p><button onClick={onSignIn}><LogIn size={14}/> Secure sign-in</button></div></div>;
+  if (authStatus === "forbidden") return <div className="nx-browser"><div className="nx-browser-login"><ShieldCheck size={30}/><h2>Browser access restricted</h2><p>This browser runtime is currently limited to workspace owners and administrators.</p></div></div>;
+
+  return <div className="nx-browser">
+    <div className="nx-browser-toolbar">
+      <form className="nx-browser-address" onSubmit={submitAddress}>
+        <input aria-label="Website address" value={address} onChange={event => setAddress(event.target.value)} placeholder="Enter a website address"/>
+        <button type="submit" disabled={!sessionId || busy}><Globe2 size={14}/> Go</button>
+      </form>
+      <button title="Refresh page" onClick={() => { if (sessionId && address) { void navigate(address); } }} disabled={!sessionId || busy}><RefreshCw size={14}/></button>
+    </div>
+    <div className="nx-browser-launchers">
+      {QUICK_APPS.map(item => { const Icon = item.icon; return <button key={item.id} onClick={() => void navigate(item.url)} disabled={!sessionId || busy}><Icon size={15}/><strong>{item.title}</strong></button>; })}
+    </div>
+    <div className="nx-browser-status">{busy ? "Working…" : status}</div>
+    {error && <div className="nx-browser-error">{error}</div>}
+    <div className="nx-browser-stage" ref={stageRef} tabIndex={0} aria-label="Remote browser viewport. Click to interact and type using your keyboard." onClick={handleClick} onKeyDown={handleKey} onWheel={handleWheel}>
+      {imageUrl ? <img src={imageUrl} alt="Live NEXUS browser view" draggable={false}/> : <div className="nx-browser-empty"><strong>{sessionId ? "Browser is ready" : "Starting secure browser…"}</strong>{sessionId ? "Choose YouTube, Instagram, TikTok or Snapchat above, or enter a website address." : "The browser session will appear here when the runtime connects."}</div>}
+    </div>
+    <div className="nx-browser-session-actions"><small><ShieldCheck size={12}/> Private session · temporary browser storage · max 15 minutes</small><button onClick={() => void endSession()} disabled={!sessionId}><X size={13}/> End session</button></div>
+  </div>;
+}

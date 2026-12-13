@@ -55,3 +55,28 @@ html,body,#nexus-root{width:100%;height:100%;margin:0;overflow:hidden}
 .nx-start-button:hover,.nx-task-apps button:hover,.nx-task-apps button.active{background:#758fd638;border-color:#a0b8ff38}
 .nx-task-apps{display:flex;align-items:center;gap:4px;flex:1;min-width:0}.nx-clock{display:flex;flex-direction:column;align-items:flex-end;gap:2px;color:#e2e9f8}.nx-clock b{font-size:10px}.nx-clock small{font-size:9px;color:#94a1b7}
 @media(max-width:700px){.nx-topbar{gap:9px;padding:0 10px}.nx-local-indicator{font-size:7px}.nx-top-status{display:none}.nx-window{left:8px;top:8px;width:calc(100% - 16px);height:calc(100% - 16px);min-width:0}.nx-desktop-shortcuts{left:8px;top:8px;grid-template-columns:66px}.nx-desktop-shortcuts button{min-height:65px}.nx-desktop-shortcuts button span{width:36px;height:36px}.nx-wallpapers{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.nx-browser{height:100%;min-height:0;display:flex;flex-direction:column;gap:10px;padding:12px;background:#0d1421}
+.nx-browser-toolbar{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.nx-browser-address{display:flex;flex:1;min-width:170px;gap:6px}
+.nx-browser-address input{flex:1;min-width:0;border:1px solid #39465f;border-radius:7px;background:#111c2c;color:#e5ecfa;padding:9px 10px;font-size:11px;outline:none}
+.nx-browser-address input:focus{border-color:#8e80d5}
+.nx-browser-toolbar button,.nx-browser-launchers button,.nx-browser-session-actions button{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #3b4660;border-radius:7px;background:#1a2537;color:#dbe5f7;padding:8px 10px;font-size:10px}
+.nx-browser-toolbar button:hover,.nx-browser-launchers button:hover,.nx-browser-session-actions button:hover{border-color:#9b8ce0;background:#282c48}
+.nx-browser-toolbar button:disabled,.nx-browser-launchers button:disabled,.nx-browser-session-actions button:disabled{opacity:.45;cursor:not-allowed}
+.nx-browser-launchers{display:flex;gap:7px;flex-wrap:wrap}
+.nx-browser-launchers button{flex:1;min-width:110px;padding:9px}
+.nx-browser-launchers button strong{font-size:10px}
+.nx-browser-status{min-height:14px;color:#8f9db6;font-size:9px}
+.nx-browser-error{padding:8px 10px;border:1px solid #874957;border-radius:7px;background:#351d28;color:#ffc1ca;font-size:10px}
+.nx-browser-stage{position:relative;flex:1;min-height:180px;display:grid;place-items:center;overflow:auto;border:1px solid #34415b;border-radius:9px;background:#080e18;outline:none}
+.nx-browser-stage:focus{border-color:#8e80d5}
+.nx-browser-stage img{display:block;width:100%;height:auto;max-height:100%;object-fit:contain;user-select:none}
+.nx-browser-empty{padding:24px;text-align:center;color:#8f9db6;font-size:11px;line-height:1.6}
+.nx-browser-empty strong{display:block;margin-bottom:5px;color:#e5ecfa;font-size:14px}
+.nx-browser-login{margin:auto;max-width:390px;padding:24px;text-align:center;color:#aab8d2}
+.nx-browser-login h2{margin:0 0 8px;color:#f0f4ff;font-size:18px}
+.nx-browser-login p{font-size:11px;line-height:1.6}
+.nx-browser-login button{margin-top:10px;border:1px solid #8e80d5;border-radius:8px;background:#342b59;color:#fff;padding:10px 14px;font-size:11px}
+.nx-browser-session-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.nx-browser-session-actions small{display:flex;align-items:center;gap:5px;color:#7d8aa2;font-size:9px}
