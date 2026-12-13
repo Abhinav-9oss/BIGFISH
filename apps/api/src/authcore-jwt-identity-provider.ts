@@ -4,7 +4,7 @@ import type {
   VerifiedIdentity,
 } from "@bigfish/contracts";
 
-type AuthJwk = JsonWebKey & { kid?: string };
+type AuthJwk = JsonWebKey & { kid?: string; use?: string; alg?: string; key_ops?: string[] };
 interface JwksDocument { keys?: AuthJwk[]; }
 interface AuthClaims {
   sub?: unknown;
@@ -34,6 +34,13 @@ function decodeBase64Url(value: string): Uint8Array {
 
 function decodePart<T>(value: string): T {
   return JSON.parse(new TextDecoder().decode(decodeBase64Url(value))) as T;
+}
+
+function isSigningKey(key: AuthJwk, kid: string): boolean {
+  return key.kid === kid && key.kty === "OKP" && key.crv === "Ed25519" &&
+    (key.use === undefined || key.use === "sig") &&
+    (key.alg === undefined || key.alg === "EdDSA") &&
+    (key.key_ops === undefined || key.key_ops.includes("verify"));
 }
 
 function rejected(reason: string): IdentityVerificationResult {
@@ -99,7 +106,7 @@ export class AuthCoreJwtIdentityProvider implements IdentityProvider {
       if (typeof claims.iat === "number" && claims.iat > nowSeconds + 60) return rejected("token_issued_in_future");
 
       let keys = await this.loadJwks();
-      let jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
+      let jwk = keys.find((key) => isSigningKey(key, header.kid!));
       if (!jwk) {
         keys = await this.loadJwks(true);
         jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
