@@ -248,14 +248,17 @@ test("CONNECT cancellation during DNS resolution never opens a late upstream soc
   for (const closeProxy of [false, true]) {
     let releaseDns;
     let markDnsStarted;
+    let markServerSocketClosed;
     let connectCalls = 0;
     const dnsStarted = new Promise((resolve) => { markDnsStarted = resolve; });
+    const serverSocketClosed = new Promise((resolve) => { markServerSocketClosed = resolve; });
     const pendingDns = new Promise((resolve) => { releaseDns = resolve; });
     const proxy = await createPinnedEgressProxy({
       resolver: async () => {
         markDnsStarted();
         return pendingDns;
       },
+      onClientSocketClose: () => markServerSocketClosed(),
       connect: () => {
         connectCalls += 1;
         throw new Error("late upstream connection must not be opened");
@@ -279,10 +282,8 @@ test("CONNECT cancellation during DNS resolution never opens a late upstream soc
       await clientClosed;
     }
 
-    // The client-side close event can precede delivery of the peer-close
-    // event to the proxy's server socket. Let that event be observed before
-    // releasing the deliberately pending DNS lookup.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    // Wait for the proxy to observe the peer disconnect before DNS resolves.
+    await serverSocketClosed;
     releaseDns([{ address: "93.184.216.34", family: 4 }]);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(connectCalls, 0, closeProxy ? "proxy shutdown" : "client cancellation");
@@ -295,14 +296,17 @@ test("CONNECT cancellation during DNS resolution never opens a late upstream soc
 test("HTTP cancellation during DNS resolution never opens a late upstream request", async () => {
   let releaseDns;
   let markDnsStarted;
+  let markServerSocketClosed;
   let upstreamRequestCalls = 0;
   const dnsStarted = new Promise((resolve) => { markDnsStarted = resolve; });
+  const serverSocketClosed = new Promise((resolve) => { markServerSocketClosed = resolve; });
   const pendingDns = new Promise((resolve) => { releaseDns = resolve; });
   const proxy = await createPinnedEgressProxy({
     resolver: async () => {
       markDnsStarted();
       return pendingDns;
     },
+    onClientSocketClose: () => markServerSocketClosed(),
     httpRequest: () => {
       upstreamRequestCalls += 1;
       throw new Error("late HTTP upstream request must not be opened");
@@ -324,8 +328,8 @@ test("HTTP cancellation during DNS resolution never opens a late upstream reques
   const requestClosed = new Promise((resolve) => request.once("close", resolve));
   request.destroy();
   await requestClosed;
-  // Allow the proxy-side socket-close event to run before DNS completes.
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  // Wait for the proxy to observe the peer disconnect before DNS resolves.
+  await serverSocketClosed;
   releaseDns([{ address: "93.184.216.34", family: 4 }]);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(upstreamRequestCalls, 0);
