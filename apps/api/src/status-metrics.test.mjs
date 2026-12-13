@@ -7,11 +7,11 @@ test("workspace metrics bind every tenant and private-memory scope", async () =>
   const statements = [];
   const db = {
     prepare(sql) {
-      const statement = { sql, values: [] };
+      const statement = { sql, values: [], index: statements.length + 1 };
       statements.push(statement);
       return {
         bind(...values) { statement.values = values; return this; },
-        async first() { return { total: statements.length * 3 }; },
+        async first() { return { total: statement.index * 3 }; },
       };
     },
   };
