@@ -174,6 +174,23 @@ export async function deleteFile(path: string): Promise<void> {
   try { await requestResult(db.transaction(FILES, "readwrite").objectStore(FILES).delete(path)); }
   finally { db.close(); }
 }
+export async function deleteFiles(paths: string[]): Promise<void> {
+  const uniquePaths = [...new Set(paths)];
+  if (uniquePaths.length === 0) return;
+  const db = await openDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(FILES, "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error("Could not delete workspace files."));
+      tx.onabort = () => reject(tx.error ?? new Error("Workspace deletion was cancelled."));
+      const store = tx.objectStore(FILES);
+      for (const path of uniquePaths) store.delete(path);
+    });
+  } finally {
+    db.close();
+  }
+}
 export async function replaceFiles(files: NexusFile[]): Promise<void> {
   const db = await openDatabase();
   try {
