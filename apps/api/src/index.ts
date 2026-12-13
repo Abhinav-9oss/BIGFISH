@@ -1032,7 +1032,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
           return json(await runtime.input(owned.runtime_session_id, { kind, text: body.text }), 200, corsOrigin);
         }
         if (kind === "key") {
-          const allowedKeys = new Set(["Enter","Tab","Shift+Tab","Escape","Backspace","Delete","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Home","End","PageUp","PageDown","Space","Control+A","Control+C","Control+X","Control+Z","Control+Y","Control+ArrowLeft","Control+ArrowRight","Control+Backspace"]);
+          const allowedKeys = new Set(["Enter","Tab","Shift+Tab","Escape","Backspace","Delete","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Home","End","PageUp","PageDown","Space","Control+A","Control+Z","Control+Y","Control+ArrowLeft","Control+ArrowRight","Control+Backspace"]);
           if (typeof body.key !== "string" || !allowedKeys.has(body.key)) {
             return json({ error: "UNSUPPORTED_BROWSER_KEY" }, 400, corsOrigin);
           }
