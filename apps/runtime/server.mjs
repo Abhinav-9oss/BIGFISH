@@ -62,12 +62,17 @@ function normalizeTerminalSnapshot(body, sessionId) {
   if (!body || typeof body !== "object" || Array.isArray(body) ||
     (body.sessionId !== undefined && body.sessionId !== sessionId) ||
     typeof body.workingDirectory !== "string" || body.workingDirectory.length > 1024 ||
-    !["bash", "sh", "zsh", "unknown"].includes(body.shell)) return null;
-  return { sessionId, ...(typeof body.workspaceId === "string" ? { workspaceId: body.workspaceId } : {}), workingDirectory: body.workingDirectory, shell: body.shell,
-    ...(typeof body.lastCommandId === "string" ? { lastCommandId: body.lastCommandId.slice(0, 120) } : {}),
-    ...(typeof body.lastExitCode === "number" || body.lastExitCode === null ? { lastExitCode: body.lastExitCode } : {}),
-    ...(typeof body.outputTail === "string" ? { outputTail: body.outputTail.slice(-8000) } : {}),
-    interrupted: body.interrupted === true };
+    !["bash", "sh", "zsh", "unknown", "restricted"].includes(body.shell) ||
+    (body.workspaceId !== undefined && !validWorkspaceId(body.workspaceId))) return null;
+  const commandHistory=Array.isArray(body.commandHistory)?body.commandHistory.slice(-100):undefined;
+  if(Array.isArray(body.commandHistory)&&(body.commandHistory.length>100||!commandHistory.every(entry=>entry&&typeof entry==="object"&&
+    typeof entry.commandId==="string"&&/^[a-zA-Z0-9-]{8,80}$/.test(entry.commandId)&&typeof entry.command==="string"&&entry.command.length<=1000&&
+    typeof entry.output==="string"&&entry.output.length<=MAX_TERMINAL_OUTPUT&&Number.isInteger(entry.exitCode)&&Number.isFinite(entry.completedAt)))) return null;
+  return { sessionId, ...(typeof body.workspaceId==="string"?{workspaceId:body.workspaceId}:{}), workingDirectory:body.workingDirectory, shell:body.shell,
+    ...(typeof body.lastCommandId==="string"?{lastCommandId:body.lastCommandId.slice(0,120)}:{}),
+    ...(typeof body.lastExitCode==="number"||body.lastExitCode===null?{lastExitCode:body.lastExitCode}:{}),
+    ...(typeof body.outputTail==="string"?{outputTail:body.outputTail.slice(-8000)}:{}), ...(commandHistory?{commandHistory}:{}),
+    ...(Number.isFinite(body.createdAt)?{createdAt:body.createdAt}:{}), interrupted:body.interrupted===true };
 }
 function normalizeRuntimeSnapshot(body) {
   if (!body || typeof body !== "object" || Array.isArray(body) ||
@@ -245,23 +250,25 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && req.url === "/v1/terminal/sessions") {
     return send(res, 200, { sessions: Object.values(state.terminalSessions) });
   }
-  const terminalMatch = typeof req.url === "string" && req.url.match(/^\/v1\/terminal\/sessions\/([^/]+)\/checkpoint$/);
+  const terminalMatch = typeof req.url === "string" && req.url.match(/^\/v1\/terminal\/sessions\/([^/]+)\/checkpoint(?:\?.*)?$/);
   let terminalSessionId = "";
   try { terminalSessionId = terminalMatch ? decodeURIComponent(terminalMatch[1]) : ""; } catch {}
   if (terminalMatch && !validSessionId(terminalSessionId)) return send(res, 400, { error: "INVALID_SESSION_ID" });
-  if (terminalMatch && req.method === "GET") {
-    const session = state.terminalSessions[terminalSessionId];
-    return session ? send(res, 200, { session }) : send(res, 404, { error: "SESSION_NOT_FOUND" });
-  }
-  if (terminalMatch && req.method === "POST") {
+  if (terminalMatch && (req.method === "GET" || req.method === "POST")) {
     try {
-      const body = await readJson(req);
-      const session = normalizeTerminalSnapshot(body, terminalSessionId);
-      if (!session) return send(res, 400, { error: "INVALID_TERMINAL_CHECKPOINT" });
-      state.terminalSessions[session.sessionId] = session;
-      await persistState();
-      return send(res, 200, { saved: true, session });
-    } catch (error) { return send(res, error?.message === "BODY_TOO_LARGE" ? 413 : 400, { error: "INVALID_TERMINAL_CHECKPOINT" }); }
+      const url=new URL(req.url,"http://runtime.internal");
+      const body=req.method==="POST"?await readJson(req):null;
+      const workspaceId=req.method==="GET"?url.searchParams.get("workspaceId"):body?.workspaceId;
+      if(!validWorkspaceId(workspaceId)||(body&&body.workspaceId!==workspaceId)) return send(res,400,{error:"INVALID_WORKSPACE"});
+      const key=terminalKey(workspaceId,terminalSessionId);
+      if(req.method==="GET"){const session=state.terminalSessions[key];return session?send(res,200,{session}):send(res,404,{error:"SESSION_NOT_FOUND"});}
+      const session=normalizeTerminalSnapshot(body,terminalSessionId);
+      if(!session)return send(res,400,{error:"INVALID_TERMINAL_CHECKPOINT"});
+      const existing=state.terminalSessions[key];
+      const saved={...(existing||{}),...session,workspaceId,commandHistory:session.commandHistory??existing?.commandHistory??[],
+        commandResults:existing?.commandResults??{},createdAt:existing?.createdAt??session.createdAt??Date.now()};
+      state.terminalSessions[key]=saved;await persistState();return send(res,200,{saved:true,session:saved});
+    }catch(error){return send(res,error?.message==="BODY_TOO_LARGE"?413:400,{error:"INVALID_TERMINAL_CHECKPOINT"});}
   }
 
   if (req.method === "GET" && req.url.startsWith("/v1/terminal/sessions?")) {
@@ -271,8 +278,10 @@ const server = http.createServer(async (req, res) => {
       .filter(session => session && session.workspaceId === workspaceId)
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
       .slice(0, 25)
-      .map(session => ({ sessionId: session.sessionId, workspaceId, outputTail: session.outputTail || "",
-        lastCommandId: session.lastCommandId || null, interrupted: session.interrupted === true, createdAt: session.createdAt || 0 }));
+      .map(session => ({ sessionId:session.sessionId,workspaceId,workingDirectory:session.workingDirectory||"/workspace",shell:session.shell||"restricted",
+        outputTail:session.outputTail||"",lastCommandId:session.lastCommandId||null,lastExitCode:session.lastExitCode??null,
+        commandHistory:Array.isArray(session.commandHistory)?session.commandHistory.slice(-100):[],
+        interrupted:session.interrupted===true,createdAt:session.createdAt||0 }));
     return send(res, 200, { sessions });
   }
   if (req.method === "POST" && req.url === "/v1/terminal/execute") {
@@ -439,9 +448,11 @@ function attachTerminalWebSocket(socket, ticket, releaseSocket) {
     sessionId, workspaceId, workingDirectory: "/workspace", shell: "restricted",
     commandHistory: [], commandResults: {}, interrupted: false, createdAt: Date.now(),
   };
-  sendWebSocketFrame(socket, 0x1, JSON.stringify({
-    type: "ready", sessionId, outputTail: session.outputTail || "", interrupted: session.interrupted === true,
-  }));
+  const wasInterrupted=session.interrupted===true;
+  sendWebSocketFrame(socket,0x1,JSON.stringify({type:"ready",sessionId,outputTail:session.outputTail||"",
+    commandHistory:Array.isArray(session.commandHistory)?session.commandHistory.slice(-100):[],
+    lastCommandId:session.lastCommandId||null,lastExitCode:session.lastExitCode??null,interrupted:wasInterrupted}));
+  if(wasInterrupted){session.interrupted=false;state.terminalSessions[key]=session;persistState().catch(()=>{});}
   let buffer = Buffer.alloc(0);
   let queued = Promise.resolve();
   let commandWindowStarted = Date.now();
@@ -588,6 +599,10 @@ server.on("upgrade", async (req, socket) => {
     socket.destroy();
     return;
   }
+  const sessionKey=terminalKey(ticket.workspaceId,ticket.sessionId);
+  if(!state.terminalSessions[sessionKey])state.terminalSessions[sessionKey]={sessionId:ticket.sessionId,workspaceId:ticket.workspaceId,
+    workingDirectory:"/workspace",shell:"restricted",commandHistory:[],commandResults:{},outputTail:"",interrupted:false,createdAt:Date.now()};
+  try{await persistState();}catch{releaseSocket();socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");socket.destroy();return;}
   const accept = createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
   socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
     accept + "\r\n\r\n");
