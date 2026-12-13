@@ -204,9 +204,9 @@ export async function enqueueDueSchedules(db: D1Database, workspaceId: string): 
 }
 
 /**
- * Processes a small, bounded number of queued workspaces per scheduled run.
- * It deliberately does nothing until an operator configures a self-hosted
- * local runtime. No hosted or paid model provider is selected as a fallback.
+ * Processes bounded work for exactly one explicitly configured workspace.
+ * Missing workspace scope or local-runtime configuration fails closed.
+ * No hosted or paid model provider is selected as a fallback.
  */
 export async function runAgentWorker(env: AgentWorkerEnv): Promise<{
   status: "disabled" | "runtime_unavailable" | "idle" | "processed";
