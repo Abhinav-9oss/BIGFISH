@@ -68,7 +68,7 @@ test("creates tasks only when the optional agent belongs to the workspace and au
   });
   assert.equal(fake.batches.length, 1);
   assert.equal(fake.batches[0].length, 2);
-  assert.match(fake.batches[0][0].sql, /EXISTS \(SELECT 1 FROM agents WHERE id = \? AND workspace_id = \?\)/);
+  assert.match(fake.batches[0][0].sql, /EXISTS \(SELECT 1 FROM agents WHERE id = \? AND workspace_id = \? AND status = 'active'\)/);
   assert.deepEqual(fake.batches[0][0].values, [
     "task-1", "workspace-1", "agent-1", "Run", "{}", 3, "agent-1", "agent-1", "workspace-1",
   ]);
