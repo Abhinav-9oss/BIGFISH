@@ -22,7 +22,8 @@ function createFakeD1({ rows = [], deleteChanges = 1 } = {}) {
     },
     async batch(statements) {
       batches.push(statements);
-      return statements.map(() => ({ success: true, meta: { changes: 1 } }));
+      const changed = statements[0]?.sql.startsWith("DELETE FROM memories") ? deleteChanges : 1;
+      return statements.map((_, index) => ({ success: true, meta: { changes: index === 0 ? changed : changed } }));
     },
   };
   return { db, prepared, batches };
@@ -85,20 +86,24 @@ test("rejects malformed or oversized memory before writing", async () => {
   assert.equal(fake.batches.length, 0);
 });
 
-test("deletes only within workspace and user scope and writes an audit event after success", async () => {
+test("deletes only within workspace and user scope with an atomic audit event", async () => {
   const fake = createFakeD1();
   const repository = new D1MemoryRepository(fake.db);
   assert.equal(await repository.deleteForUser("workspace-1", "user-1", "memory-1"), true);
   assert.deepEqual(fake.prepared[0].values, ["memory-1", "workspace-1", "user-1"]);
   assert.match(fake.prepared[0].sql, /scope = 'user'/);
+  assert.match(fake.prepared[1].sql, /WHERE changes\(\) = 1/);
   assert.equal(fake.prepared[1].values[1], "workspace-1");
   assert.equal(fake.prepared[1].values[2], "user-1");
   assert.equal(fake.prepared[1].values[3], "memory.deleted");
   assert.equal(fake.prepared[1].values[5], "memory-1");
+  assert.equal(fake.batches.length, 1);
+  assert.equal(fake.batches[0].length, 2);
 });
 
 test("does not create an audit event when the scoped memory does not exist", async () => {
   const fake = createFakeD1({ deleteChanges: 0 });
   assert.equal(await new D1MemoryRepository(fake.db).deleteForUser("workspace-1", "user-1", "missing"), false);
-  assert.equal(fake.prepared.length, 1);
+  assert.equal(fake.prepared.length, 2);
+  assert.equal(fake.batches.length, 1);
 });
