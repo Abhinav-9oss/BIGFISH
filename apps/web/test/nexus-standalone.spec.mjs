@@ -30,6 +30,8 @@ test("NEXUS Browser runs locally without a remote browser service", async ({ pag
   await expect(frame).toHaveAttribute("src", "about:blank");
   await page.getByRole("button", { name: "YouTube" }).click();
   await expect(frame).toHaveAttribute("src", "https://www.youtube.com/");
+  await expect(frame).toHaveAttribute("sandbox", "allow-forms allow-scripts allow-popups allow-popups-to-escape-sandbox");
+  expect(await frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
   await expect(page.getByText(/no cloud computer|no paid browser service/i)).toBeVisible();
   await expect(page.getByRole("button", { name: /Open tab/ })).toBeVisible();
 });
