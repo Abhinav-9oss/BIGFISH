@@ -19,6 +19,8 @@ const MAX_TEXT_CHARS = 16_000;
 const MAX_SNAPSHOT_BYTES = 64_000;
 const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024;
 const PAGE_INSPECTION_TIMEOUT_MS = 5_000;
+const SKIP_BROWSER_START_FOR_TESTS = process.env.NODE_ENV === "test"
+  && process.env.BROWSER_RUNTIME_TEST_SKIP_BROWSER_START === "1";
 const providerConfig = getBrowserProviderConfig(process.env);
 const configuredLifetime = Number(process.env.BROWSER_SESSION_MAX_LIFETIME_MS || 900_000);
 const SESSION_MAX_LIFETIME_MS = Number.isFinite(configuredLifetime)
@@ -347,7 +349,7 @@ async function handle(req, res) {
   if (!authorized(req)) return send(res, 401, { error: "UNAUTHORIZED" });
   const url = new URL(req.url || "/", "http://runtime.local");
   if (req.method === "GET" && url.pathname === "/health") {
-    return send(res, 200, { ready: Boolean(browser?.isConnected()), sessions: sessions.size, maxSessions: MAX_SESSIONS });
+    return send(res, 200, { ready: SKIP_BROWSER_START_FOR_TESTS || Boolean(browser?.isConnected()), sessions: sessions.size, maxSessions: MAX_SESSIONS });
   }
   try {
     if (req.method === "POST" && url.pathname === "/v1/sessions") {
@@ -449,7 +451,7 @@ const cleanup = setInterval(() => {
 cleanup.unref();
 
 async function start() {
-  browser = await connectBrowser(chromium, process.env);
+  if (!SKIP_BROWSER_START_FOR_TESTS) browser = await connectBrowser(chromium, process.env);
   server.listen(PORT, "0.0.0.0", () => {
     console.log(JSON.stringify({ event: "bigfish.browser_runtime.started", port: PORT, maxSessions: MAX_SESSIONS }));
   });
