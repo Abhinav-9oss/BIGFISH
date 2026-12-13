@@ -46,6 +46,7 @@ test("lists only the requested user's workspace memories and maps consent safely
   assert.deepEqual(fake.prepared[0].values, ["workspace-1", "user-1"]);
   assert.match(fake.prepared[0].sql, /workspace_id = \?/);
   assert.match(fake.prepared[0].sql, /user_id = \?/);
+  assert.match(fake.prepared[0].sql, /scope = 'user'/);
   assert.match(fake.prepared[0].sql, /ORDER BY created_at DESC LIMIT 100/);
 });
 
