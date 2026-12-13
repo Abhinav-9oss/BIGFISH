@@ -49,7 +49,7 @@ self.addEventListener("message", async event => {
     warn:(...v)=>emit("warn",args(v)), error:(...v)=>emit("console_error",args(v))
   });
   try {
-    for (const api of ["Worker", "SharedWorker"]) {
+    for (const api of ["Worker", "SharedWorker", "postMessage"]) {
       try {
         Object.defineProperty(self, api, { value: undefined, configurable: false, writable: false });
       } catch {}
