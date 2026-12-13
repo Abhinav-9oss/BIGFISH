@@ -225,3 +225,51 @@ export interface ScheduleRepository {
 }
 
 
+
+
+export type UserMemorySource = "user_created" | "user_approved_summary" | "system";
+
+export interface UserMemoryRecord {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  memoryType: string;
+  content: string;
+  metadataJson: string;
+  source: UserMemorySource;
+  trainingConsent: boolean;
+  createdAt: string;
+  expiresAt: string | null;
+}
+
+export interface CreateUserMemoryInput {
+  id: string;
+  workspaceId: string;
+  userId: string;
+  memoryType: string;
+  content: string;
+  metadataJson: string;
+  expiresAt: string | null;
+}
+
+export interface CreatedUserMemory {
+  id: string;
+  memoryType: string;
+  content: string;
+  metadataJson: string;
+  source: "user_created";
+  trainingConsent: false;
+}
+
+/**
+ * User-owned memory persistence. Implementations must scope every read/delete
+ * by both workspace and user. Creation and deletion record audit evidence
+ * atomically with the corresponding memory mutation.
+ */
+export interface UserMemoryRepository {
+  listForUser(workspaceId: string, userId: string): Promise<UserMemoryRecord[]>;
+  createForUser(input: CreateUserMemoryInput): Promise<CreatedUserMemory>;
+  deleteForUser(workspaceId: string, userId: string, memoryId: string): Promise<boolean>;
+}
+
+

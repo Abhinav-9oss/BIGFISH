@@ -3,6 +3,7 @@ import { handleOutboundWorkerRequest } from "./outbound-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
 import { BrowserRuntimeError, HttpBrowserRuntime } from "./browser-execution-client.js";
 import { D1WorkspaceRepository } from "./d1-workspace-repository.js";
+import { D1MemoryRepository } from "./d1-memory-repository.js";
 import { D1ScheduleRepository } from "./schedule-store.js";
 import { D1AgentRepository } from "./agent-store.js";
 import { D1ProjectRepository } from "./d1-project-repository.js";
@@ -662,10 +663,21 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     let session;
     try { session = await requireSession(request, env); } catch { return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin); }
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
-    const rows = await env.DB.prepare(
-      "SELECT id,memory_type,content,metadata_json,source,training_consent,created_at,expires_at FROM memories WHERE workspace_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 100",
-    ).bind(session.membership.workspace_id, session.membership.id).all();
-    return json({ memories: rows.results ?? [] }, 200, corsOrigin);
+    const rows = await new D1MemoryRepository(env.DB).listForUser(
+      session.membership.workspace_id, session.membership.id,
+    );
+    return json({
+      memories: rows.map((memory) => ({
+        id: memory.id,
+        memory_type: memory.memoryType,
+        content: memory.content,
+        metadata_json: memory.metadataJson,
+        source: memory.source,
+        training_consent: memory.trainingConsent ? 1 : 0,
+        created_at: memory.createdAt,
+        expires_at: memory.expiresAt,
+      })),
+    }, 200, corsOrigin);
   }
 
   if (request.method === "POST" && url.pathname === "/v1/memories") {
@@ -683,13 +695,25 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     }
     const id = crypto.randomUUID();
     try {
-      await env.DB.batch([
-        env.DB.prepare("INSERT INTO memories (id,workspace_id,user_id,scope,memory_type,content,metadata_json,source,training_consent,expires_at) VALUES (?,?,?,'user',?,?,?,'user_created',0,?)")
-          .bind(id, session.membership.workspace_id, session.membership.id, memoryType, content, metadata, expiresAt),
-        env.DB.prepare("INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)")
-          .bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "memory.created", "memory", id),
-      ]);
-      return json({ memory: { id, memoryType, content, metadata, source: "user_created", trainingConsent: false } }, 201, corsOrigin);
+      const memory = await new D1MemoryRepository(env.DB).createForUser({
+        id,
+        workspaceId: session.membership.workspace_id,
+        userId: session.membership.id,
+        memoryType,
+        content,
+        metadataJson: metadata,
+        expiresAt,
+      });
+      return json({
+        memory: {
+          id: memory.id,
+          memoryType: memory.memoryType,
+          content: memory.content,
+          metadata: JSON.parse(memory.metadataJson) as Record<string, unknown>,
+          source: memory.source,
+          trainingConsent: memory.trainingConsent,
+        },
+      }, 201, corsOrigin);
     } catch {
       return json({ error: "MEMORY_CREATE_FAILED" }, 503, corsOrigin);
     }
@@ -701,11 +725,10 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
     const id = decodeURIComponent(url.pathname.slice("/v1/memories/".length));
     if (!id || id.length > 80) return json({ error: "INVALID_MEMORY_ID" }, 400, corsOrigin);
-    const result = await env.DB.prepare("DELETE FROM memories WHERE id = ? AND workspace_id = ? AND user_id = ? AND scope = 'user'")
-      .bind(id, session.membership.workspace_id, session.membership.id).run();
-    if (!result.meta.changes) return json({ error: "MEMORY_NOT_FOUND" }, 404, corsOrigin);
-    await env.DB.prepare("INSERT INTO audit_events (id,workspace_id,actor_id,action,resource_type,resource_id) VALUES (?,?,?,?,?,?)")
-      .bind(crypto.randomUUID(), session.membership.workspace_id, session.membership.id, "memory.deleted", "memory", id).run();
+    const deleted = await new D1MemoryRepository(env.DB).deleteForUser(
+      session.membership.workspace_id, session.membership.id, id,
+    );
+    if (!deleted) return json({ error: "MEMORY_NOT_FOUND" }, 404, corsOrigin);
     return json({ deleted: true }, 200, corsOrigin);
   }
 
