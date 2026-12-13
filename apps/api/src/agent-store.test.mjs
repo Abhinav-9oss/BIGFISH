@@ -90,6 +90,7 @@ test("creates an agent only when its optional manager belongs to the workspace",
   assert.equal(fake.batches.length, 1);
   assert.match(fake.batches[0][0].sql, /EXISTS/);
   assert.deepEqual(fake.batches[0][0].values.slice(-3), ["manager-1", "manager-1", "workspace-1"]);
+  assert.match(fake.batches[0][1].sql, /changes\(\) = 1/);
   assert.match(fake.batches[0][1].sql, /agent\.created/);
   assert.deepEqual(fake.batches[0][1].values.slice(1), [
     "workspace-1", "owner-1", "agent.created", "agent", "agent-1", "agent-1", "workspace-1",
