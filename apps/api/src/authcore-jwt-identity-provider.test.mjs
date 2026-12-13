@@ -83,6 +83,14 @@ test("rejects expired, overlong-lived and not-yet-valid tokens", async () => {
   }
 });
 
+test("reports no auth signing availability when JWKS has no usable signing key", async () => {
+  const value = await fixture({ jwkUse: "enc" });
+  const provider = new AuthCoreJwtIdentityProvider(
+    "https://auth.example.test", value.url, value.fetcher, () => now,
+  );
+  assert.equal(await provider.checkAvailability(), 0);
+});
+
 test("rejects a JWKS key that is not authorized for signatures", async () => {
   const value = await fixture({ jwkUse: "enc" });
   const result = await new AuthCoreJwtIdentityProvider("https://auth.example.test", value.url, value.fetcher, () => now)
