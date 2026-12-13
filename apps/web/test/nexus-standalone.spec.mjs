@@ -24,10 +24,25 @@ test("NEXUS Browser runs locally without a remote browser service", async ({ pag
   await page.getByRole("button", { name: "NEXUS Browser" }).first().click();
   const frame = page.getByTitle("NEXUS local web browser");
   await expect(frame).toHaveAttribute("src", "about:blank");
+  await page.getByRole("textbox", { name: "Website address" }).fill("http://example.com");
+  await page.getByRole("button", { name: "Go" }).click();
+  await expect(page.getByRole("alert")).toContainText("HTTPS");
+  await expect(frame).toHaveAttribute("src", "about:blank");
   await page.getByRole("button", { name: "YouTube" }).click();
   await expect(frame).toHaveAttribute("src", "https://www.youtube.com/");
   await expect(page.getByText(/no cloud computer|no paid browser service/i)).toBeVisible();
   await expect(page.getByRole("button", { name: /Open tab/ })).toBeVisible();
+});
+
+
+test("NEXUS Knowledge is searchable and available offline", async ({ page }) => {
+  await page.goto("/nexus.html");
+  await expect(page.getByText("100% LOCAL WORKSPACE · NO CLOUD BROWSER")).toBeVisible();
+  await page.getByRole("button", { name: "NEXUS Knowledge" }).first().click();
+  await expect(page.getByRole("heading", { name: "NEXUS Knowledge" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Search NEXUS knowledge" }).fill("IndexedDB");
+  await expect(page.getByRole("heading", { name: "Understand local storage" })).toBeVisible();
+  await expect(page.getByText(/curated offline knowledge pack/i)).toBeVisible();
 });
 
 test("local files survive reload through IndexedDB", async ({ page }) => {
