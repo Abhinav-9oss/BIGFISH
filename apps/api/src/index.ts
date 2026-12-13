@@ -152,6 +152,9 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   if (request.method === "GET" && url.pathname === "/health/auth") {
     try {
       const keyCount = await getIdentityProvider(env).checkAvailability();
+      if (keyCount < 1) {
+        return json({ ok: false, service: "authcore-verifier", jwks: "no_signing_keys", keys: 0 }, 503, corsOrigin);
+      }
       return json({ ok: true, service: "authcore-verifier", jwks: "available", keys: keyCount }, 200, corsOrigin);
     } catch {
       return json({ ok: false, service: "authcore-verifier", jwks: "unavailable" }, 503, corsOrigin);
