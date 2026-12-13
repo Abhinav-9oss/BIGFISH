@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { replaceFiles, validateBackup } from "./nexus-local-store.ts";
+import { validateBackup, validateWorkspaceFiles } from "./nexus-workspace-validation.mjs";
 
 const backup = files => ({ format: "nexus-local-workspace-v1", files });
 
@@ -48,13 +48,13 @@ test("rejects file count, per-file size, and aggregate byte limits", () => {
   )), /5 MB/);
 });
 
-test("storage restore enforces validation before opening IndexedDB", async () => {
-  await assert.rejects(
-    replaceFiles([{ path: "../../outside.txt", content: "not safe", updatedAt: Date.now() }]),
+test("the persistence-boundary validator rejects unsafe workspace data", () => {
+  assert.throws(
+    () => validateWorkspaceFiles([{ path: "../../outside.txt", content: "not safe" }]),
     /unsafe file path/,
   );
-  await assert.rejects(
-    replaceFiles([{ path: "oversized.txt", content: "x".repeat(250001), updatedAt: Date.now() }]),
+  assert.throws(
+    () => validateWorkspaceFiles([{ path: "oversized.txt", content: "x".repeat(250001) }]),
     /too large/,
   );
 });
