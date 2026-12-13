@@ -73,7 +73,10 @@ async function providerRequest(fetchImpl, url, options) {
   }
   if (!response.ok) {
     // Do not surface response bodies: provider errors can contain account or session details.
-    const retryAfterSeconds = Number(response.headers?.get?.("retry-after"));
+    const rawRetryAfter = response.headers?.get?.("retry-after");
+    const retryAfterSeconds = rawRetryAfter === null || rawRetryAfter === undefined
+      ? Number.NaN
+      : Number(rawRetryAfter);
     const retryAfterMs = response.status === 429 && Number.isFinite(retryAfterSeconds)
       && retryAfterSeconds >= 0
       ? Math.min(retryAfterSeconds * 1_000, 24 * 60 * 60 * 1_000)
