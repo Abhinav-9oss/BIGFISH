@@ -117,7 +117,7 @@ test("remote-cdp provider redacts credential-bearing endpoint details from conne
 test("cloudflare-browser-run provider is wired through the provider selector", async () => {
   const accountId = "0123456789abcdef0123456789abcdef";
   const sessionId = "1909cef7-23e8-4394-bc31-27404bf4348f";
-  const endpoint = `wss://api.cloudflare.com/client/v4/accounts/${accountId}/browser-rendering/devtools/browser/${sessionId}`;
+  const endpoint = `wss://api.cloudflare.com/client/v4/accounts/${accountId}/browser-run/devtools/browser/${sessionId}`;
   const browser = fakeBrowser();
   const chromium = {
     launch: async () => { throw new Error("unexpected local launch"); },
