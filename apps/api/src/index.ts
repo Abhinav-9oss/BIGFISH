@@ -1,6 +1,9 @@
 import { runAgentWorker } from "./agent-worker.js";
-import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
 import { handleShadowEnvironmentRequest } from "./shadow-environments.js";
+import { handleOutboundWorkerRequest } from "./outbound-worker.js";
+import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
+import { BrowserRuntimeError, HttpBrowserRuntime } from "./browser-execution-client.js";
+import { D1WorkspaceRepository } from "./d1-workspace-repository.js";
 
 interface Env {
   DB: D1Database;
@@ -12,6 +15,15 @@ interface Env {
   LOCAL_RUNTIME_TOKEN?: string;
   TERMINAL_TICKET_SECRET?: string;
   LOCAL_MODEL_ID?: string;
+  BROWSER_RUNTIME_URL?: string;
+  BROWSER_RUNTIME_TOKEN?: string;
+  WORKER_AGENT_TOKEN?: string;
+  WORKER_AGENT_WORKSPACE_ID?: string;
+  LOCAL_RUNTIME_KIND?: string;
+  LOCAL_RUNTIME_MAX_CONCURRENCY?: string;
+  LOCAL_RUNTIME_MAX_DAILY_TASKS?: string;
+  LOCAL_RUNTIME_MAX_INPUT_CHARS?: string;
+  LOCAL_RUNTIME_MAX_OUTPUT_TOKENS?: string;
   COMMUNITY_COMPUTE_ENABLED?: string;
   COMPUTE_MAX_DAILY_TASKS?: string;
 }
@@ -41,9 +53,10 @@ function isAllowedOrigin(origin: string, env: Env): boolean {
   if (allowedOrigins(env).includes(origin)) return true;
   try {
     const parsed = new URL(origin);
-    // Cloudflare Pages branch/deployment previews for this project use
-    // subdomains of bigfish-web.pages.dev. Do not allow arbitrary origins.
     return parsed.protocol === "https:"
+      && parsed.port === ""
+      && !parsed.username
+      && !parsed.password
       && parsed.hostname.endsWith(".bigfish-web.pages.dev")
       && parsed.hostname.length > "bigfish-web.pages.dev".length;
   } catch {
@@ -140,6 +153,39 @@ async function verifyBearer(request: Request, env: Env, onFailure?: (reason: str
   }
 }
 
+async function ensureWorkspace(env: Env, claims: AuthClaims) {
+  const displayName = typeof claims.name === "string" ? claims.name.slice(0, 100) : null;
+  const result = await new D1WorkspaceRepository(env.DB).ensurePersonalWorkspace({
+    userId: claims.sub,
+    email: claims.email,
+    displayName,
+  });
+  return {
+    user: {
+      id: result.user.id,
+      email: result.user.email,
+      display_name: result.user.displayName,
+    },
+    workspace: result.workspace,
+  };
+}
+
+async function requireSession(request: Request, env: Env) {
+  const claims = await verifyBearer(request, env);
+  if (!claims) return null;
+  const record = await new D1WorkspaceRepository(env.DB).findPersonalMembership(claims.sub);
+  if (!record) return null;
+  return {
+    claims,
+    membership: {
+      workspace_id: record.workspaceId,
+      role: record.role,
+      id: record.userId,
+      email: record.email,
+      display_name: record.displayName,
+    },
+  };
+}
 
 type TerminalTicketPayload = {
   v: 1; sub: string; workspaceId: string; sessionId: string;
@@ -180,48 +226,6 @@ async function verifyTerminalTicket(ticket: string, secret: string): Promise<Ter
   } catch { return null; }
 }
 
-function workspaceIdFor(userId: string): string {
-  return "personal_" + userId;
-}
-
-async function ensureWorkspace(env: Env, claims: AuthClaims) {
-  const userId = claims.sub;
-  const email = claims.email.toLowerCase();
-  const displayName = typeof claims.name === "string" ? claims.name.slice(0, 100) : null;
-  const workspaceId = workspaceIdFor(userId);
-  await env.DB.batch([
-    env.DB.prepare(
-      "INSERT INTO users (id,email,display_name) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET email=excluded.email, display_name=COALESCE(excluded.display_name,users.display_name)",
-    ).bind(userId, email, displayName),
-    env.DB.prepare(
-      "INSERT OR IGNORE INTO workspaces (id,name) VALUES (?,?)",
-    ).bind(workspaceId, displayName ? displayName + "'s workspace" : "Personal workspace"),
-    env.DB.prepare(
-      "INSERT OR IGNORE INTO workspace_members (workspace_id,user_id,role) VALUES (?,?, 'owner')",
-    ).bind(workspaceId, userId),
-    env.DB.prepare(
-      "INSERT OR IGNORE INTO usage_budgets (workspace_id,enabled,daily_limit_usd,per_request_limit_usd) VALUES (?,0,0,0)",
-    ).bind(workspaceId),
-  ]);
-  const [user, workspace] = await Promise.all([
-    env.DB.prepare("SELECT id,email,display_name FROM users WHERE id = ?").bind(userId).first<{ id: string; email: string; display_name: string | null }>(),
-    env.DB.prepare("SELECT id,name FROM workspaces WHERE id = ?").bind(workspaceId).first<{ id: string; name: string }>(),
-  ]);
-  if (!user || !workspace) throw new Error("Could not initialize the user's workspace");
-  return { user, workspace };
-}
-
-async function requireSession(request: Request, env: Env) {
-  const claims = await verifyBearer(request, env);
-  if (!claims) return null;
-  const membership = await env.DB.prepare(
-    "SELECT wm.workspace_id, wm.role, u.id, u.email, u.display_name FROM workspace_members wm JOIN users u ON u.id = wm.user_id WHERE wm.user_id = ? AND wm.workspace_id = ?",
-  ).bind(claims.sub, workspaceIdFor(claims.sub)).first<{
-    workspace_id: string; role: string; id: string; email: string; display_name: string | null;
-  }>();
-  if (!membership) return null;
-  return { claims, membership };
-}
 
 type ChatMessageRow = { id: string; user_id: string; display_name: string; body: string; created_at: string };
 
@@ -242,6 +246,10 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       },
     });
   }
+
+  // Service-to-service worker routes use separate shared-token and workspace-scope authentication.
+  const outboundWorkerResponse = await handleOutboundWorkerRequest(request, env);
+  if (outboundWorkerResponse) return outboundWorkerResponse;
 
   if (url.pathname.startsWith("/v1/shadow/environments")) {
     let session;
@@ -317,7 +325,6 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       return json({ error: "SESSION_INITIALIZATION_FAILED" }, 503, corsOrigin);
     }
   }
-
   if (request.method === "GET" && url.pathname === "/v1/session") {
     const session = await requireSession(request, env);
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
@@ -326,8 +333,6 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       workspace: { id: session.membership.workspace_id, role: session.membership.role },
     }, 200, corsOrigin);
   }
-
-
 
   if (request.method === "POST" && url.pathname === "/v1/terminal/ticket") {
     let session;
@@ -452,6 +457,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       return json({ error: "TERMINAL_RUNTIME_UNAVAILABLE" }, 503, corsOrigin);
     }
   }
+
 
   if (url.pathname === "/v1/agent-os/status" && request.method === "GET") {
     // Reject requests without a bearer token before touching auth services or D1.
@@ -1158,6 +1164,183 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   }
 
 
+
+
+  const browserSessionMatch = url.pathname.match(/^\/v1\/browser\/sessions(?:\/([^/]+)\/(navigate|inspect|screenshot|close|follow-link|search))?$/);
+  if (browserSessionMatch) {
+    let session;
+    try {
+      session = await requireSession(request, env);
+    } catch {
+      return json({ error: "AUTH_VERIFICATION_UNAVAILABLE" }, 503, corsOrigin);
+    }
+    if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
+    if (session.membership.role !== "owner" && session.membership.role !== "admin") {
+      return json({ error: "FORBIDDEN" }, 403, corsOrigin);
+    }
+    if (!env.BROWSER_RUNTIME_URL?.trim() || !env.BROWSER_RUNTIME_TOKEN?.trim()) {
+      return json({ error: "BROWSER_RUNTIME_NOT_CONFIGURED" }, 503, corsOrigin);
+    }
+
+    let runtime: HttpBrowserRuntime;
+    try {
+      runtime = new HttpBrowserRuntime(env.BROWSER_RUNTIME_URL, env.BROWSER_RUNTIME_TOKEN);
+    } catch {
+      return json({ error: "BROWSER_RUNTIME_CONFIGURATION_INVALID" }, 503, corsOrigin);
+    }
+
+    const publicSessionId = browserSessionMatch[1];
+    const action = browserSessionMatch[2];
+    if (!publicSessionId) {
+      if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405, corsOrigin);
+      try {
+        await env.DB.prepare(
+          "DELETE FROM browser_sessions WHERE expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now') OR hard_expires_at<=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        ).run();
+        const id = crypto.randomUUID();
+        const createdAt = Date.now();
+        const provisionalExpiresAt = new Date(createdAt + 10 * 60 * 1000).toISOString();
+        const provisionalHardExpiresAt = new Date(createdAt + 15 * 60 * 1000).toISOString();
+        const reservation = await env.DB.prepare(
+          "INSERT INTO browser_sessions (id,workspace_id,user_id,runtime_session_id,expires_at,hard_expires_at) SELECT ?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM browser_sessions WHERE workspace_id=? AND user_id=? AND expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now') AND hard_expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')) < 2",
+        ).bind(
+          id,
+          session.membership.workspace_id,
+          session.membership.id,
+          "pending:" + id,
+          provisionalExpiresAt,
+          provisionalHardExpiresAt,
+          session.membership.workspace_id,
+          session.membership.id,
+        ).run();
+        if (Number(reservation.meta?.changes ?? 0) !== 1) {
+          return json({ error: "BROWSER_SESSION_LIMIT_REACHED" }, 429, corsOrigin);
+        }
+
+        let remote: Awaited<ReturnType<HttpBrowserRuntime["createSession"]>> | undefined;
+        try {
+          remote = await runtime.createSession();
+          const hardExpiresAt = new Date(createdAt + remote.maxLifetimeMs).toISOString();
+          const expiresAt = new Date(Math.min(createdAt + remote.expiresInMs, createdAt + remote.maxLifetimeMs)).toISOString();
+          const persisted = await env.DB.prepare(
+            "UPDATE browser_sessions SET runtime_session_id=?,expires_at=?,hard_expires_at=? WHERE id=? AND workspace_id=? AND user_id=?",
+          ).bind(
+            remote.sessionId,
+            expiresAt,
+            hardExpiresAt,
+            id,
+            session.membership.workspace_id,
+            session.membership.id,
+          ).run();
+          if (Number(persisted.meta?.changes ?? 0) !== 1) {
+            await runtime.closeSession(remote.sessionId).catch(() => {});
+            await env.DB.prepare(
+              "DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?",
+            ).bind(id, session.membership.workspace_id, session.membership.id).run();
+            return json({ error: "BROWSER_SESSION_PERSISTENCE_FAILED" }, 503, corsOrigin);
+          }
+          return json({ session: { id, expiresAt } }, 201, corsOrigin);
+        } catch (error) {
+          if (remote) await runtime.closeSession(remote.sessionId).catch(() => {});
+          await env.DB.prepare(
+            "DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?",
+          ).bind(id, session.membership.workspace_id, session.membership.id).run();
+          if (error instanceof BrowserRuntimeError) return json({ error: error.message }, error.status, corsOrigin);
+          return json({ error: "BROWSER_RUNTIME_UNAVAILABLE" }, 503, corsOrigin);
+        }
+      } catch {
+        return json({ error: "BROWSER_SESSION_PERSISTENCE_FAILED" }, 503, corsOrigin);
+      }
+    }
+
+    if (request.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405, corsOrigin);
+    const owned = await env.DB.prepare(
+      "SELECT id,runtime_session_id,expires_at,hard_expires_at FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=? LIMIT 1",
+    ).bind(publicSessionId, session.membership.workspace_id, session.membership.id).first<{
+      id: string;
+      runtime_session_id: string;
+      expires_at: string;
+      hard_expires_at: string;
+    }>();
+    if (!owned) return json({ error: "BROWSER_SESSION_NOT_FOUND" }, 404, corsOrigin);
+    if (owned.expires_at <= new Date().toISOString() || owned.hard_expires_at <= new Date().toISOString()) {
+      await env.DB.prepare(
+        "DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?",
+      ).bind(publicSessionId, session.membership.workspace_id, session.membership.id).run();
+      return json({ error: "BROWSER_SESSION_EXPIRED" }, 410, corsOrigin);
+    }
+
+    if (action === "close") {
+      try {
+        await runtime.closeSession(owned.runtime_session_id);
+      } catch {
+        // Runtime TTL remains the cleanup fallback.
+      }
+      await env.DB.prepare(
+        "DELETE FROM browser_sessions WHERE id=? AND workspace_id=? AND user_id=?",
+      ).bind(publicSessionId, session.membership.workspace_id, session.membership.id).run();
+      return json({ closed: true }, 200, corsOrigin);
+    }
+
+    const idleExpiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    await env.DB.prepare(
+      "UPDATE browser_sessions SET last_used_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),expires_at=MIN(?,hard_expires_at) WHERE id=? AND workspace_id=? AND user_id=?",
+    ).bind(idleExpiresAt, publicSessionId, session.membership.workspace_id, session.membership.id).run();
+
+    const readActionBody = async (): Promise<Record<string, unknown>> => {
+      const contentLength = Number(request.headers.get("content-length") || 0);
+      if (contentLength > 4096) throw new BrowserRuntimeError("REQUEST_BODY_TOO_LARGE", 413);
+      const rawBody = await request.text();
+      if (rawBody.length > 4096) throw new BrowserRuntimeError("REQUEST_BODY_TOO_LARGE", 413);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawBody);
+      } catch {
+        throw new BrowserRuntimeError("INVALID_JSON", 400);
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new BrowserRuntimeError("INVALID_JSON", 400);
+      }
+      return parsed as Record<string, unknown>;
+    };
+
+    try {
+      if (action === "navigate") {
+        const body = await readActionBody();
+        const target = typeof body.url === "string" ? body.url.trim() : "";
+        if (!target || target.length > 2048) return json({ error: "INVALID_BROWSER_URL" }, 400, corsOrigin);
+        return json(await runtime.navigate(owned.runtime_session_id, target), 200, corsOrigin);
+      }
+      if (action === "inspect") {
+        return json(await runtime.inspect(owned.runtime_session_id), 200, corsOrigin);
+      }
+      if (action === "follow-link") {
+        const body = await readActionBody();
+        const index = body.index;
+        if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= 25) {
+          return json({ error: "INVALID_BROWSER_LINK_INDEX" }, 400, corsOrigin);
+        }
+        return json(await runtime.followLink(owned.runtime_session_id, index), 200, corsOrigin);
+      }
+      if (action === "search") {
+        const body = await readActionBody();
+        const query = typeof body.query === "string" ? body.query.trim() : "";
+        if (!query || query.length > 300) return json({ error: "INVALID_SEARCH_QUERY" }, 400, corsOrigin);
+        return json(await runtime.search(owned.runtime_session_id, query), 200, corsOrigin);
+      }
+      if (action === "screenshot") {
+        const image = await runtime.screenshot(owned.runtime_session_id);
+        const headers = responseHeaders(corsOrigin);
+        headers.set("Content-Type", "image/png");
+        headers.set("Content-Length", String(image.byteLength));
+        return new Response(image, { status: 200, headers });
+      }
+      return json({ error: "BROWSER_ACTION_NOT_FOUND" }, 404, corsOrigin);
+    } catch (error) {
+      if (error instanceof BrowserRuntimeError) return json({ error: error.message }, error.status, corsOrigin);
+      return json({ error: "BROWSER_RUNTIME_REQUEST_FAILED" }, 503, corsOrigin);
+    }
+  }
 
   return json({ error: "NOT_FOUND" }, 404, corsOrigin);
 }
