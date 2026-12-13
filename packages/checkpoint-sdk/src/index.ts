@@ -29,7 +29,7 @@ export interface CheckpointStore {
   loadLatest(lease: CheckpointLease, adapterType: CheckpointAdapterType): Promise<CheckpointRecord | null>;
   append(lease: CheckpointLease, input: AppendCheckpointInput): Promise<CheckpointRecord>;
 }
-const SENSITIVE_KEY = /password|cookie|set-cookie|token|authorization|secret|credential|private.?key|api.?key|session/i;
+const SENSITIVE_KEY = /password|cookie|set-cookie|access.?token|refresh.?token|authorization|secret|credential|private.?key|api.?key|session.?id/i;
 const SAFE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$/;
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 export function isCheckpointAdapterType(v: unknown): v is CheckpointAdapterType {
@@ -116,12 +116,8 @@ export interface AIContextState {
 function redactText(text: string): string {
   return text
     .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, "Bearer [REDACTED]")
-    .replace(/\bAuthorization\s*:\s*Basic\s+[A-Za-z0-9+/=]+/gi, "Authorization: Basic [REDACTED]")
-    .replace(/\b(password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token)\s*[:=]\s*["']?[^ \t\r\n"'&,;]+/gi, "$1=[REDACTED]")
-    .replace(/\b(sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_-]{20,})\b/g, "[REDACTED]")
-    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[REDACTED]");
+    .replace(/\b(sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{20,})\b/g, "[REDACTED]");
 }
-
 export class AIContextCheckpointAdapter implements CheckpointAdapter<AIContextState, AIContextState> {
   readonly type = "ai-context" as const; readonly version = "1.0.0";
   capture(state: AIContextState): unknown {
@@ -220,3 +216,5 @@ export class WorkflowRecoveryEngine {
       idempotencyKey:"wf:"+await sha256Hex(snapshot.workflowId+"|"+snapshot.workflowVersion+"|"+stepId+"|workflow"),payload,compatibility});
   }
 }
+
+export * from "./adapters.js";
