@@ -61,4 +61,41 @@ db.execute(
 assert register("foreign-node-1234", "workspace-a", "owner-a", "browser") == ("COMPUTE_NODE_ID_CONFLICT", 409)
 assert db.execute("SELECT workspace_id,owner_id FROM compute_nodes WHERE id='foreign-node-1234'").fetchone() == ("workspace-b", "owner-b")
 
-print("Validated revoked-node permanence, explicit paused-node resume, and cross-workspace ID collision isolation")
+
+heartbeat = """
+UPDATE compute_nodes
+SET last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+    updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+WHERE id=? AND workspace_id=? AND owner_id=? AND status='online'
+"""
+paused_result = db.execute(heartbeat, ("paused-node-1234", "workspace-a", "owner-a"))
+assert paused_result.rowcount == 0
+assert db.execute("SELECT status FROM compute_nodes WHERE id='paused-node-1234'").fetchone()[0] == "online"
+
+db.execute(
+    "INSERT INTO compute_nodes (id,workspace_id,owner_id,node_type,status,capabilities_json) VALUES (?,?,?,?,?,?)",
+    ("paused-native-1234", "workspace-a", "owner-a", "native", "paused", "{}"),
+)
+native_heartbeat = """
+INSERT INTO compute_nodes
+  (id,workspace_id,owner_id,node_type,status,capabilities_json,volunteer_consent,sandbox_verified,last_seen_at,updated_at)
+VALUES (?,?,?,'native','online',?,0,0,strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ON CONFLICT(id) DO UPDATE SET status='online',capabilities_json=excluded.capabilities_json,
+  last_seen_at=excluded.last_seen_at,updated_at=excluded.updated_at
+WHERE compute_nodes.workspace_id=excluded.workspace_id
+  AND compute_nodes.owner_id=excluded.owner_id
+  AND compute_nodes.status NOT IN ('revoked','paused')
+"""
+db.execute(native_heartbeat, ("paused-native-1234", "workspace-a", "owner-a", "{}"))
+assert db.execute("SELECT status FROM compute_nodes WHERE id='paused-native-1234'").fetchone()[0] == "paused"
+
+db.execute(
+    "INSERT INTO compute_nodes (id,workspace_id,owner_id,node_type,status,capabilities_json) VALUES (?,?,?,?,?,?)",
+    ("active-browser-1234", "workspace-a", "owner-a", "browser", "online", "{}"),
+)
+active_result = db.execute(heartbeat, ("active-browser-1234", "workspace-a", "owner-a"))
+assert active_result.rowcount == 1
+assert db.execute("SELECT status FROM compute_nodes WHERE id='active-browser-1234'").fetchone()[0] == "online"
+
+print("Validated liveness-only heartbeats and paused/revoked node state preservation")
+
