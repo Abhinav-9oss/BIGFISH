@@ -14,7 +14,7 @@ export interface ClaimedTask {
 export class D1TaskStore {
   constructor(private readonly db: D1Database) {}
 
-  async claimNext(workspaceId: string, workerId: string, leaseSeconds = 90): Promise<ClaimedTask | null> {
+  async claimNext(workspaceId: string, workerId: string, leaseSeconds = 90, requireAgent = false): Promise<ClaimedTask | null> {
     if (!workerId || workerId.length > 100 || !Number.isInteger(leaseSeconds) || leaseSeconds < 15 || leaseSeconds > 300) {
       throw new Error("Invalid task lease configuration");
     }
@@ -35,11 +35,13 @@ export class D1TaskStore {
     }
 
     const leaseId = workerId + ":" + crypto.randomUUID();
+    const agentFilter = requireAgent ? "AND agent_id IS NOT NULL " : "";
+    const subqueryAgentFilter = requireAgent ? "AND t.agent_id IS NOT NULL " : "";
     const result = await this.db.prepare(
       "UPDATE tasks SET status = 'running', attempt_count = attempt_count + 1, worker_id = ?, locked_until = datetime('now', ?), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
-      "WHERE workspace_id = ? AND status = 'queued' AND (scheduled_at IS NULL OR scheduled_at <= datetime('now')) " +
+      "WHERE workspace_id = ? AND status = 'queued' AND (scheduled_at IS NULL OR scheduled_at <= datetime('now')) " + agentFilter +
       "AND (agent_id IS NULL OR EXISTS (SELECT 1 FROM agents a WHERE a.id = tasks.agent_id AND a.workspace_id = tasks.workspace_id AND a.status = 'active')) " +
-      "AND id = (SELECT t.id FROM tasks t WHERE t.workspace_id = ? AND t.status = 'queued' AND (t.scheduled_at IS NULL OR t.scheduled_at <= datetime('now')) " +
+      "AND id = (SELECT t.id FROM tasks t WHERE t.workspace_id = ? AND t.status = 'queued' AND (t.scheduled_at IS NULL OR t.scheduled_at <= datetime('now')) " + subqueryAgentFilter +
       "AND (t.agent_id IS NULL OR EXISTS (SELECT 1 FROM agents a WHERE a.id = t.agent_id AND a.workspace_id = t.workspace_id AND a.status = 'active')) " +
       "AND (t.agent_id IS NULL OR (SELECT COUNT(*) FROM tasks running WHERE running.workspace_id = t.workspace_id AND running.agent_id = t.agent_id AND running.status = 'running' AND (running.locked_until IS NULL OR running.locked_until > datetime('now'))) < COALESCE((SELECT CAST(json_extract(a.configuration_json,'$.maxConcurrency') AS INTEGER) FROM agents a WHERE a.id = t.agent_id AND a.workspace_id = t.workspace_id),1)) " +
       "ORDER BY t.priority ASC, t.created_at ASC LIMIT 1)",
@@ -59,7 +61,7 @@ export class D1TaskStore {
     const resultJson = JSON.stringify(result ?? null);
     if (resultJson.length > 20000) throw new Error("Task result exceeds the storage limit");
     const updated = await this.db.prepare(
-      "UPDATE tasks SET status = 'succeeded', result_json = ?, worker_id = NULL, locked_until = NULL, last_error = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND status = 'running' AND worker_id = ?",
+      "UPDATE tasks SET status = 'succeeded', result_json = ?, worker_id = NULL, locked_until = NULL, last_error = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND status = 'running' AND worker_id = ? AND locked_until > datetime('now')",
     ).bind(resultJson, task.id, task.workspace_id, task.worker_id).run();
     if (updated.meta.changes !== 1) return false;
     await this.addEvent(task.workspace_id, task.id, null, "task.succeeded", { workerId: task.worker_id });
@@ -71,7 +73,7 @@ export class D1TaskStore {
     const nextStatus = task.attempt_count >= task.max_attempts ? "failed" : "queued";
     const delaySeconds = Math.min(300, 15 * 2 ** Math.min(task.attempt_count - 1, 4));
     const updated = await this.db.prepare(
-      "UPDATE tasks SET status = ?, last_error = ?, scheduled_at = CASE WHEN ? = 'queued' THEN datetime('now', '+' || ? || ' seconds') ELSE NULL END, worker_id = NULL, locked_until = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND status = 'running' AND worker_id = ?",
+      "UPDATE tasks SET status = ?, last_error = ?, scheduled_at = CASE WHEN ? = 'queued' THEN datetime('now', '+' || ? || ' seconds') ELSE NULL END, worker_id = NULL, locked_until = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND status = 'running' AND worker_id = ? AND locked_until > datetime('now')",
     ).bind(
       nextStatus, safeCode, nextStatus, delaySeconds,
       task.id, task.workspace_id, task.worker_id,
