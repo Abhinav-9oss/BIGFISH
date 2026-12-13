@@ -1,4 +1,4 @@
-import type { AgentRecord, AgentRepository as SharedAgentRepository, ClaimedTask, IntelligenceMessage, IntelligenceRequest, TaskRepository } from "@bigfish/contracts";
+import type { AgentExecutionRepository as SharedAgentExecutionRepository, AgentRecord, AgentRepository as SharedAgentRepository, ClaimedTask, IntelligenceMessage, IntelligenceRequest, TaskRepository } from "@bigfish/contracts";
 
 /** Backward-compatible name for the shared, provider-neutral task record. */
 export type ExecutableTask = ClaimedTask;
@@ -6,6 +6,7 @@ export type ExecutableTask = ClaimedTask;
 /** Backward-compatible names for shared agent domain contracts. */
 export type ExecutableAgent = AgentRecord;
 export type AgentRepository = SharedAgentRepository;
+export type AgentExecutionRepository = SharedAgentExecutionRepository;
 
 /** Agent execution needs only the task operations it actually invokes. */
 export type TaskExecutionStore = Pick<
@@ -33,7 +34,7 @@ export type AgentExecutionOutcome =
 export class AgentExecutionEngine {
   constructor(
     private readonly tasks: TaskExecutionStore,
-    private readonly agents: AgentRepository,
+    private readonly agents: AgentExecutionRepository,
     private readonly models: AgentModelExecutor,
   ) {}
 
