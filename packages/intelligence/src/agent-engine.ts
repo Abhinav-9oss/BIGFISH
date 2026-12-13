@@ -1,17 +1,7 @@
-import type { IntelligenceMessage, IntelligenceRequest } from "@bigfish/contracts";
+import type { ClaimedTask, IntelligenceMessage, IntelligenceRequest, TaskRepository } from "@bigfish/contracts";
 
-export interface ExecutableTask {
-  id: string;
-  workspace_id: string;
-  agent_id: string | null;
-  title: string;
-  input_json: string;
-  attempt_count: number;
-  max_attempts: number;
-  worker_id: string;
-  delegation_depth: number;
-  parent_task_id: string | null;
-}
+/** Backward-compatible name for the shared, provider-neutral task record. */
+export type ExecutableTask = ClaimedTask;
 
 export interface ExecutableAgent {
   id: string;
@@ -29,12 +19,11 @@ export interface AgentRepository {
   listDirectReports(workspaceId: string, managerAgentId: string): Promise<Array<{id:string;name:string}>>;
 }
 
-export interface TaskExecutionStore {
-  claimNext(workspaceId: string, workerId: string, leaseSeconds?: number): Promise<ExecutableTask | null>;
-  complete(task: ExecutableTask, result: unknown): Promise<boolean>;
-  fail(task: ExecutableTask, errorCode: string): Promise<"retry_scheduled" | "failed" | "lease_lost">;
-  createDelegated(parent: ExecutableTask, agentId: string, title: string, instructions: string, delegationKey: string): Promise<string | null>;
-}
+/** Agent execution needs only the task operations it actually invokes. */
+export type TaskExecutionStore = Pick<
+  TaskRepository,
+  "claimNext" | "complete" | "fail" | "createDelegated"
+>;
 
 export interface AgentModelExecutor {
   execute(workspaceId: string, request: IntelligenceRequest, maxInputTokens: number, maxOutputTokens: number): Promise<{
