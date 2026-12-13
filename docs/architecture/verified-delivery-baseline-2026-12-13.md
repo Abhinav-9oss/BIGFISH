@@ -40,11 +40,11 @@ These PRs must be reviewed and integrated in dependency order. A green check on 
 | #14 | Shadow browser environment control plane | #995 success; D1 Reliability #25 success |
 | #16 | Universal checkpoint engine foundation | #996 success; D1 Reliability #26 success |
 | #17 | Checkpoint SDK and workflow recovery engine | #997 success; D1 Reliability #27 success |
-| #18 | Browser/terminal/runtime recovery adapters | #998 success |
-| #20 | Terminal/runtime checkpoint host recovery | #999 success |
-| #22 | Restricted terminal executor and browser console | #1000 success |
-| #23 | Authenticated WebSocket terminal transport | #1001 success |
-| #25 | Terminal checkpoint recovery integration | #1002 success |
+| #18 | Browser/terminal/runtime recovery adapters | #1115 success |
+| #20 | Terminal/runtime checkpoint host recovery | #1139 success |
+| #22 | Restricted terminal executor and browser console | #1142 success |
+| #23 | Authenticated WebSocket terminal transport | #1143 success |
+| #25 | Terminal checkpoint recovery integration | #1144 success |
 
 These PRs are also open drafts and must be reviewed in dependency order. The restricted terminal is not a general-purpose shell or PTY. Physical Chromebook restart/reopen and live Tunnel checks are still separate acceptance tests.
 
@@ -66,14 +66,14 @@ These PRs are also open drafts and must be reviewed in dependency order. The res
 | #55 | Agent OS status repository | #1059 success |
 | #56 | Intelligence request repository | #1060 success |
 | #57 | Platform status repository | #1061 success |
-| #59 | Provider-neutral identity and secret ports | Final key-validation checks pending (#1065/#1066 at last inspection) |
+| #59 | Provider-neutral identity and secret ports | #1068 success |
 
 These are open draft PRs. PR #58 is a NEXUS change and is intentionally outside this BIGFISH baseline.
 
 ### Additional hardening completed on draft branches
 
 - Shadow-environment listings are scoped to both workspace and authenticated owner.
-- Checkpoint retention limits are enforced in the atomic insert predicate; idempotency replay also binds adapter type/version and task/step metadata.
+- Checkpoint retention limits are enforced in the atomic insert predicate; idempotency replay also binds adapter type/version, task/step, and compatibility metadata.
 - Shadow-state validation is compiled TypeScript and covered by API tests.
 - User-memory deletion, schedule lifecycle changes, and agent creation now write their audit records in the same D1 batch as the state change.
 - Task creation rejects inactive assigned agents; usage settlement rejects invalid token counts and provider identities.
@@ -82,6 +82,9 @@ These are open draft PRs. PR #58 is a NEXUS change and is intentionally outside 
 - Public Global Chat rejects common credential-like values before persistence.
 - Terminal/browser checkpoint text redacts common credential patterns; malformed encoded terminal session identifiers are rejected.
 - AUTHCORE JWKS selection now requires a signing-capable Ed25519 key, and auth health reports unavailable when no usable signing key exists.
+- Browser checkpoint URLs are limited to HTTP(S), URLs with embedded credentials are rejected, and credential-like query/fragment values are redacted.
+- The local runtime container runs non-root with a read-only filesystem, dropped capabilities, no-new-privileges, an authenticated health check, and a tunnel dependency on runtime health; Docker Compose configuration validation passed in CI.
+- CI's read-only production smoke checks reported the deployed API database connected and AUTHCORE JWKS available. This verifies the current mainline deployment's health only; it does not mean the draft-PR features are deployed or that the local runtime host is operational.
 
 All items above remain draft-branch work until reviewed and merged. Green CI on these branches is not production acceptance.
 
