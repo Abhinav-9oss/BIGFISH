@@ -309,6 +309,41 @@ export interface UsageLedger {
 }
 
 
+export interface IntelligenceRequestRecord {
+  id: string;
+  status: string;
+  resultJson: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateIntelligenceRequestInput {
+  id: string;
+  workspaceId: string;
+  agentId: string;
+  actorId: string;
+  title: string;
+  instructions: string;
+  taskType: "chat" | "analysis" | "coding" | "agent";
+  idempotency?: {
+    key: string;
+    requestHash: string;
+    responseJson: string;
+  };
+}
+
+export type CreateIntelligenceRequestResult =
+  | { status: "created" }
+  | { status: "agent_not_found" }
+  | { status: "idempotency_record_unavailable" };
+
+/** Atomic task + audit + outbox creation for authenticated intelligence requests. */
+export interface IntelligenceRequestRepository {
+  getForWorkspace(workspaceId: string, taskId: string): Promise<IntelligenceRequestRecord | null>;
+  createForWorkspace(input: CreateIntelligenceRequestInput): Promise<CreateIntelligenceRequestResult>;
+}
+
 export interface AgentOsStatusAgent {
   id: string;
   name: string;
