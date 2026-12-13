@@ -19,7 +19,8 @@
 - `apps/api`: Cloudflare Worker API.
 - `apps/api/migrations`: versioned Cloudflare D1 schema migrations.
 - `packages/contracts`: shared API contracts and domain types.
-- `packages/intelligence`: provider-neutral model routing, local inference adapters, orchestration and agent execution engine.\n- `packages/runtime`: provider-independent compute runtime broker, hosted/device/browser capability contracts, worker lifecycle and durable checkpoint interfaces.
+- `packages/intelligence`: provider-neutral model routing, local inference adapters, orchestration and agent execution engine.
+- `packages/runtime`: provider-independent compute runtime broker, hosted/device/browser capability contracts, worker lifecycle and durable checkpoint interfaces.
 - `docs/architecture`: architecture decisions, security model and delivery roadmap.
 
 ## Existing infrastructure
@@ -47,6 +48,12 @@ Execution is deliberately **local-runtime-only** until a compatible hosted runti
 The health response must include `{ "ready": true, "modelIds": ["..."] }`. The chat-completions response must include a non-empty assistant message and verifiable prompt/completion token usage. The runtime must enforce the requested output token limit.
 
 No external or paid model provider is used as a fallback. Until a self-hosted runtime is available and configured, tasks remain safely queued. BIGFISH's Cloudflare infrastructure still has plan-specific usage limits; this design does not promise unlimited compute or hosting.
+
+## Chromebook runtime recovery
+
+The browser-based Qwen runtime supports optional auto-resume. When enabled, BIGFISH restores the selected WebGPU/WASM preference after the user returns and authenticates. A small browser-local marker stores only the active task ID, title and start time; task prompts, results, credentials and durable retry state remain in authenticated D1 storage.
+
+Closing the tab or powering off the Chromebook stops local inference. D1 lease expiry and bounded retry make interrupted tasks eligible again; this is not background execution while the device is off. Auto-resume is opt-in and can be disabled at any time. See `docs/architecture/chromebook-runtime-resume.md`.
 
 ## Development
 
