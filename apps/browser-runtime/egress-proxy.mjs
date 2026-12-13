@@ -231,13 +231,20 @@ export async function createPinnedEgressProxy({
   server.on("connect", async (request, clientSocket, head) => {
     let upstream;
     let clientClosed = clientSocket.destroyed;
-    // Track closure from the moment the CONNECT request arrives. The socket's
-    // destroyed flag alone can lag a peer disconnect while DNS is pending.
-    clientSocket.once("close", () => {
+    let disconnectNotified = false;
+    const markClientClosed = () => {
       clientClosed = true;
-      onClientDisconnect?.();
+      if (!disconnectNotified) {
+        disconnectNotified = true;
+        onClientDisconnect?.();
+      }
       upstream?.destroy();
-    });
+    };
+    // Treat socket errors as client disconnects too. A TCP reset can emit
+    // "error" before "close"; without a listener Node reports ECONNRESET as
+    // an uncaught exception and the active DNS race is left pending.
+    clientSocket.once("close", markClientClosed);
+    clientSocket.on("error", markClientClosed);
     try {
       const target = parseConnectTarget(request.url || "");
       // Race DNS against socket closure. Merely checking the socket after DNS
@@ -250,7 +257,9 @@ export async function createPinnedEgressProxy({
         if (clientClosed || clientSocket.destroyed) {
           resolve({ kind: "disconnected" });
         } else {
-          clientSocket.once("close", () => resolve({ kind: "disconnected" }));
+          const markDisconnected = () => resolve({ kind: "disconnected" });
+          clientSocket.once("close", markDisconnected);
+          clientSocket.once("error", markDisconnected);
         }
       });
       const outcome = await Promise.race([resolution, disconnected]);
