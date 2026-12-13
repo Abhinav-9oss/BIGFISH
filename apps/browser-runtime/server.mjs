@@ -10,7 +10,11 @@ const PORT = Number(process.env.PORT || 8790);
 const TOKEN = process.env.BROWSER_RUNTIME_TOKEN || "";
 const MAX_BODY_BYTES = 64 * 1024;
 const configuredSessions = Number(process.env.BROWSER_MAX_SESSIONS || 2);
-const MAX_SESSIONS = Number.isFinite(configuredSessions) ? Math.max(1, Math.min(4, Math.floor(configuredSessions))) : 2;
+const configuredProvider = (process.env.BROWSER_PROVIDER || "local").trim().toLowerCase();
+const providerSessionLimit = configuredProvider === "cloudflare-browser-run" ? 2 : 4;
+const MAX_SESSIONS = Number.isFinite(configuredSessions)
+  ? Math.max(1, Math.min(providerSessionLimit, Math.floor(configuredSessions)))
+  : 2;
 const configuredTtl = Number(process.env.BROWSER_SESSION_TTL_MS || 600_000);
 const SESSION_TTL_MS = Number.isFinite(configuredTtl) ? Math.max(60_000, Math.min(15 * 60_000, configuredTtl)) : 600_000;
 const NAVIGATION_TIMEOUT_MS = 15_000;
