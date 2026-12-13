@@ -514,7 +514,8 @@ async function connectRuntimeBrowser() {
   }
   browser = connected.browser;
   browserProvider = connected.provider;
-  closeBrowserProvider = connected.close || (() => browser?.close?.());
+  const connectedBrowser = connected.browser;
+  closeBrowserProvider = connected.close || (() => connectedBrowser.close());
   browserConnection = watchBrowserConnection(browser, async () => {
     console.error("BROWSER_RUNTIME_BROWSER_DISCONNECTED");
     const oldClose = closeBrowserProvider;
