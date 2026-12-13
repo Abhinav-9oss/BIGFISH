@@ -43,7 +43,7 @@ function validateSessionResponse(payload, accountId) {
   const data = payload?.result && typeof payload.result === "object" ? payload.result : payload;
   const sessionId = data?.sessionId;
   const websocketUrl = data?.webSocketDebuggerUrl;
-  if (typeof sessionId !== "string" || !/^[a-f0-9-]{36}$/i.test(sessionId)
+  if (typeof sessionId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(sessionId)
       || typeof websocketUrl !== "string") {
     throw new Error("Cloudflare Browser Run returned an invalid session response.");
   }
@@ -116,7 +116,7 @@ export async function connectCloudflareBrowserRun({
 
   const candidate = payload?.result && typeof payload.result === "object" ? payload.result : payload;
   const candidateSessionId = candidate?.sessionId;
-  if (typeof candidateSessionId !== "string" || !/^[a-f0-9-]{36}$/i.test(candidateSessionId)) {
+  if (typeof candidateSessionId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(candidateSessionId)) {
     throw new Error("Cloudflare Browser Run returned an invalid session response.");
   }
 
