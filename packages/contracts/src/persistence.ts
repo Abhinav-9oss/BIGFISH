@@ -309,6 +309,66 @@ export interface UsageLedger {
 }
 
 
+export interface AgentOsStatusAgent {
+  id: string;
+  name: string;
+  description: string;
+  role: string;
+  status: string;
+  createdAt: string;
+  managerAgentId: string | null;
+  allowDelegation: boolean;
+  allowScheduling: boolean;
+  maxConcurrency: number;
+}
+
+export interface AgentOsStatusTaskCounts {
+  queued: number;
+  running: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+}
+
+export interface AgentOsStatusSchedule {
+  id: string;
+  agentId: string;
+  title: string;
+  intervalMinutes: number;
+  nextRunAt: string;
+  lastRunAt: string | null;
+  status: string;
+}
+
+export interface AgentOsStatusRecentEvent {
+  id: string;
+  eventType: string;
+  createdAt: string;
+  title: string;
+}
+
+export interface AgentRuntimeHeartbeat {
+  status: string;
+  modelId: string | null;
+  modelReady: boolean;
+  availableMemoryMb: number | null;
+  lastCheckedAt: string | null;
+  lastErrorCode: string | null;
+}
+
+export interface AgentOsStatusSnapshot {
+  agents: AgentOsStatusAgent[];
+  tasks: AgentOsStatusTaskCounts;
+  schedules: AgentOsStatusSchedule[];
+  recentEvents: AgentOsStatusRecentEvent[];
+  runtimeHeartbeat: AgentRuntimeHeartbeat | null;
+}
+
+/** Workspace-scoped Agent OS dashboard data plus the shared local-runtime heartbeat. */
+export interface AgentOsStatusRepository {
+  getWorkspaceStatus(workspaceId: string): Promise<AgentOsStatusSnapshot>;
+}
+
 export interface GlobalChatMessageRecord {
   id: string;
   userId: string;

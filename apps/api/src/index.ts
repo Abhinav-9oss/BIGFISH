@@ -6,6 +6,7 @@ import { D1MemoryRepository } from "./d1-memory-repository.js";
 import { D1ProjectRepository } from "./d1-project-repository.js";
 import { D1TaskStore } from "./task-store.js";
 import { D1GlobalChatRepository } from "./global-chat-store.js";
+import { D1AgentOsStatusRepository } from "./agent-os-status-store.js";
 import { D1UsageLedger } from "./usage-ledger.js";
 import { D1AgentRepository } from "./agent-store.js";
 import { D1ScheduleRepository } from "./schedule-store.js";
@@ -276,36 +277,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
     try {
       const workspaceId = session.membership.workspace_id;
-      const [agentRows, taskRows, eventRows, scheduleRows, runtimeHeartbeat] = await Promise.all([
-        env.DB.prepare(
-          "SELECT id,name,description,role,status,created_at,json_extract(configuration_json, '$.managerAgentId') AS manager_agent_id,COALESCE(json_extract(configuration_json, '$.allowDelegation'),0) AS allow_delegation,COALESCE(json_extract(configuration_json, '$.allowScheduling'),0) AS allow_scheduling,COALESCE(json_extract(configuration_json, '$.maxConcurrency'),1) AS max_concurrency FROM agents WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50",
-        ).bind(workspaceId).all<{
-          id: string; name: string; description: string; role: string; status: string; created_at: string;
-        }>(),
-        env.DB.prepare(
-          "SELECT status,COUNT(*) AS total FROM tasks WHERE workspace_id = ? GROUP BY status",
-        ).bind(workspaceId).all<{ status: string; total: number }>(),
-        env.DB.prepare(
-          "SELECT e.id,e.event_type,e.created_at,t.title FROM task_events e JOIN tasks t ON t.id = e.task_id AND t.workspace_id = e.workspace_id WHERE e.workspace_id = ? ORDER BY e.created_at DESC LIMIT 12",
-        ).bind(workspaceId).all<{
-          id: string; event_type: string; created_at: string; title: string;
-        }>(),
-        env.DB.prepare(
-          "SELECT id,agent_id,title,interval_minutes,next_run_at,last_run_at,status FROM agent_schedules WHERE workspace_id=? ORDER BY next_run_at ASC LIMIT 50",
-        ).bind(workspaceId).all<{id:string;agent_id:string;title:string;interval_minutes:number;next_run_at:string;last_run_at:string|null;status:string}>(),
-        env.DB.prepare(
-          "SELECT status,model_id,model_ready,available_memory_mb,last_checked_at,last_error_code FROM agent_runtime_heartbeats WHERE id='primary' LIMIT 1",
-        ).first<{status:string;model_id:string|null;model_ready:number;available_memory_mb:number|null;last_checked_at:string;last_error_code:string|null}>(),
-      ]);
-      const taskCounts: Record<string, number> = {
-        queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0,
-      };
-      for (const row of taskRows.results ?? []) {
-        if (Object.prototype.hasOwnProperty.call(taskCounts, row.status)) {
-          taskCounts[row.status] = Number(row.total) || 0;
-        }
-      }
-      const agents = agentRows.results ?? [];
+      const snapshot = await new D1AgentOsStatusRepository(env.DB).getWorkspaceStatus(workspaceId);
       const runtimeConfigured = Boolean(
         env.LOCAL_RUNTIME_URL?.trim() && env.LOCAL_RUNTIME_TOKEN?.trim() && env.LOCAL_MODEL_ID?.trim(),
       );
@@ -313,29 +285,53 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         agentOs: { name: "BIGFISH AGENT OS", version: 1 },
         workspace: { id: workspaceId, role: session.membership.role },
         agents: {
-          total: agents.length,
-          active: agents.filter((agent) => agent.status === "active").length,
-          draft: agents.filter((agent) => agent.status === "draft").length,
-          paused: agents.filter((agent) => agent.status === "paused").length,
-          items: agents,
+          total: snapshot.agents.length,
+          active: snapshot.agents.filter((agent) => agent.status === "active").length,
+          draft: snapshot.agents.filter((agent) => agent.status === "draft").length,
+          paused: snapshot.agents.filter((agent) => agent.status === "paused").length,
+          items: snapshot.agents.map((agent) => ({
+            id: agent.id,
+            name: agent.name,
+            description: agent.description,
+            role: agent.role,
+            status: agent.status,
+            created_at: agent.createdAt,
+            manager_agent_id: agent.managerAgentId,
+            allow_delegation: agent.allowDelegation ? 1 : 0,
+            allow_scheduling: agent.allowScheduling ? 1 : 0,
+            max_concurrency: agent.maxConcurrency,
+          })),
         },
-        tasks: taskCounts,
-        schedules: scheduleRows.results ?? [],
-        recentEvents: eventRows.results ?? [],
+        tasks: snapshot.tasks,
+        schedules: snapshot.schedules.map((schedule) => ({
+          id: schedule.id,
+          agent_id: schedule.agentId,
+          title: schedule.title,
+          interval_minutes: schedule.intervalMinutes,
+          next_run_at: schedule.nextRunAt,
+          last_run_at: schedule.lastRunAt,
+          status: schedule.status,
+        })),
+        recentEvents: snapshot.recentEvents.map((event) => ({
+          id: event.id,
+          event_type: event.eventType,
+          created_at: event.createdAt,
+          title: event.title,
+        })),
         scheduler: {
           configured: true,
           intervalMinutes: 5,
-          recurringSchedules: (scheduleRows.results ?? []).length,
+          recurringSchedules: snapshot.schedules.length,
           executionRequiresLocalRuntime: true,
         },
         runtime: {
           configured: runtimeConfigured,
-          status: runtimeHeartbeat?.status ?? (runtimeConfigured ? "awaiting_first_health_check" : "awaiting_local_runtime"),
-          ready: runtimeHeartbeat?.model_ready === 1,
-          modelId: runtimeHeartbeat?.model_id ?? null,
-          availableMemoryMb: runtimeHeartbeat?.available_memory_mb ?? null,
-          lastCheckedAt: runtimeHeartbeat?.last_checked_at ?? null,
-          lastErrorCode: runtimeHeartbeat?.last_error_code ?? null,
+          status: snapshot.runtimeHeartbeat?.status ?? (runtimeConfigured ? "awaiting_first_health_check" : "awaiting_local_runtime"),
+          ready: snapshot.runtimeHeartbeat?.modelReady ?? false,
+          modelId: snapshot.runtimeHeartbeat?.modelId ?? null,
+          availableMemoryMb: snapshot.runtimeHeartbeat?.availableMemoryMb ?? null,
+          lastCheckedAt: snapshot.runtimeHeartbeat?.lastCheckedAt ?? null,
+          lastErrorCode: snapshot.runtimeHeartbeat?.lastErrorCode ?? null,
           providerPolicy: "local_only",
           paidFallbackEnabled: false,
         },
