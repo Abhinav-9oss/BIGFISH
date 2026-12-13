@@ -232,7 +232,7 @@ export default function NexusBrowserApp({ apiBase, token, authStatus, userId, on
     </div>
     <div className="nx-browser-status">{busy ? "Working…" : status}</div>
     {error && <div className="nx-browser-error">{error}</div>}
-    ((!sessionId && ["Browser unavailable", "Browser session ended", "Browser session expired"].includes(status)) || status === "Browser connection interrupted") && <button className="nx-browser-restart" onClick={() => setSessionGeneration(value => value + 1)} disabled={busy}><RefreshCw size={13}/> Reconnect browser</button>
+    {((!sessionId && ["Browser unavailable", "Browser session ended", "Browser session expired"].includes(status)) || status === "Browser connection interrupted") && <button className="nx-browser-restart" onClick={() => setSessionGeneration(value => value + 1)} disabled={busy}><RefreshCw size={13}/> Reconnect browser</button>}
     <div className="nx-browser-stage" ref={stageRef} tabIndex={0} aria-label="Remote browser viewport. Click to interact and type using your keyboard." onClick={handleClick} onKeyDown={handleKey} onWheel={handleWheel}>
       {imageUrl ? <img src={imageUrl} alt="Live NEXUS browser view" draggable={false}/> : <div className="nx-browser-empty"><strong>{sessionId ? "Browser is ready" : "Starting secure browser…"}</strong>{sessionId ? "Choose YouTube, Instagram, TikTok or Snapchat above, or enter a website address." : "The browser session will appear here when the runtime connects."}</div>}
     </div>
