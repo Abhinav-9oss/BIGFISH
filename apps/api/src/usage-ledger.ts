@@ -30,7 +30,7 @@ export class D1UsageLedger implements UsageLedger {
   }
 
   async reserve(workspaceId: string, reservationId: string, maximumCostUsd: number): Promise<boolean> {
-    if (!Number.isFinite(maximumCostUsd) || maximumCostUsd < 0) return false;
+    if (!workspaceId || !reservationId || !Number.isFinite(maximumCostUsd) || maximumCostUsd < 0) return false;
     await this.db.prepare("UPDATE usage_reservations SET status = 'released', settled_at = ? WHERE workspace_id = ? AND status = 'reserved' AND created_at < datetime('now','-15 minutes')")
       .bind(new Date().toISOString(), workspaceId).run();
     const result = await this.db.prepare(
