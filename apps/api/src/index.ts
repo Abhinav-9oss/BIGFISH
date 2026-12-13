@@ -1,6 +1,7 @@
 import { runAgentWorker } from "./agent-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
 import { BrowserRuntimeError, HttpBrowserRuntime } from "./browser-execution-client.js";
+import { D1WorkspaceRepository } from "./d1-workspace-repository.js";
 
 interface Env {
   DB: D1Database;
@@ -130,42 +131,37 @@ function workspaceIdFor(userId: string): string {
 }
 
 async function ensureWorkspace(env: Env, claims: AuthClaims) {
-  const userId = claims.sub;
-  const email = claims.email.toLowerCase();
   const displayName = typeof claims.name === "string" ? claims.name.slice(0, 100) : null;
-  const workspaceId = workspaceIdFor(userId);
-  await env.DB.batch([
-    env.DB.prepare(
-      "INSERT INTO users (id,email,display_name) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET email=excluded.email, display_name=COALESCE(excluded.display_name,users.display_name)",
-    ).bind(userId, email, displayName),
-    env.DB.prepare(
-      "INSERT OR IGNORE INTO workspaces (id,name) VALUES (?,?)",
-    ).bind(workspaceId, displayName ? displayName + "'s workspace" : "Personal workspace"),
-    env.DB.prepare(
-      "INSERT OR IGNORE INTO workspace_members (workspace_id,user_id,role) VALUES (?,?, 'owner')",
-    ).bind(workspaceId, userId),
-    env.DB.prepare(
-      "INSERT OR IGNORE INTO usage_budgets (workspace_id,enabled,daily_limit_usd,per_request_limit_usd) VALUES (?,0,0,0)",
-    ).bind(workspaceId),
-  ]);
-  const [user, workspace] = await Promise.all([
-    env.DB.prepare("SELECT id,email,display_name FROM users WHERE id = ?").bind(userId).first<{ id: string; email: string; display_name: string | null }>(),
-    env.DB.prepare("SELECT id,name FROM workspaces WHERE id = ?").bind(workspaceId).first<{ id: string; name: string }>(),
-  ]);
-  if (!user || !workspace) throw new Error("Could not initialize the user's workspace");
-  return { user, workspace };
+  const result = await new D1WorkspaceRepository(env.DB).ensurePersonalWorkspace({
+    userId: claims.sub,
+    email: claims.email,
+    displayName,
+  });
+  return {
+    user: {
+      id: result.user.id,
+      email: result.user.email,
+      display_name: result.user.displayName,
+    },
+    workspace: result.workspace,
+  };
 }
 
 async function requireSession(request: Request, env: Env) {
   const claims = await verifyBearer(request, env);
   if (!claims) return null;
-  const membership = await env.DB.prepare(
-    "SELECT wm.workspace_id, wm.role, u.id, u.email, u.display_name FROM workspace_members wm JOIN users u ON u.id = wm.user_id WHERE wm.user_id = ? AND wm.workspace_id = ?",
-  ).bind(claims.sub, workspaceIdFor(claims.sub)).first<{
-    workspace_id: string; role: string; id: string; email: string; display_name: string | null;
-  }>();
-  if (!membership) return null;
-  return { claims, membership };
+  const record = await new D1WorkspaceRepository(env.DB).findPersonalMembership(claims.sub);
+  if (!record) return null;
+  return {
+    claims,
+    membership: {
+      workspace_id: record.workspaceId,
+      role: record.role,
+      id: record.userId,
+      email: record.email,
+      display_name: record.displayName,
+    },
+  };
 }
 
 type ChatMessageRow = { id: string; user_id: string; display_name: string; body: string; created_at: string };
