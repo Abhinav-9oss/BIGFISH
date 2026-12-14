@@ -111,7 +111,12 @@ async function verifyBearer(
   try {
     const result = await getIdentityProvider(env).verifyAccessToken(authorization.slice(7).trim());
     if (!result.verified) {
-      onFailure?.(result.reason);
+      // Preserve the existing public auth failure vocabulary for upstream
+      // JWKS transport/document failures while keeping adapter diagnostics local.
+      const reason = result.reason === "jwks_unavailable" || result.reason === "jwks_invalid"
+        ? "verifier_exception"
+        : result.reason;
+      onFailure?.(reason);
       return null;
     }
     return {
