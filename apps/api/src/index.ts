@@ -1,4 +1,3 @@
-import { handleOutboundWorkerRequest } from "./outbound-worker.js";
 import { claimBrowserTask, completeBrowserTask, extendBrowserTaskLease, failBrowserTask } from "./browser-runtime.js";
 import { D1WorkspaceRepository } from "./d1-workspace-repository.js";
 import { D1GlobalChatRepository } from "./global-chat-store.js";
@@ -10,8 +9,7 @@ import { D1AgentRepository } from "./agent-store.js";
 import { D1ProjectRepository } from "./d1-project-repository.js";
 import { getWorkspaceMetrics } from "./status-metrics.js";
 import { AuthCoreJwtIdentityProvider } from "./authcore-jwt-identity-provider.js";
-import { EnvironmentSecretProvider } from "./environment-secret-provider.js";
-import type { IdentityProvider, SecretProvider } from "@bigfish/contracts";
+import type { IdentityProvider } from "@bigfish/contracts";
 
 interface Env {
   DB: D1Database;
@@ -19,7 +17,6 @@ interface Env {
   ALLOWED_ORIGINS?: string;
   AUTHCORE_ISSUER?: string;
   AUTHCORE_JWKS_URL?: string;
-  WORKER_AGENT_TOKEN?: string;
 }
 
 interface AuthClaims {
@@ -80,11 +77,6 @@ function getIdentityProvider(env: Env): IdentityProvider {
   return createAuthCoreIdentityAdapter(env);
 }
 
-function getSecretProvider(env: Env): SecretProvider {
-  return new EnvironmentSecretProvider({
-    worker_agent_token: env.WORKER_AGENT_TOKEN,
-  });
-}
 
 async function verifyBearer(
   request: Request,
@@ -171,7 +163,6 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const requestOrigin = request.headers.get("Origin");
   const corsOrigin = requestOrigin && isAllowedOrigin(requestOrigin, env) ? requestOrigin : null;
-  const secrets = getSecretProvider(env);
 
   if (requestOrigin && !corsOrigin) return json({ error: "ORIGIN_NOT_ALLOWED" }, 403);
   if (request.method === "OPTIONS") {
@@ -185,13 +176,6 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       },
     });
   }
-
-  // Service-to-service worker routes use separate shared-token and workspace-scope authentication.
-  const outboundWorkerResponse = await handleOutboundWorkerRequest(request, {
-    ...env,
-    WORKER_AGENT_TOKEN: await secrets.getSecret("worker_agent_token") ?? undefined,
-  });
-  if (outboundWorkerResponse) return outboundWorkerResponse;
 
   if (request.method === "GET" && url.pathname === "/health") {
     try {
