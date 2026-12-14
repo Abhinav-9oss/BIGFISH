@@ -228,7 +228,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         stage: "foundation",
         services: {
           api: "online", persistence: "online", authentication: "verified",
-          intelligence: "ready", providers: "disabled", localModels: "awaiting_configuration",
+          intelligence: "ready", providers: "disabled", localModels: "browser_local_only",
           agents: "ready", memory: "online",
         },
         ...(metrics ? { metrics } : {}),
