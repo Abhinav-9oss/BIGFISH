@@ -12,6 +12,7 @@ import { D1ProjectRepository } from "./d1-project-repository.js";
 import { getWorkspaceMetrics } from "./status-metrics.js";
 import { AuthCoreJwtIdentityProvider } from "./authcore-jwt-identity-provider.js";
 import { EnvironmentSecretProvider } from "./environment-secret-provider.js";
+import type { IdentityProvider, SecretProvider } from "@bigfish/contracts";
 
 interface Env {
   DB: D1Database;
@@ -85,11 +86,15 @@ const responseHeaders = (origin?: string | null) => {
 const json = (body: unknown, status = 200, origin?: string | null) =>
   new Response(JSON.stringify(body), { status, headers: responseHeaders(origin) });
 
-function getIdentityProvider(env: Env): AuthCoreJwtIdentityProvider {
+function createAuthCoreIdentityAdapter(env: Env): AuthCoreJwtIdentityProvider {
   return new AuthCoreJwtIdentityProvider(env.AUTHCORE_ISSUER ?? "", env.AUTHCORE_JWKS_URL ?? "");
 }
 
-function getSecretProvider(env: Env): EnvironmentSecretProvider {
+function getIdentityProvider(env: Env): IdentityProvider {
+  return createAuthCoreIdentityAdapter(env);
+}
+
+function getSecretProvider(env: Env): SecretProvider {
   return new EnvironmentSecretProvider({
     local_runtime_token: env.LOCAL_RUNTIME_TOKEN,
     browser_runtime_token: env.BROWSER_RUNTIME_TOKEN,
@@ -205,7 +210,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
 
   if (request.method === "GET" && url.pathname === "/health/auth") {
     try {
-      const keyCount = await getIdentityProvider(env).checkAvailability();
+      const keyCount = await createAuthCoreIdentityAdapter(env).checkAvailability();
       if (keyCount < 1) return json({ ok: false, service: "authcore-verifier", jwks: "no_signing_keys", keys: 0 }, 503, corsOrigin);
       return json({ ok: true, service: "authcore-verifier", jwks: "available", keys: keyCount }, 200, corsOrigin);
     } catch {
