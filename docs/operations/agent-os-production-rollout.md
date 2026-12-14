@@ -1,65 +1,56 @@
-# BIGFISH Agent OS — production rollout and readiness
+# BIGFISH Agent OS — local-only rollout
 
-Last verified: 2026-12-14 (UTC)
+Last updated: 2026-12-14
 
-## Verified production state
+## Product decision
 
-The following facts were checked against the GitHub repository and connected Cloudflare account:
+BIGFISH uses local-only compute for AI and agent execution. Cloud services may host the web shell, authenticated API, identity verification and persistent workspace/task metadata, but they must not run model inference, browser automation or background agent tasks.
 
-- The `bigfish-api` Worker is deployed and its production entry point is enabled.
-- The Worker is bound to the EU D1 database `bigfish-db`.
-- D1 migration history contains `0001_agent_os_execution.sql` through `0006_compute_usage_daily.sql`.
-- The live database contains the Agent OS tables, including `agent_schedules`, `agent_runtime_heartbeats`, `compute_nodes`, `compute_usage_daily`, `browser_sessions`, and `runtime_checkpoints`.
-- The Worker has the `*/5 * * * *` Cron Trigger.
-- The production deployment workflow applies D1 migrations before deploying the Worker, then checks the API health, AUTHCORE JWKS, persistence status, CORS preflight, and unauthenticated Agent OS authorization boundary.
-- GitHub Actions CI and the production API deployment completed successfully for main commit `2214725af8e8be712612cd929ccf442c60891083`: [CI run](https://github.com/Abhinav-9oss/BIGFISH/actions/runs/49228383435) and [API deployment run](https://github.com/Abhinav-9oss/BIGFISH/actions/runs/49228383384).
+## Intended runtime
 
-These checks establish that the Worker, schema and scheduler are deployed. They do **not** establish that a model runtime or browser service is connected, or that a model-backed task has completed in production.
+- Model: `onnx-community/Qwen3-0.6B-ONNX`.
+- Execution: browser Web Worker on the user's own device.
+- Acceleration: WebGPU when available; WASM fallback when supported.
+- Task transport: authenticated API requests and workspace-scoped D1 leases.
+- Scheduling: local browser polling through `POST /v1/schedules/dispatch-due`.
+- Remote model inference: disabled.
+- Remote browser execution: disabled.
+- Volunteer compute: disabled.
+- Cloud Cron task execution: removed from the Worker configuration.
 
-## Scheduled worker scope
+## Important operational limits
 
-The native scheduled dispatcher requires `WORKER_AGENT_WORKSPACE_ID` and is intentionally limited to exactly one explicitly configured workspace. It fails closed when that scope is absent; it must never infer an owner from queued tasks or reuse one operator-controlled runtime across unrelated workspaces.
+- The BIGFISH tab/PWA must remain open and the device awake for inference and schedule checks.
+- Closing the app or powering off the device stops compute. Tasks remain queued or are recovered after lease expiry.
+- WebGPU and memory support vary by Chromebook/browser. WASM fallback may be slower and may not fit every task.
+- The model file is downloaded to the browser cache from its model distribution host; inference itself is local. This is model delivery, not hosted inference.
+- The Cloudflare API still performs authenticated control-plane requests and stores workspace metadata. This is a hosted backend, not an always-on model runtime.
 
-The current checked-in `apps/api/wrangler.toml` does not define `WORKER_AGENT_WORKSPACE_ID`, and the visible production Worker settings inspected during this verification did not include it. Confirm and configure the intended workspace scope through the Cloudflare dashboard or deployment configuration before expecting the Cron Trigger to process work.
+## Browser research limitation
 
-## Local model runtime prerequisite
+The separate Playwright/Chromium service is not used. BIGFISH reports browser research as unavailable and instructs the model not to invent navigation or inspection. A future local browser integration must execute on the user's device and pass permission, origin isolation, URL validation and read-only safety tests before it can be enabled.
 
-BIGFISH intentionally has no automatic paid-model fallback. Model-backed scheduled execution requires an operator-hosted, compatible Ollama runtime and the authenticated bridge in `apps/runtime`, reachable by the Worker over HTTPS.
+## Rollout verification
 
-Required Worker configuration:
+The local-only source change is being prepared on a feature branch. Until CI passes, the change is merged, and the production Worker/Pages deployment is verified, do not claim that production has switched to local-only mode.
 
-- `WORKER_AGENT_WORKSPACE_ID`: the one workspace assigned to this runtime.
-- `LOCAL_RUNTIME_URL`: HTTPS URL for the self-hosted runtime bridge.
-- `LOCAL_RUNTIME_TOKEN`: bearer token shared with the bridge, stored only as a Worker secret.
-- `LOCAL_MODEL_ID`: exact model identifier allowed by the runtime.
+Required release checks:
 
-The bridge must pass its authenticated `GET /health` check and return the expected model ID before tasks can run. The Worker must be redeployed after configuration changes where required.
+1. CI typecheck, production build and all test suites pass.
+2. API deployment has no Cron Trigger and no scheduled handler.
+3. Authenticated task creation, browser-node registration and task claim work.
+4. The Qwen model loads in the target Chromebook browser.
+5. A task is executed locally, lease-renewed and completed; its result and events persist in the correct workspace.
+6. Due schedules are dispatched only while the local runtime is active.
+7. Native/volunteer node registration is rejected.
+8. Remote browser routes return the local-only disabled response.
+9. No paid model provider, hosted runtime or remote browser service is activated.
 
-No runtime health check or successful live model-backed task was established in this verification. The local runtime requires a separate computer that remains powered on and connected; a Chromebook that is shut down or has its tab closed cannot act as an always-on inference host. Do not describe Agent OS as fully operational until the workspace scope, runtime configuration, health check, and end-to-end task execution are verified.
+## Security and cost guardrails
 
-## Browser execution prerequisite
-
-The browser execution service is a separate Playwright/Chromium service in `apps/browser-runtime`; it is not the model-inference bridge. It requires a separately operated host, HTTPS/Tunnel connectivity, server-side `BROWSER_RUNTIME_URL` and `BROWSER_RUNTIME_TOKEN`, and independently verified host-level egress isolation.
-
-The API currently reports browser runtime readiness from those server-side settings. No live browser-service connection or end-to-end browser task was verified in this rollout. Do not set an egress-isolation attestation unless the corresponding host network policy has actually been installed and independently checked.
-
-## Cost and security guardrails
-
-- Do not enable a paid model provider, paid compute host, or paid browser service without checking the account plan, current pricing and explicit approval.
-- Never put runtime tokens in source control, `wrangler.toml`, Vite variables or browser storage.
+- Never place runtime tokens in source control, `wrangler.toml`, Vite variables or browser storage.
 - Keep all database operations involving user-controlled input parameterized.
 - Preserve workspace/user predicates in every persistence query and job boundary.
-- Keep paused and revoked compute nodes from being reactivated by heartbeat traffic.
-- Keep browser navigation restricted to public HTTP(S) destinations and enforce host-level egress isolation.
-
-## Release gate
-
-Agent OS is production-deployed as a control plane and scheduler, but model-backed execution remains blocked until all of the following are true:
-
-1. The intended `WORKER_AGENT_WORKSPACE_ID` is configured and confirmed.
-2. The self-hosted local runtime is reachable over HTTPS with the required credentials.
-3. The runtime health check reports the expected model as ready.
-4. An authenticated task is claimed, executed, completed and visible in D1 task events.
-5. Failure/retry behavior is verified without crossing workspace boundaries.
-
-Browser research remains a separate release gate until its service URL/token, egress isolation and live browser flow are verified.
+- Keep paused and revoked browser nodes from being reactivated by heartbeat traffic.
+- Do not silently upload prompts, private memory or task results to model providers.
+- No paid cloud compute or model service may be activated without a separate product decision.
