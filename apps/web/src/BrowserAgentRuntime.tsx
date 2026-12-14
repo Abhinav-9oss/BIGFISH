@@ -20,7 +20,7 @@ type BrowserClaim = {
   agent: { id: string; name: string; description: string; role: string; allowDelegation: boolean; directReports: Array<{id:string;name:string}> };
 };
 
-type Props = { apiBase: string; token: string };
+type Props = { apiBase: string; token: string; browserRuntimeConfigured: boolean };
 const MODEL_ID = "onnx-community/Qwen3-0.6B-ONNX";
 const MAX_BROWSER_STEPS = 6;
 
@@ -79,7 +79,7 @@ function compactBrowserResult(data: Record<string, unknown>): Record<string, unk
   };
 }
 
-export function BrowserAgentRuntime({ apiBase, token }: Props) {
+export function BrowserAgentRuntime({ apiBase, token, browserRuntimeConfigured }: Props) {
   const workerRef = useRef<Worker | null>(null);
   const claimRef = useRef<BrowserClaim | null>(null);
   const terminalOperationRef = useRef(false);
@@ -366,6 +366,8 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
         void handleModelResponse(message.content);
       } else if (message.type === "error") {
         if (message.stage === "load") {
+          workerRef.current?.terminate();
+          workerRef.current = null;
           setLoading(false);
           setReady(false);
           setRunning(false);
@@ -377,6 +379,8 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
       }
     };
     worker.onerror = () => {
+      workerRef.current?.terminate();
+      workerRef.current = null;
       setLoading(false);
       setReady(false);
       setRunning(false);
@@ -620,7 +624,7 @@ export function BrowserAgentRuntime({ apiBase, token }: Props) {
         <b><Cpu size={15} /> Chromebook browser runtime</b>
         <span className={"agent-os-status " + (running ? "ready" : "waiting")}><i />{running ? "Running" : loading ? "Loading" : "Stopped"}</span>
       </div>
-      <p>Run queued Agent OS tasks with Qwen3 locally in a browser worker. When a task needs web research, the agent can navigate public websites, inspect visible page content, follow visible links, and use GET-only search forms through BIGFISH's isolated browser service. Model prompts are not sent to a hosted model.</p>
+      <p>Run queued Agent OS tasks with Qwen3 locally in a browser worker. Model prompts stay on this device. {browserRuntimeConfigured ? "Web research is enabled through BIGFISH's isolated browser service, with public-page inspection and GET-only search." : "Web research is not configured on the API yet; local task generation still works, but browser navigation and search actions are unavailable."}</p>
       <div className="browser-runtime-controls">
         {!ready ? <>
           <button className="primary" onClick={() => start(webGpuAvailable ? "webgpu" : "wasm")} disabled={loading}>
