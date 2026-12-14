@@ -10,6 +10,9 @@ import { D1ScheduleRepository } from "./schedule-store.js";
 import { D1AgentRepository } from "./agent-store.js";
 import { D1ProjectRepository } from "./d1-project-repository.js";
 import { getWorkspaceMetrics } from "./status-metrics.js";
+import { AuthCoreJwtIdentityProvider } from "./authcore-jwt-identity-provider.js";
+import { EnvironmentSecretProvider } from "./environment-secret-provider.js";
+import type { IdentityProvider, SecretProvider } from "@bigfish/contracts";
 
 interface Env {
   DB: D1Database;
@@ -46,11 +49,6 @@ interface AuthClaims {
   email_verified?: boolean;
   [key: string]: unknown;
 }
-type AuthJwk = JsonWebKey & { kid?: string; }
-interface JwksDocument { keys?: AuthJwk[]; }
-
-let jwksCache: { keys: AuthJwk[]; expiresAt: number } | null = null;
-
 const allowedOrigins = (env: Env) =>
   (env.ALLOWED_ORIGINS ?? "http://localhost:5173").split(",").map((value) => value.trim()).filter(Boolean);
 
@@ -88,73 +86,64 @@ const responseHeaders = (origin?: string | null) => {
 const json = (body: unknown, status = 200, origin?: string | null) =>
   new Response(JSON.stringify(body), { status, headers: responseHeaders(origin) });
 
-function decodeBase64Url(value: string): Uint8Array {
-  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
-  const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
-  const binary = atob(padded);
-  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+function createAuthCoreIdentityAdapter(env: Env): AuthCoreJwtIdentityProvider {
+  return new AuthCoreJwtIdentityProvider(env.AUTHCORE_ISSUER ?? "", env.AUTHCORE_JWKS_URL ?? "");
 }
 
-function decodeJwtPart<T>(value: string): T {
-  return JSON.parse(new TextDecoder().decode(decodeBase64Url(value))) as T;
+function getIdentityProvider(env: Env): IdentityProvider {
+  return createAuthCoreIdentityAdapter(env);
 }
 
-async function loadJwks(env: Env, force = false): Promise<AuthJwk[]> {
-  if (!env.AUTHCORE_JWKS_URL) throw new Error("AUTHCORE_JWKS_URL is not configured");
-  if (!force && jwksCache && jwksCache.expiresAt > Date.now()) return jwksCache.keys;
-  const response = await fetch(env.AUTHCORE_JWKS_URL, {
-    headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(5000),
+function getSecretProvider(env: Env): SecretProvider {
+  return new EnvironmentSecretProvider({
+    local_runtime_token: env.LOCAL_RUNTIME_TOKEN,
+    browser_runtime_token: env.BROWSER_RUNTIME_TOKEN,
+    worker_agent_token: env.WORKER_AGENT_TOKEN,
   });
-  if (!response.ok) throw new Error("AUTHCORE JWKS endpoint unavailable");
-  const document = await response.json() as JwksDocument;
-  if (!Array.isArray(document.keys) || document.keys.length === 0) throw new Error("AUTHCORE JWKS document has no keys");
-  jwksCache = { keys: document.keys, expiresAt: Date.now() + 5 * 60 * 1000 };
-  return jwksCache.keys;
 }
 
-async function verifyBearer(request: Request, env: Env, onFailure?: (reason: string) => void): Promise<AuthClaims | null> {
-  const fail = (reason: string): null => { onFailure?.(reason); return null; };
+async function verifyBearer(
+  request: Request,
+  env: Env,
+  onFailure?: (reason: string) => void,
+): Promise<AuthClaims | null> {
   const authorization = request.headers.get("Authorization") ?? "";
-  if (!authorization.toLowerCase().startsWith("bearer ")) return fail("missing_bearer");
+  if (!authorization.toLowerCase().startsWith("bearer ")) {
+    onFailure?.("missing_bearer");
+    return null;
+  }
+
   const token = authorization.slice(7).trim();
-  const parts = token.split(".");
-  if (parts.length !== 3) return fail("malformed_jwt");
-  if (!env.AUTHCORE_ISSUER || !env.AUTHCORE_JWKS_URL) return fail("auth_config_missing");
+  if (token.split(".").length !== 3) {
+    onFailure?.("malformed_jwt");
+    return null;
+  }
+  if (!env.AUTHCORE_ISSUER || !env.AUTHCORE_JWKS_URL) {
+    onFailure?.("auth_config_missing");
+    return null;
+  }
 
   try {
-    const header = decodeJwtPart<{ alg?: string; kid?: string; typ?: string }>(parts[0]);
-    const claims = decodeJwtPart<AuthClaims>(parts[1]);
-    if (header.alg !== "EdDSA" || !header.kid || (header.typ !== undefined && header.typ !== "JWT" && header.typ !== "at+jwt")) return fail("unsupported_jwt_header");
-    if (claims.iss !== env.AUTHCORE_ISSUER) return fail("issuer_mismatch");
-    if (typeof claims.sub !== "string" || !claims.sub) return fail("subject_missing");
-    if (typeof claims.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(claims.email)) return fail("email_missing_or_invalid");
-    if (claims.role !== "authenticated") return fail("role_mismatch");
-    if (claims.emailVerified === false || claims.email_verified === false) return fail("email_unverified");
-
-    const now = Math.floor(Date.now() / 1000);
-    if (!Number.isFinite(claims.exp) || claims.exp <= now || claims.exp > now + 60 * 60) return fail("token_expired_or_invalid_exp");
-    if (typeof claims.nbf === "number" && claims.nbf > now + 60) return fail("token_not_yet_valid");
-    if (typeof claims.iat === "number" && claims.iat > now + 60) return fail("token_issued_in_future");
-
-    let keys = await loadJwks(env);
-    let jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
-    if (!jwk) {
-      keys = await loadJwks(env, true);
-      jwk = keys.find((key) => key.kid === header.kid && key.kty === "OKP" && key.crv === "Ed25519");
+    const result = await getIdentityProvider(env).verifyAccessToken(token);
+    if (!result.verified) {
+      // Preserve the existing public auth failure vocabulary for upstream
+      // JWKS transport/document failures while keeping adapter diagnostics local.
+      const reason = result.reason === "jwks_unavailable" || result.reason === "jwks_invalid"
+        ? "verifier_exception"
+        : result.reason;
+      onFailure?.(reason);
+      return null;
     }
-    if (!jwk) return fail("signing_key_not_found");
-
-    const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
-    const valid = await crypto.subtle.verify(
-      { name: "Ed25519" },
-      publicKey,
-      decodeBase64Url(parts[2]),
-      new TextEncoder().encode(parts[0] + "." + parts[1]),
-    );
-    return valid ? claims : fail("signature_invalid");
+    return {
+      sub: result.identity.subject,
+      email: result.identity.email,
+      ...(result.identity.displayName !== null ? { name: result.identity.displayName } : {}),
+      role: result.identity.role,
+      exp: result.identity.expiresAt,
+    };
   } catch {
-    return fail("verifier_exception");
+    onFailure?.("verifier_exception");
+    return null;
   }
 }
 
@@ -198,6 +187,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const requestOrigin = request.headers.get("Origin");
   const corsOrigin = requestOrigin && isAllowedOrigin(requestOrigin, env) ? requestOrigin : null;
+  const secrets = getSecretProvider(env);
 
   if (requestOrigin && !corsOrigin) return json({ error: "ORIGIN_NOT_ALLOWED" }, 403);
   if (request.method === "OPTIONS") {
@@ -213,7 +203,10 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
   }
 
   // Service-to-service worker routes use separate shared-token and workspace-scope authentication.
-  const outboundWorkerResponse = await handleOutboundWorkerRequest(request, env);
+  const outboundWorkerResponse = await handleOutboundWorkerRequest(request, {
+    ...env,
+    WORKER_AGENT_TOKEN: await secrets.getSecret("worker_agent_token") ?? undefined,
+  });
   if (outboundWorkerResponse) return outboundWorkerResponse;
 
   if (request.method === "GET" && url.pathname === "/health") {
@@ -227,8 +220,9 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
 
   if (request.method === "GET" && url.pathname === "/health/auth") {
     try {
-      const keys = await loadJwks(env);
-      return json({ ok: true, service: "authcore-verifier", jwks: "available", keys: keys.length }, 200, corsOrigin);
+      const keyCount = await createAuthCoreIdentityAdapter(env).checkAvailability();
+      if (keyCount < 1) return json({ ok: false, service: "authcore-verifier", jwks: "no_signing_keys", keys: 0 }, 503, corsOrigin);
+      return json({ ok: true, service: "authcore-verifier", jwks: "available", keys: keyCount }, 200, corsOrigin);
     } catch {
       return json({ ok: false, service: "authcore-verifier", jwks: "unavailable" }, 503, corsOrigin);
     }
@@ -343,13 +337,15 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         }
       }
       const agents = agentRows.results ?? [];
+      const localRuntimeToken = await secrets.getSecret("local_runtime_token");
+      const browserRuntimeToken = await secrets.getSecret("browser_runtime_token");
       const runtimeConfigured = Boolean(
-        env.LOCAL_RUNTIME_URL?.trim() && env.LOCAL_RUNTIME_TOKEN?.trim() && env.LOCAL_MODEL_ID?.trim(),
+        env.LOCAL_RUNTIME_URL?.trim() && localRuntimeToken && env.LOCAL_MODEL_ID?.trim(),
       );
       return json({
         agentOs: { name: "BIGFISH AGENT OS", version: 1 },
         workspace: { id: workspaceId, role: session.membership.role },
-        browserRuntimeConfigured: Boolean(env.BROWSER_RUNTIME_URL?.trim() && env.BROWSER_RUNTIME_TOKEN?.trim()),
+        browserRuntimeConfigured: Boolean(env.BROWSER_RUNTIME_URL?.trim() && browserRuntimeToken),
         agents: {
           total: agents.length,
           active: agents.filter((agent) => agent.status === "active").length,
@@ -1115,13 +1111,14 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (session.membership.role !== "owner" && session.membership.role !== "admin") {
       return json({ error: "FORBIDDEN" }, 403, corsOrigin);
     }
-    if (!env.BROWSER_RUNTIME_URL?.trim() || !env.BROWSER_RUNTIME_TOKEN?.trim()) {
+    const browserRuntimeToken = await secrets.getSecret("browser_runtime_token");
+    if (!env.BROWSER_RUNTIME_URL?.trim() || !browserRuntimeToken) {
       return json({ error: "BROWSER_RUNTIME_NOT_CONFIGURED" }, 503, corsOrigin);
     }
 
     let runtime: HttpBrowserRuntime;
     try {
-      runtime = new HttpBrowserRuntime(env.BROWSER_RUNTIME_URL, env.BROWSER_RUNTIME_TOKEN);
+      runtime = new HttpBrowserRuntime(env.BROWSER_RUNTIME_URL, browserRuntimeToken);
     } catch {
       return json({ error: "BROWSER_RUNTIME_CONFIGURATION_INVALID" }, 503, corsOrigin);
     }
@@ -1285,8 +1282,10 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
 export default {
   fetch: fetchHandler,
   async scheduled(controller: ScheduledController, env: Env) {
+    const secrets = getSecretProvider(env);
+    const localRuntimeToken = await secrets.getSecret("local_runtime_token");
     try {
-      const result = await runAgentWorker(env);
+      const result = await runAgentWorker({ ...env, LOCAL_RUNTIME_TOKEN: localRuntimeToken ?? undefined });
       console.log(JSON.stringify({
         event: "agent_worker.tick",
         cron: controller.cron,
