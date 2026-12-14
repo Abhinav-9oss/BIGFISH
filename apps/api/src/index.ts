@@ -7,6 +7,7 @@ import { D1ScheduleRepository } from "./schedule-store.js";
 import { enqueueDueSchedules } from "./schedule-dispatch.js";
 import { D1AgentRepository } from "./agent-store.js";
 import { D1ProjectRepository } from "./d1-project-repository.js";
+import { D1TaskStore } from "./task-store.js";
 import { getWorkspaceMetrics } from "./status-metrics.js";
 import { AuthCoreJwtIdentityProvider } from "./authcore-jwt-identity-provider.js";
 import type { IdentityProvider } from "@bigfish/contracts";
