@@ -859,7 +859,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
           sandboxVerified: node.sandbox_verified === 1, lastSeenAt: node.last_seen_at,
         };
       });
-      return json({ nodes, communityComputeEnabled: env.COMMUNITY_COMPUTE_ENABLED === "true" }, 200, corsOrigin);
+      return json({ nodes, communityComputeEnabled: false }, 200, corsOrigin);
     } catch { return json({ error: "COMPUTE_NODE_LIST_UNAVAILABLE" }, 503, corsOrigin); }
   }
 
