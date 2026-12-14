@@ -50,6 +50,7 @@
 ## Phase 5 — Agent execution
 - [x] Add agent registry and task persistence
 - [x] Route task list/create/events/cancel/retry and intelligence-request persistence through the provider-neutral TaskRepository
+- [x] Route Agent OS dashboard aggregates through the provider-neutral AgentOSStatusRepository
 - [x] Define execution context and tool permission contracts
 - [x] Add D1 task leases, retries, cancellation and event history
 - [x] Add browser-local task claim, heartbeat, completion and failure lifecycle

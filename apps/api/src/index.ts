@@ -8,6 +8,7 @@ import { enqueueDueSchedules } from "./schedule-dispatch.js";
 import { D1AgentRepository } from "./agent-store.js";
 import { D1ProjectRepository } from "./d1-project-repository.js";
 import { D1TaskStore } from "./task-store.js";
+import { D1AgentOSStatusRepository } from "./agent-os-status-store.js";
 import { getWorkspaceMetrics } from "./status-metrics.js";
 import { AuthCoreJwtIdentityProvider } from "./authcore-jwt-identity-provider.js";
 import type { IdentityProvider } from "@bigfish/contracts";
@@ -281,33 +282,16 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (!session) return json({ error: "UNAUTHORIZED" }, 401, corsOrigin);
     try {
       const workspaceId = session.membership.workspace_id;
-      const [agentRows, taskRows, eventRows, scheduleRows] = await Promise.all([
-        env.DB.prepare(
-          "SELECT id,name,description,role,status,created_at,json_extract(configuration_json, '$.managerAgentId') AS manager_agent_id,COALESCE(json_extract(configuration_json, '$.allowDelegation'),0) AS allow_delegation,COALESCE(json_extract(configuration_json, '$.allowScheduling'),0) AS allow_scheduling,COALESCE(json_extract(configuration_json, '$.maxConcurrency'),1) AS max_concurrency FROM agents WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50",
-        ).bind(workspaceId).all<{
-          id: string; name: string; description: string; role: string; status: string; created_at: string;
-        }>(),
-        env.DB.prepare(
-          "SELECT status,COUNT(*) AS total FROM tasks WHERE workspace_id = ? GROUP BY status",
-        ).bind(workspaceId).all<{ status: string; total: number }>(),
-        env.DB.prepare(
-          "SELECT e.id,e.event_type,e.created_at,t.title FROM task_events e JOIN tasks t ON t.id = e.task_id AND t.workspace_id = e.workspace_id WHERE e.workspace_id = ? ORDER BY e.created_at DESC LIMIT 12",
-        ).bind(workspaceId).all<{
-          id: string; event_type: string; created_at: string; title: string;
-        }>(),
-        env.DB.prepare(
-          "SELECT id,agent_id,title,interval_minutes,next_run_at,last_run_at,status FROM agent_schedules WHERE workspace_id=? ORDER BY next_run_at ASC LIMIT 50",
-        ).bind(workspaceId).all<{id:string;agent_id:string;title:string;interval_minutes:number;next_run_at:string;last_run_at:string|null;status:string}>(),
-      ]);
+      const snapshot = await new D1AgentOSStatusRepository(env.DB).getWorkspaceSnapshot(workspaceId);
       const taskCounts: Record<string, number> = {
         queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0,
       };
-      for (const row of taskRows.results ?? []) {
+      for (const row of snapshot.taskCounts) {
         if (Object.prototype.hasOwnProperty.call(taskCounts, row.status)) {
           taskCounts[row.status] = Number(row.total) || 0;
         }
       }
-      const agents = agentRows.results ?? [];
+      const agents = snapshot.agents;
       return json({
         agentOs: { name: "BIGFISH AGENT OS", version: 1 },
         workspace: { id: workspaceId, role: session.membership.role },
@@ -317,15 +301,26 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
           active: agents.filter((agent) => agent.status === "active").length,
           draft: agents.filter((agent) => agent.status === "draft").length,
           paused: agents.filter((agent) => agent.status === "paused").length,
-          items: agents,
+          items: agents.map((agent) => ({
+            id: agent.id, name: agent.name, description: agent.description, role: agent.role,
+            status: agent.status, created_at: agent.createdAt, manager_agent_id: agent.managerAgentId,
+            allow_delegation: agent.allowDelegation, allow_scheduling: agent.allowScheduling,
+            max_concurrency: agent.maxConcurrency,
+          })),
         },
         tasks: taskCounts,
-        schedules: scheduleRows.results ?? [],
-        recentEvents: eventRows.results ?? [],
+        schedules: snapshot.schedules.map((schedule) => ({
+          id: schedule.id, agent_id: schedule.agentId, title: schedule.title,
+          interval_minutes: schedule.intervalMinutes, next_run_at: schedule.nextRunAt,
+          last_run_at: schedule.lastRunAt, status: schedule.status,
+        })),
+        recentEvents: snapshot.recentEvents.map((event) => ({
+          id: event.id, event_type: event.eventType, created_at: event.createdAt, title: event.title,
+        })),
         scheduler: {
           configured: true,
           intervalSeconds: 30,
-          recurringSchedules: (scheduleRows.results ?? []).length,
+          recurringSchedules: snapshot.schedules.length,
           executionRequiresLocalRuntime: true,
           mode: "browser_local_only",
         },

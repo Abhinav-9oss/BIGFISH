@@ -412,3 +412,51 @@ export interface GlobalChatRepository {
   ): Promise<ReportGlobalChatMessageResult>;
 }
 
+
+
+export interface AgentOSAgentStatusRecord {
+  id: string;
+  name: string;
+  description: string;
+  role: string;
+  status: string;
+  createdAt: string;
+  managerAgentId: string | null;
+  allowDelegation: boolean;
+  allowScheduling: boolean;
+  maxConcurrency: number;
+}
+
+export interface AgentOSTaskStatusCount {
+  status: string;
+  total: number;
+}
+
+export interface AgentOSRecentEventRecord {
+  id: string;
+  eventType: string;
+  createdAt: string;
+  title: string;
+}
+
+export interface AgentOSScheduleStatusRecord {
+  id: string;
+  agentId: string;
+  title: string;
+  intervalMinutes: number;
+  nextRunAt: string;
+  lastRunAt: string | null;
+  status: string;
+}
+
+export interface AgentOSWorkspaceSnapshot {
+  agents: AgentOSAgentStatusRecord[];
+  taskCounts: AgentOSTaskStatusCount[];
+  recentEvents: AgentOSRecentEventRecord[];
+  schedules: AgentOSScheduleStatusRecord[];
+}
+
+/** Workspace-scoped Agent OS dashboard data, independent of the database provider. */
+export interface AgentOSStatusRepository {
+  getWorkspaceSnapshot(workspaceId: string): Promise<AgentOSWorkspaceSnapshot>;
+}
