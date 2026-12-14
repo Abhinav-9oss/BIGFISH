@@ -41,6 +41,7 @@ export function AIStudioPage({ apiBase, token }: Props) {
   const resolveRuntimeRef = useRef<(() => void) | null>(null);
   const nodeIdRef = useRef<string | null>(null);
   const nodeHeartbeatRef = useRef<number | null>(null);
+  const lastScheduleDispatchAtRef = useRef(0);
   const [runtimeActive, setRuntimeActive] = useState(false);
   const [runtimeStatus, setRuntimeStatus] = useState("Load the model to enable the task runner.");
   const [completedTasks, setCompletedTasks] = useState(0);
@@ -180,6 +181,14 @@ export function AIStudioPage({ apiBase, token }: Props) {
     }
     while (runtimeEnabledRef.current) {
       try {
+        const now = Date.now();
+        if (now - lastScheduleDispatchAtRef.current >= 30_000) {
+          lastScheduleDispatchAtRef.current = now;
+          await fetch(apiBase + "/v1/schedules/dispatch-due", {
+            method: "POST",
+            headers: { Authorization: "Bearer " + token },
+          }).catch(() => undefined);
+        }
         const response=await fetch(apiBase+"/v1/agent-os/runtime/claim",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({nodeId})});
         const body=await response.json().catch(()=>({}));
         if (!response.ok) throw new Error(response.status===403 ? "Only workspace owners or admins can run the browser task worker." : (body.error||"TASK_CLAIM_FAILED"));
