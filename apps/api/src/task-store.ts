@@ -1,9 +1,94 @@
-import type { ClaimedTask, TaskRepository } from "@bigfish/contracts";
+import type {
+  ClaimedTask,
+  CreateTaskInput,
+  CreatedTask,
+  TaskDetailRecord,
+  TaskEventRecord,
+  TaskRepository,
+  TaskSummaryRecord,
+} from "@bigfish/contracts";
 
 export type { ClaimedTask } from "@bigfish/contracts";
 
 export class D1TaskStore implements TaskRepository {
   constructor(private readonly db: D1Database) {}
+
+  async listForWorkspace(workspaceId: string): Promise<TaskSummaryRecord[]> {
+    const rows = await this.db.prepare(
+      "SELECT id,agent_id,title,status,priority,attempt_count,max_attempts,last_error,parent_task_id,delegated_by_agent_id,delegation_depth,schedule_id,created_at,updated_at " +
+      "FROM tasks WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 100",
+    ).bind(workspaceId).all<{
+      id: string; agent_id: string | null; title: string; status: string; priority: number;
+      attempt_count: number; max_attempts: number; last_error: string | null;
+      parent_task_id: string | null; delegated_by_agent_id: string | null; delegation_depth: number;
+      schedule_id: string | null; created_at: string; updated_at: string;
+    }>();
+    return (rows.results ?? []).map((row) => ({
+      id: row.id, agentId: row.agent_id, title: row.title, status: row.status, priority: row.priority,
+      attemptCount: row.attempt_count, maxAttempts: row.max_attempts, lastError: row.last_error,
+      parentTaskId: row.parent_task_id, delegatedByAgentId: row.delegated_by_agent_id,
+      delegationDepth: row.delegation_depth, scheduleId: row.schedule_id,
+      createdAt: row.created_at, updatedAt: row.updated_at,
+    }));
+  }
+
+  async getForWorkspace(workspaceId: string, taskId: string): Promise<TaskDetailRecord | null> {
+    const row = await this.db.prepare(
+      "SELECT id,status,result_json,last_error,created_at,updated_at FROM tasks WHERE id = ? AND workspace_id = ? LIMIT 1",
+    ).bind(taskId, workspaceId).first<{
+      id: string; status: string; result_json: string | null; last_error: string | null;
+      created_at: string; updated_at: string;
+    }>();
+    return row ? {
+      id: row.id, status: row.status, resultJson: row.result_json, lastError: row.last_error,
+      createdAt: row.created_at, updatedAt: row.updated_at,
+    } : null;
+  }
+
+  async listEvents(workspaceId: string, taskId: string): Promise<TaskEventRecord[] | null> {
+    if (!await this.getForWorkspace(workspaceId, taskId)) return null;
+    const rows = await this.db.prepare(
+      "SELECT id,event_type,payload_json,created_at FROM task_events WHERE workspace_id = ? AND task_id = ? ORDER BY created_at ASC LIMIT 200",
+    ).bind(workspaceId, taskId).all<{
+      id: string; event_type: string; payload_json: string; created_at: string;
+    }>();
+    return (rows.results ?? []).map((row) => ({
+      id: row.id, eventType: row.event_type, payloadJson: row.payload_json, createdAt: row.created_at,
+    }));
+  }
+
+  async createForWorkspace(input: CreateTaskInput): Promise<CreatedTask | null> {
+    if (!input.id || !input.workspaceId || !input.actorId || !input.title.trim() ||
+        input.title.length > 160 || input.inputJson.length > 12000 ||
+        !Number.isInteger(input.priority) || input.priority < 1 || input.priority > 5 ||
+        input.eventPayloadJson.length > 4000) {
+      throw new Error("INVALID_TASK");
+    }
+    const results = await this.db.batch([
+      this.db.prepare(
+        "INSERT INTO tasks (id,workspace_id,agent_id,title,input_json,priority) " +
+        "SELECT ?,?,?,?,?,? WHERE ? IS NULL OR EXISTS (" +
+        "SELECT 1 FROM agents WHERE id = ? AND workspace_id = ? AND (? = 0 OR status = 'active'))",
+      ).bind(
+        input.id, input.workspaceId, input.agentId, input.title, input.inputJson, input.priority,
+        input.agentId, input.agentId, input.workspaceId, input.agentMustBeActive ? 1 : 0,
+      ),
+      this.db.prepare(
+        "INSERT INTO task_events (id,workspace_id,task_id,actor_id,event_type,payload_json) " +
+        "SELECT ?,?,?,?,?,? WHERE changes() = 1 AND EXISTS " +
+        "(SELECT 1 FROM tasks WHERE id = ? AND workspace_id = ?)",
+      ).bind(
+        crypto.randomUUID(), input.workspaceId, input.id, input.actorId,
+        input.eventType, input.eventPayloadJson, input.id, input.workspaceId,
+      ),
+    ]);
+    if (results[0]?.meta.changes !== 1) return null;
+    if (results[1]?.meta.changes !== 1) throw new Error("TASK_CREATE_EVENT_FAILED");
+    return {
+      id: input.id, title: input.title, agentId: input.agentId, status: "queued",
+      priority: input.priority, attemptCount: 0, maxAttempts: 3,
+    };
+  }
 
   async claimNext(workspaceId: string, workerId: string, leaseSeconds = 90, requireAgentOrConcurrency: boolean | number = false): Promise<ClaimedTask | null> {
     const requireAgent = typeof requireAgentOrConcurrency === "boolean" ? requireAgentOrConcurrency : false;
@@ -104,20 +189,32 @@ export class D1TaskStore implements TaskRepository {
   }
 
   async cancel(workspaceId: string, taskId: string, actorId: string): Promise<boolean> {
-    const updated = await this.db.prepare(
-      "UPDATE tasks SET status = 'cancelled', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND status = 'queued'",
-    ).bind(taskId, workspaceId).run();
-    if (updated.meta.changes !== 1) return false;
-    await this.addEvent(workspaceId, taskId, actorId, "task.cancelled", {});
+    const results = await this.db.batch([
+      this.db.prepare(
+        "UPDATE tasks SET status = 'cancelled', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND status = 'queued'",
+      ).bind(taskId, workspaceId),
+      this.db.prepare(
+        "INSERT INTO task_events (id,workspace_id,task_id,actor_id,event_type,payload_json) " +
+        "SELECT ?,?,?,?,?,? WHERE changes() = 1 AND EXISTS (SELECT 1 FROM tasks WHERE id = ? AND workspace_id = ? AND status = 'cancelled')",
+      ).bind(crypto.randomUUID(), workspaceId, taskId, actorId, "task.cancelled", "{}", taskId, workspaceId),
+    ]);
+    if (results[0]?.meta.changes !== 1) return false;
+    if (results[1]?.meta.changes !== 1) throw new Error("TASK_CANCEL_EVENT_FAILED");
     return true;
   }
 
   async retry(workspaceId: string, taskId: string, actorId: string): Promise<boolean> {
-    const updated = await this.db.prepare(
-      "UPDATE tasks SET status = 'queued', attempt_count = 0, last_error = NULL, scheduled_at = NULL, worker_id = NULL, locked_until = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND status = 'failed'",
-    ).bind(taskId, workspaceId).run();
-    if (updated.meta.changes !== 1) return false;
-    await this.addEvent(workspaceId, taskId, actorId, "task.retried", {});
+    const results = await this.db.batch([
+      this.db.prepare(
+        "UPDATE tasks SET status = 'queued', attempt_count = 0, last_error = NULL, scheduled_at = NULL, worker_id = NULL, locked_until = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND workspace_id = ? AND status = 'failed'",
+      ).bind(taskId, workspaceId),
+      this.db.prepare(
+        "INSERT INTO task_events (id,workspace_id,task_id,actor_id,event_type,payload_json) " +
+        "SELECT ?,?,?,?,?,? WHERE changes() = 1 AND EXISTS (SELECT 1 FROM tasks WHERE id = ? AND workspace_id = ? AND status = 'queued')",
+      ).bind(crypto.randomUUID(), workspaceId, taskId, actorId, "task.retried", "{}", taskId, workspaceId),
+    ]);
+    if (results[0]?.meta.changes !== 1) return false;
+    if (results[1]?.meta.changes !== 1) throw new Error("TASK_RETRY_EVENT_FAILED");
     return true;
   }
 
