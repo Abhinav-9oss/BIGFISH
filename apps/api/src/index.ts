@@ -325,7 +325,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
           configured: true,
           intervalMinutes: 30,
           recurringSchedules: (scheduleRows.results ?? []).length,
-          executionRequiresLocalRuntime: false,
+          executionRequiresLocalRuntime: true,
           mode: "browser_local_only",
         },
         runtime: {
