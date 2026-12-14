@@ -323,7 +323,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         recentEvents: eventRows.results ?? [],
         scheduler: {
           configured: true,
-          intervalMinutes: 30,
+          intervalSeconds: 30,
           recurringSchedules: (scheduleRows.results ?? []).length,
           executionRequiresLocalRuntime: true,
           mode: "browser_local_only",
