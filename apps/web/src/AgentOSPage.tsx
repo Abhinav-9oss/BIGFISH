@@ -23,7 +23,6 @@ export function AgentOSPage({apiBase,token}:Props){
  const[refreshing,setRefreshing]=useState(false);
  const[error,setError]=useState("");
  const[nodes,setNodes]=useState<ComputeNodeSummary[]>([]);
- const[communityComputeEnabled,setCommunityComputeEnabled]=useState(false);
  const[diagnostics,setDiagnostics]=useState<Array<{name:string;ok:boolean;detail:string}>|null>(null);
  const[diagnosticsLoading,setDiagnosticsLoading]=useState(false);
  const load=useCallback(async()=>{
@@ -34,7 +33,7 @@ export function AgentOSPage({apiBase,token}:Props){
    if(!response.ok)throw new Error(body.error||"Could not load Agent OS status.");
    setData(body as Snapshot);
    const nodeResponse=await fetch(apiBase+"/v1/compute/nodes",{headers:{Authorization:"Bearer "+token}});
-   if(nodeResponse.ok){const nodeData=await nodeResponse.json() as {nodes?:ComputeNodeSummary[];communityComputeEnabled?:boolean};setNodes(nodeData.nodes??[]);setCommunityComputeEnabled(nodeData.communityComputeEnabled===true);}
+   if(nodeResponse.ok){const nodeData=await nodeResponse.json() as {nodes?:ComputeNodeSummary[]};setNodes(nodeData.nodes??[]);}
   }catch(e){setError(e instanceof Error?e.message:"Could not load Agent OS status.");}
   finally{setLoading(false);setRefreshing(false);}
  },[apiBase,token]);
