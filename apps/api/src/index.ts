@@ -17,6 +17,7 @@ interface Env {
   ALLOWED_ORIGINS?: string;
   AUTHCORE_ISSUER?: string;
   AUTHCORE_JWKS_URL?: string;
+  COMPUTE_MAX_DAILY_TASKS?: string;
 }
 
 interface AuthClaims {
