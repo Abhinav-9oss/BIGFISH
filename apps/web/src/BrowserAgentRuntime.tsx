@@ -624,7 +624,7 @@ export function BrowserAgentRuntime({ apiBase, token, browserRuntimeConfigured }
         <b><Cpu size={15} /> Chromebook browser runtime</b>
         <span className={"agent-os-status " + (running ? "ready" : "waiting")}><i />{running ? "Running" : loading ? "Loading" : "Stopped"}</span>
       </div>
-      <p>Run queued Agent OS tasks with Qwen3 locally in a browser worker. Model prompts stay on this device. {browserRuntimeConfigured ? "Web research is enabled through BIGFISH's isolated browser service, with public-page inspection and GET-only search." : "Web research is not configured on the API yet; local task generation still works, but browser navigation and search actions are unavailable."}</p>
+      <p>Run queued Agent OS tasks with Qwen3 locally in a browser worker. Inference runs on this device; task instructions are retrieved from your authenticated BIGFISH workspace and are not sent to a hosted model provider. {browserRuntimeConfigured ? "Web research is configured through BIGFISH's isolated browser service, with public-page inspection and GET-only search." : "Web research is not configured on the API yet; local task generation still works, but browser navigation and search actions are unavailable."}</p>
       <div className="browser-runtime-controls">
         {!ready ? <>
           <button className="primary" onClick={() => start(webGpuAvailable ? "webgpu" : "wasm")} disabled={loading}>
