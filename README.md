@@ -47,7 +47,7 @@ Execution is deliberately **local-runtime-only** until a compatible hosted runti
 
 The health response must include `{ "ready": true, "modelIds": ["..."] }`. The chat-completions response must include a non-empty assistant message and verifiable prompt/completion token usage. The runtime must enforce the requested output token limit.
 
-No external or paid model provider is used as a fallback. Production D1 migrations through `0006_compute_usage_daily.sql` and the five-minute Worker Cron Trigger are deployed, but the live Worker has not been configured with a verified self-hosted model host, workspace scope, and runtime credentials. Until those operator-controlled settings exist and the runtime health check succeeds, tasks remain safely queued. BIGFISH's Cloudflare infrastructure still has plan-specific usage limits; this design does not promise unlimited compute or hosting.
+No external or paid model provider is used as a fallback. Production D1 migrations through `0006_compute_usage_daily.sql` and the five-minute Worker Cron Trigger are deployed, but the required workspace scope and a healthy self-hosted model runtime have not been verified in production. Until those operator-controlled settings exist and the runtime health check succeeds, tasks remain safely queued. BIGFISH's Cloudflare infrastructure still has plan-specific usage limits; this design does not promise unlimited compute or hosting.
 
 ## Chromebook runtime recovery
 
