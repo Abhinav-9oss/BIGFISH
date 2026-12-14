@@ -101,7 +101,7 @@ export function AgentOSPage({apiBase,token}:Props){
   <article className="resource-card agent-os-section">
    <div className="resource-card-top"><b>This device</b><span className="agent-os-status ready"><i/>{nodes.filter(node=>node.state==="online").length} online</span></div>
    <p>Only this browser device is eligible to execute your private tasks. No rented servers, hosted models or volunteer machines are used.</p>
-   {nodes.length===0?<small>No compute nodes registered yet. Start the Chromebook browser runtime to register this device.</small>:nodes.map(node=><div className="agent-os-agent" key={node.id}><div className="metric-icon"><Activity size={15}/></div><div className="agent-os-agent-copy"><b>{node.type.toUpperCase()} NODE</b><small>{node.id.slice(0,12)} · Last seen {new Date(node.lastSeenAt).toLocaleString()}</small></div><span className={"pill "+(node.state==="online"?"pill-green":"")}>{node.state.toUpperCase()}</span></div>)}
+   {nodes.length===0?<small>No browser node is registered yet. Start the local runtime on this device to register it.</small>:nodes.map(node=><div className="agent-os-agent" key={node.id}><div className="metric-icon"><Activity size={15}/></div><div className="agent-os-agent-copy"><b>{node.type.toUpperCase()} NODE</b><small>{node.id.slice(0,12)} · Last seen {new Date(node.lastSeenAt).toLocaleString()}</small></div><span className={"pill "+(node.state==="online"?"pill-green":"")}>{node.state.toUpperCase()}</span></div>)}
    <small>Execution is restricted to your own browser device.</small>
   </article>
 
