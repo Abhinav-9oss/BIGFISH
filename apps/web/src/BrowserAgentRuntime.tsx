@@ -84,6 +84,7 @@ export function BrowserAgentRuntime({ apiBase, token, browserRuntimeConfigured }
   const claimRef = useRef<BrowserClaim | null>(null);
   const terminalOperationRef = useRef(false);
   const pollingRef = useRef(false);
+  const lastScheduleDispatchAtRef = useRef(0);
   const runningRef = useRef(false);
   const autoResumeStartedRef = useRef(false);
   const heartbeatRef = useRef<number | null>(null);
@@ -495,6 +496,15 @@ export function BrowserAgentRuntime({ apiBase, token, browserRuntimeConfigured }
       if (cancelled || !runningRef.current || pollingRef.current || claimRef.current || terminalOperationRef.current) return;
       pollingRef.current = true;
       try {
+        const now = Date.now();
+        if (now - lastScheduleDispatchAtRef.current >= 30_000) {
+          lastScheduleDispatchAtRef.current = now;
+          try {
+            await apiPost("/v1/schedules/dispatch-due");
+          } catch {
+            setError("Local schedule check failed. Queued tasks can still be claimed.");
+          }
+        }
         const data = await apiPost("/v1/agent-os/runtime/claim", { nodeId: computeNodeId });
         const claim = data.claim as BrowserClaim | null;
         if (!claim) return;
