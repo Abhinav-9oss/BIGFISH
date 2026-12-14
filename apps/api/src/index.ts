@@ -113,8 +113,18 @@ async function verifyBearer(
     return null;
   }
 
+  const token = authorization.slice(7).trim();
+  if (token.split(".").length !== 3) {
+    onFailure?.("malformed_jwt");
+    return null;
+  }
+  if (!env.AUTHCORE_ISSUER || !env.AUTHCORE_JWKS_URL) {
+    onFailure?.("auth_config_missing");
+    return null;
+  }
+
   try {
-    const result = await getIdentityProvider(env).verifyAccessToken(authorization.slice(7).trim());
+    const result = await getIdentityProvider(env).verifyAccessToken(token);
     if (!result.verified) {
       // Preserve the existing public auth failure vocabulary for upstream
       // JWKS transport/document failures while keeping adapter diagnostics local.
@@ -127,7 +137,7 @@ async function verifyBearer(
     return {
       sub: result.identity.subject,
       email: result.identity.email,
-      ...(result.identity.displayName ? { name: result.identity.displayName } : {}),
+      ...(result.identity.displayName !== null ? { name: result.identity.displayName } : {}),
       role: result.identity.role,
       exp: result.identity.expiresAt,
     };
