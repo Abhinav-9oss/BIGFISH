@@ -22,6 +22,7 @@ export async function enqueueDueSchedules(db: D1Database, workspaceId: string): 
     const taskId = await deterministicScheduleId("task", schedule.id, schedule.next_run_at);
     const eventId = await deterministicScheduleId("event", schedule.id, schedule.next_run_at);
     const marker = new Date().toISOString();
+    // The INSERT checks SQLite changes() so only the request whose conditional UPDATE won can enqueue.
     const batch = await db.batch([
       db.prepare(
         "UPDATE agent_schedules SET last_run_at=?,next_run_at=datetime('now','+' || interval_minutes || ' minutes'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') " +
