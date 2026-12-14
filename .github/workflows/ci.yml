@@ -22,8 +22,8 @@ jobs:
       - name: Run test suites (15-minute limit)
         run: npm run test
         timeout-minutes: 15
-      - name: Test outbound worker API with local D1
-        run: node apps/api/test/outbound-worker.integration.mjs
+      - name: Test local-only execution boundaries
+        run: node apps/api/test/local-only-execution-boundary.mjs
       - name: Run standalone NEXUS browser tests
         run: npx playwright test -c apps/web/playwright.config.mjs
       - name: Detect whether NEXUS preview verification is needed

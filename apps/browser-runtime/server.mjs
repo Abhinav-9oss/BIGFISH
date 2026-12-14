@@ -453,7 +453,9 @@ cleanup.unref();
 async function start() {
   if (!SKIP_BROWSER_START_FOR_TESTS) browser = await connectBrowser(chromium, process.env);
   server.listen(PORT, "0.0.0.0", () => {
-    console.log(JSON.stringify({ event: "bigfish.browser_runtime.started", port: PORT, maxSessions: MAX_SESSIONS }));
+    const address = server.address();
+    const boundPort = address && typeof address === "object" ? address.port : PORT;
+    console.log(JSON.stringify({ event: "bigfish.browser_runtime.started", port: boundPort, maxSessions: MAX_SESSIONS }));
   });
 }
 start().catch((error) => {
