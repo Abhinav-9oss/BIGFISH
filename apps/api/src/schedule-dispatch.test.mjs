@@ -36,7 +36,7 @@ function fakeD1(dueRows = []) {
         }
         const [taskId, , , , , , insertScheduleId, insertMarker] = insertTask.values;
         let inserted = 0;
-        if (schedule?.status === "active" && schedule.last_run_at === insertMarker && insertScheduleId === scheduleId && !tasks.has(taskId)) {
+        if (updated === 1 && schedule?.status === "active" && schedule.last_run_at === insertMarker && insertScheduleId === scheduleId && !tasks.has(taskId)) {
           tasks.add(taskId);
           inserted = 1;
         }
@@ -85,6 +85,7 @@ test("local schedule dispatcher materializes due tasks through a conditional bat
   assert.equal(fake.prepared.length, 4);
   assert.match(fake.prepared[1].sql, /WHERE id=\? AND status='active' AND next_run_at=\?/);
   assert.match(fake.prepared[2].sql, /INSERT OR IGNORE INTO tasks/);
+  assert.match(fake.prepared[2].sql, /WHERE changes\\(\\)=1 AND EXISTS/);
   assert.match(fake.prepared[3].sql, /INSERT OR IGNORE INTO task_events/);
   assert.equal(fake.prepared[2].values[1], "workspace-local");
   assert.equal(fake.tasks.size, 1);
