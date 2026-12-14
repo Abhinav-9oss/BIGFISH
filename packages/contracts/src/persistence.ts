@@ -64,7 +64,71 @@ export type TaskFailureOutcome = "retry_scheduled" | "failed" | "lease_lost";
  * A worker whose lease has expired must not complete or fail that task.
  * maxConcurrentTasks bounds active tasks claimed by one worker identity.
  */
+
+export interface TaskSummaryRecord {
+  id: string;
+  agentId: string | null;
+  title: string;
+  status: string;
+  priority: number;
+  attemptCount: number;
+  maxAttempts: number;
+  lastError: string | null;
+  parentTaskId: string | null;
+  delegatedByAgentId: string | null;
+  delegationDepth: number;
+  scheduleId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskDetailRecord {
+  id: string;
+  status: string;
+  resultJson: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskEventRecord {
+  id: string;
+  eventType: string;
+  payloadJson: string;
+  createdAt: string;
+}
+
+export type TaskCreateEventType = "task.created" | "intelligence.request_queued";
+
+export interface CreateTaskInput {
+  id: string;
+  workspaceId: string;
+  agentId: string | null;
+  title: string;
+  inputJson: string;
+  priority: number;
+  actorId: string;
+  eventType: TaskCreateEventType;
+  eventPayloadJson: string;
+  agentMustBeActive: boolean;
+}
+
+export interface CreatedTask {
+  id: string;
+  title: string;
+  agentId: string | null;
+  status: "queued";
+  priority: number;
+  attemptCount: 0;
+  maxAttempts: 3;
+}
+
+/** Workspace-scoped task management and worker lifecycle persistence. */
 export interface TaskRepository {
+  listForWorkspace(workspaceId: string): Promise<TaskSummaryRecord[]>;
+  getForWorkspace(workspaceId: string, taskId: string): Promise<TaskDetailRecord | null>;
+  listEvents(workspaceId: string, taskId: string): Promise<TaskEventRecord[] | null>;
+  createForWorkspace(input: CreateTaskInput): Promise<CreatedTask | null>;
   claimNext(workspaceId: string, workerId: string, leaseSeconds?: number, maxConcurrentTasks?: number): Promise<ClaimedTask | null>;
   complete(task: ClaimedTask, result: unknown): Promise<boolean>;
   fail(task: ClaimedTask, errorCode: string): Promise<TaskFailureOutcome>;
