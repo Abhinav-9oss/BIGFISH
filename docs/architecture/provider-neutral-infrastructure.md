@@ -14,7 +14,7 @@ The current repository is only partially provider-neutral:
 - The browser runtime supports local Chromium and remote CDP-style connections; its current adapter configuration is still concentrated in `apps/browser-runtime/browser-provider.mjs`.
 - The browser runtime is packaged as portable Node.js containers. The egress-isolation topology in `docker-compose.browser-runtime.yml` is portable, but host firewall and metadata protections must be independently verified on every host.
 - The API still runs on Cloudflare Workers. Workspace/session persistence uses the `WorkspaceRepository` port and `D1WorkspaceRepository` adapter. The agent execution worker's claim, lease, completion, failure, delegation, cancellation and retry operations use the shared `TaskRepository` port and `D1TaskStore` adapter; the D1 adapter preserves lease expiry and worker/agent concurrency controls. Authenticated task list/create/event routes, agent, memory, audit, usage and migration paths remain D1-coupled.
-- AUTHCORE is configured as an external OIDC/JWKS identity issuer. It is not yet behind a replaceable identity adapter.
+- AUTHCORE is configured as the active external OIDC/JWKS issuer behind the `IdentityProvider` port and `AuthCoreJwtIdentityProvider` adapter. Worker runtime and outbound-worker credentials are exposed through the allowlisted `SecretProvider` port and `EnvironmentSecretProvider`; no replacement issuer or managed vault has been activated.
 - Existing Cloudflare deployments are not evidence that the whole platform can already be moved to another provider.
 
 This milestone introduces shared capability and eligibility contracts, the browser-provider lifecycle port, and the first workspace persistence port. It does not claim that all adapters have been implemented or that a second provider is ready.
@@ -88,3 +88,8 @@ Unknown is not a pass. A provider that cannot demonstrate a required control rem
 ## Exit criteria
 
 This architecture milestone is complete when the shared contract compiles, its policy evaluator is covered by tests, the browser runtime consumes a provider port, and the current Cloudflare API dependencies are isolated behind domain repository and identity/secret interfaces. A second provider is not required to complete the abstraction, but provider independence is not production-proven until a second adapter passes the same conformance suite.
+
+
+## Identity and secret adapter status
+
+The API now consumes the provider-neutral `IdentityProvider` and `SecretProvider` contracts. AUTHCORE Ed25519/JWKS verification is isolated in `AuthCoreJwtIdentityProvider`; local-runtime, browser-runtime and outbound-worker credentials are isolated behind the allowlisted `EnvironmentSecretProvider`. These are composition-root adapters over the existing AUTHCORE issuer and Worker bindings, not a second provider or managed vault. Any replacement must pass equivalent security conformance tests before activation.
