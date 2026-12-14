@@ -2,8 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { enqueueDueSchedules } from "../.test-dist/schedule-dispatch.js";
 
-function fakeD1(dueRows = [], inserted = 1) {
+function fakeD1(dueRows = []) {
   const prepared = [];
+  const schedules = new Map(dueRows.map((row) => [row.id, {
+    ...row,
+    status: "active",
+    last_run_at: null,
+  }]));
+  const tasks = new Set();
+  const events = new Set();
+  let batchTail = Promise.resolve();
   const db = {
     prepare(sql) {
       const statement = {
@@ -15,15 +23,51 @@ function fakeD1(dueRows = [], inserted = 1) {
       prepared.push(statement);
       return statement;
     },
-    async batch(statements) {
-      return statements.map((_, index) => ({
-        success: true,
-        meta: { changes: index === 1 ? inserted : 1 },
-      }));
+    batch(statements) {
+      const run = batchTail.then(() => {
+        const [update, insertTask, insertEvent] = statements;
+        const [marker, scheduleId, expectedNextRunAt] = update.values;
+        const schedule = schedules.get(scheduleId);
+        let updated = 0;
+        if (schedule?.status === "active" && schedule.next_run_at === expectedNextRunAt) {
+          schedule.last_run_at = marker;
+          schedule.next_run_at = "2026-12-14 11:00:00";
+          updated = 1;
+        }
+        const [taskId, , , , , , insertScheduleId, insertMarker] = insertTask.values;
+        let inserted = 0;
+        if (schedule?.status === "active" && schedule.last_run_at === insertMarker && insertScheduleId === scheduleId && !tasks.has(taskId)) {
+          tasks.add(taskId);
+          inserted = 1;
+        }
+        const [eventId, , eventTaskId] = insertEvent.values;
+        let eventInserted = 0;
+        if (tasks.has(eventTaskId) && !events.has(eventId)) {
+          events.add(eventId);
+          eventInserted = 1;
+        }
+        return [
+          { success: true, meta: { changes: updated } },
+          { success: true, meta: { changes: inserted } },
+          { success: true, meta: { changes: eventInserted } },
+        ];
+      });
+      batchTail = run.then(() => undefined);
+      return run;
     },
   };
-  return { db, prepared };
+  return { db, prepared, tasks, events, schedules };
 }
+
+const dueSchedule = (id = "schedule-1") => ({
+  id,
+  workspace_id: "workspace-local",
+  agent_id: "agent-1",
+  title: "Daily check",
+  input_json: JSON.stringify({ instructions: "Review the queue" }),
+  interval_minutes: 60,
+  next_run_at: "2026-12-14 10:00:00",
+});
 
 test("local schedule dispatcher scopes due schedule discovery to the caller workspace", async () => {
   const fake = fakeD1();
@@ -35,33 +79,45 @@ test("local schedule dispatcher scopes due schedule discovery to the caller work
 });
 
 test("local schedule dispatcher materializes due tasks through a conditional batch", async () => {
-  const fake = fakeD1([{
-    id: "schedule-1",
-    workspace_id: "workspace-local",
-    agent_id: "agent-1",
-    title: "Daily check",
-    input_json: JSON.stringify({ instructions: "Review the queue" }),
-    interval_minutes: 60,
-    next_run_at: "2026-12-14 10:00:00",
-  }]);
+  const fake = fakeD1([dueSchedule()]);
   const count = await enqueueDueSchedules(fake.db, "workspace-local");
   assert.equal(count, 1);
   assert.equal(fake.prepared.length, 4);
   assert.match(fake.prepared[1].sql, /WHERE id=\? AND status='active' AND next_run_at=\?/);
-  assert.match(fake.prepared[2].sql, /WHERE EXISTS \(SELECT 1 FROM agent_schedules/);
-  assert.match(fake.prepared[3].sql, /WHERE EXISTS \(SELECT 1 FROM tasks/);
+  assert.match(fake.prepared[2].sql, /INSERT OR IGNORE INTO tasks/);
+  assert.match(fake.prepared[3].sql, /INSERT OR IGNORE INTO task_events/);
   assert.equal(fake.prepared[2].values[1], "workspace-local");
+  assert.equal(fake.tasks.size, 1);
+  assert.equal(fake.events.size, 1);
+});
+
+test("concurrent browser tabs cannot create duplicate tasks or schedule events for one due occurrence", async () => {
+  const RealDate = globalThis.Date;
+  const fixedNow = "2026-12-14T10:00:00.000Z";
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [fixedNow])); }
+    static now() { return new RealDate(fixedNow).getTime(); }
+  };
+  try {
+    const fake = fakeD1([dueSchedule("schedule-race")]);
+    const results = await Promise.all([
+      enqueueDueSchedules(fake.db, "workspace-local"),
+      enqueueDueSchedules(fake.db, "workspace-local"),
+    ]);
+    assert.equal(results.reduce((sum, count) => sum + count, 0), 1);
+    assert.equal(fake.tasks.size, 1);
+    assert.equal(fake.events.size, 1);
+  } finally {
+    globalThis.Date = RealDate;
+  }
 });
 
 test("local schedule dispatcher reports no creation when conditional task insert loses a race", async () => {
-  const fake = fakeD1([{
-    id: "schedule-2",
-    workspace_id: "workspace-local",
-    agent_id: "agent-2",
-    title: "One-time due run",
-    input_json: "{}",
-    interval_minutes: 15,
-    next_run_at: "2026-12-14 10:00:00",
-  }], 0);
+  const fake = fakeD1([dueSchedule("schedule-lost-race")]);
+  fake.db.batch = async () => [
+    { success: true, meta: { changes: 0 } },
+    { success: true, meta: { changes: 0 } },
+    { success: true, meta: { changes: 0 } },
+  ];
   assert.equal(await enqueueDueSchedules(fake.db, "workspace-local"), 0);
 });
