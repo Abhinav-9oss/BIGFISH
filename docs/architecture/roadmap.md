@@ -45,7 +45,8 @@
 - [x] Add D1 task leases, retries, cancellation and event history
 - [x] Define provider-neutral agent execution engine
 - [x] Add bounded scheduled D1 task dispatcher, gated on a configured self-hosted local runtime
-- [ ] Deploy and verify the scheduled Worker in production
+- [x] Deploy the scheduled Worker, apply D1 migrations through 0006, and configure its five-minute Cron Trigger
+- [ ] Configure the explicit single-workspace scope and self-hosted local runtime; verify model-backed task execution end to end
 - [ ] Run end-to-end task execution against the self-hosted local runtime
 - [ ] Add execution deadlines, dead-letter handling and lease renewal
 - [ ] Add approval gates for consequential tool actions
@@ -61,6 +62,7 @@
 - [ ] Add fine-tuning workflows only after governance and evaluation are ready
 
 ## Phase 7 — Production hardening
+- [ ] Add production monitoring for the deployed Worker, Cron Trigger, D1 health and runtime readiness
 - [ ] Add end-to-end browser tests for sign-in, project and memory flows
 - [ ] Add rate limits, abuse controls and workspace quotas
 - [ ] Add data export and deletion workflows
