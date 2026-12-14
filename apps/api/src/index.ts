@@ -320,7 +320,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
         scheduler: {
           configured: true,
           intervalSeconds: 30,
-          recurringSchedules: (scheduleRows.results ?? []).length,
+          recurringSchedules: snapshot.schedules.length,
           executionRequiresLocalRuntime: true,
           mode: "browser_local_only",
         },
