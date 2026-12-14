@@ -349,6 +349,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       return json({
         agentOs: { name: "BIGFISH AGENT OS", version: 1 },
         workspace: { id: workspaceId, role: session.membership.role },
+        browserRuntimeConfigured: Boolean(env.BROWSER_RUNTIME_URL?.trim() && env.BROWSER_RUNTIME_TOKEN?.trim()),
         agents: {
           total: agents.length,
           active: agents.filter((agent) => agent.status === "active").length,
