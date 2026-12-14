@@ -26,23 +26,23 @@ function fakeD1(dueRows = []) {
     batch(statements) {
       const run = batchTail.then(() => {
         const [update, insertTask, insertEvent] = statements;
-        const [marker, scheduleId, expectedNextRunAt] = update.values;
+        const [marker, scheduleId, workspaceId, expectedNextRunAt] = update.values;
         const schedule = schedules.get(scheduleId);
         let updated = 0;
-        if (schedule?.status === "active" && schedule.next_run_at === expectedNextRunAt) {
+        if (schedule?.workspace_id === workspaceId && schedule?.status === "active" && schedule.next_run_at === expectedNextRunAt) {
           schedule.last_run_at = marker;
           schedule.next_run_at = "2026-12-14 11:00:00";
           updated = 1;
         }
-        const [taskId, , , , , , insertScheduleId, insertMarker] = insertTask.values;
+        const [taskId, taskWorkspaceId, , , , , insertScheduleId, insertWorkspaceId, insertMarker] = insertTask.values;
         let inserted = 0;
-        if (updated === 1 && schedule?.status === "active" && schedule.last_run_at === insertMarker && insertScheduleId === scheduleId && !tasks.has(taskId)) {
+        if (updated === 1 && schedule?.workspace_id === taskWorkspaceId && schedule?.status === "active" && schedule.last_run_at === insertMarker && insertScheduleId === scheduleId && insertWorkspaceId === schedule.workspace_id && !tasks.has(taskId)) {
           tasks.add(taskId);
           inserted = 1;
         }
-        const [eventId, , eventTaskId] = insertEvent.values;
+        const [eventId, eventWorkspaceId, eventTaskId, , , , taskWorkspaceIdForEvent] = insertEvent.values;
         let eventInserted = 0;
-        if (tasks.has(eventTaskId) && !events.has(eventId)) {
+        if (tasks.has(eventTaskId) && eventWorkspaceId === taskWorkspaceIdForEvent && !events.has(eventId)) {
           events.add(eventId);
           eventInserted = 1;
         }
@@ -87,7 +87,10 @@ test("local schedule dispatcher materializes due tasks through a conditional bat
   assert.match(fake.prepared[2].sql, /INSERT OR IGNORE INTO tasks/);
   assert.match(fake.prepared[2].sql, /WHERE changes\(\)=1 AND EXISTS/);
   assert.match(fake.prepared[3].sql, /INSERT OR IGNORE INTO task_events/);
+  assert.match(fake.prepared[3].sql, /id=\\? AND workspace_id=\\?/);
+  assert.equal(fake.prepared[1].values[2], "workspace-local");
   assert.equal(fake.prepared[2].values[1], "workspace-local");
+  assert.equal(fake.prepared[3].values[1], "workspace-local");
   assert.equal(fake.tasks.size, 1);
   assert.equal(fake.events.size, 1);
 });
