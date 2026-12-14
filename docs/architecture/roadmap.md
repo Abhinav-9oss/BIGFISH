@@ -39,7 +39,19 @@
 - [ ] Add model health, capability and resource checks at runtime deployment
 - [ ] Add local model management and versioning
 
-## Phase 4B — Provider-independent hosted compute runtime\n- [x] Add provider-neutral runtime provider, worker, lease and checkpoint contracts\n- [x] Add deterministic capability-aware provider selection\n- [x] Enforce free-only policy, payment-method restrictions and hard cost ceilings\n- [x] Validate worker resource limits and secret-reference boundaries\n- [x] Add broker-side live capability rechecks before provisioning\n- [ ] Implement and test the first provider-specific adapter\n- [ ] Verify a genuinely compatible free hosting plan and its billing constraints\n- [ ] Deploy the first hosted worker after provider approval\n- [ ] Connect outbound authenticated worker registration, task dispatch and heartbeat\n- [ ] Verify checkpoint recovery with the hosted worker and provider restart\n\n## Phase 5 — Agent execution
+## Phase 4B — Provider-independent hosted compute runtime
+- [x] Add provider-neutral runtime provider, worker, lease and checkpoint contracts
+- [x] Add deterministic capability-aware provider selection
+- [x] Enforce free-only policy, payment-method restrictions and hard cost ceilings
+- [x] Validate worker resource limits and secret-reference boundaries
+- [x] Add broker-side live capability rechecks before provisioning
+- [ ] Implement and test the first provider-specific adapter
+- [ ] Verify a genuinely compatible free hosting plan and its billing constraints
+- [ ] Deploy the first hosted worker after provider approval
+- [ ] Connect outbound authenticated worker registration, task dispatch and heartbeat
+- [ ] Verify checkpoint recovery with the hosted worker and provider restart
+
+## Phase 5 — Agent execution
 - [x] Add agent registry and task persistence
 - [x] Define execution context and tool permission contracts
 - [x] Add D1 task leases, retries, cancellation and event history
