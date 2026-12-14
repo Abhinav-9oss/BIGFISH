@@ -36,8 +36,8 @@ export async function enqueueDueSchedules(db: D1Database, workspaceId: string): 
       ).bind(taskId, schedule.workspace_id, schedule.agent_id, schedule.title, schedule.input_json, schedule.id, schedule.id, schedule.workspace_id, marker),
       db.prepare(
         "INSERT OR IGNORE INTO task_events (id,workspace_id,task_id,event_type,payload_json) " +
-        "SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM tasks WHERE id=?)",
-      ).bind(eventId, schedule.workspace_id, taskId, "task.schedule_triggered", JSON.stringify({scheduleId:schedule.id}), taskId),
+        "SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM tasks WHERE id=? AND workspace_id=?)",
+      ).bind(eventId, schedule.workspace_id, taskId, "task.schedule_triggered", JSON.stringify({scheduleId:schedule.id}), taskId, schedule.workspace_id),
     ]);
     if ((batch[1] as {meta:{changes:number}}).meta.changes === 1) created += 1;
   }
