@@ -83,11 +83,11 @@ test("local schedule dispatcher materializes due tasks through a conditional bat
   const count = await enqueueDueSchedules(fake.db, "workspace-local");
   assert.equal(count, 1);
   assert.equal(fake.prepared.length, 4);
-  assert.match(fake.prepared[1].sql, /WHERE id=\? AND status='active' AND next_run_at=\?/);
+  assert.match(fake.prepared[1].sql, /WHERE id=\? AND workspace_id=\? AND status='active' AND next_run_at=\?/);
   assert.match(fake.prepared[2].sql, /INSERT OR IGNORE INTO tasks/);
   assert.match(fake.prepared[2].sql, /WHERE changes\(\)=1 AND EXISTS/);
   assert.match(fake.prepared[3].sql, /INSERT OR IGNORE INTO task_events/);
-  assert.match(fake.prepared[3].sql, /id=\\? AND workspace_id=\\?/);
+  assert.match(fake.prepared[3].sql, /id=\? AND workspace_id=\?/);
   assert.equal(fake.prepared[1].values[2], "workspace-local");
   assert.equal(fake.prepared[2].values[1], "workspace-local");
   assert.equal(fake.prepared[3].values[1], "workspace-local");
