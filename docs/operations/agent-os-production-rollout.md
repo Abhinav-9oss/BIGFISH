@@ -1,60 +1,65 @@
-# BIGFISH Agent OS — production rollout
+# BIGFISH Agent OS — production rollout and readiness
 
-## Current production findings
+Last verified: 2026-12-14 (UTC)
 
-Checked against the live Cloudflare account on 2026-12-11:
+## Verified production state
 
-- The `bigfish-api` Worker is deployed and bound to `bigfish-db`.
-- The live D1 database contains the existing BIGFISH schema through task execution state (migration 0004).
-- The live D1 database does not yet contain `agent_schedules`, `agent_runtime_heartbeats`, or the Agent OS delegation columns introduced by migration 0005.
-- The deployed Worker currently has no Cron Triggers configured.
-- The Worker currently has no secret bindings for `LOCAL_RUNTIME_URL`, `LOCAL_RUNTIME_TOKEN`, or `LOCAL_MODEL_ID`.
-- A full D1 SQL export completed before rollout preparation. Keep the export URL private; it is time-limited.
+The following facts were checked against the GitHub repository and connected Cloudflare account:
 
-## Required GitHub Actions configuration
+- The `bigfish-api` Worker is deployed and its production entry point is enabled.
+- The Worker is bound to the EU D1 database `bigfish-db`.
+- D1 migration history contains `0001_agent_os_execution.sql` through `0006_compute_usage_daily.sql`.
+- The live database contains the Agent OS tables, including `agent_schedules`, `agent_runtime_heartbeats`, `compute_nodes`, `compute_usage_daily`, `browser_sessions`, and `runtime_checkpoints`.
+- The Worker has the `*/5 * * * *` Cron Trigger.
+- The production deployment workflow applies D1 migrations before deploying the Worker, then checks the API health, AUTHCORE JWKS, persistence status, CORS preflight, and unauthenticated Agent OS authorization boundary.
+- GitHub Actions CI and the production API deployment completed successfully for main commit `2214725af8e8be712612cd929ccf442c60891083`: [CI run](https://github.com/Abhinav-9oss/BIGFISH/actions/runs/49228383435) and [API deployment run](https://github.com/Abhinav-9oss/BIGFISH/actions/runs/49228383384).
 
-Create these repository Actions secrets:
+These checks establish that the Worker, schema and scheduler are deployed. They do **not** establish that a model runtime or browser service is connected, or that a model-backed task has completed in production.
 
-- `CLOUDFLARE_API_TOKEN`: scoped to the BIGFISH account with permission to deploy Workers and manage D1 migrations.
-- `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account identifier.
+## Scheduled worker scope
 
-The `production` GitHub Environment can require a reviewer before deployment. The deployment workflow runs only on `main`/ `master` pushes or an explicit workflow dispatch. It verifies source, applies D1 migrations, deploys the Worker, then checks the live API.
+The native scheduled dispatcher requires `WORKER_AGENT_WORKSPACE_ID` and is intentionally limited to exactly one explicitly configured workspace. It fails closed when that scope is absent; it must never infer an owner from queued tasks or reuse one operator-controlled runtime across unrelated workspaces.
 
-## Deployment order
+The current checked-in `apps/api/wrangler.toml` does not define `WORKER_AGENT_WORKSPACE_ID`, and the visible production Worker settings inspected during this verification did not include it. Confirm and configure the intended workspace scope through the Cloudflare dashboard or deployment configuration before expecting the Cron Trigger to process work.
 
-Do not deploy the Agent OS Worker before its D1 migration.
+## Local model runtime prerequisite
 
-From the repository root, the equivalent commands are:
+BIGFISH intentionally has no automatic paid-model fallback. Model-backed scheduled execution requires an operator-hosted, compatible Ollama runtime and the authenticated bridge in `apps/runtime`, reachable by the Worker over HTTPS.
 
-```sh
-npx wrangler d1 migrations apply bigfish-db --remote --config apps/api/wrangler.toml
-npx wrangler deploy --config apps/api/wrangler.toml
-```
+Required Worker configuration:
 
-The deployment workflow performs these in that order. Migration 0005 is additive: it adds task metadata/indexes and creates the schedule and runtime-heartbeat tables. Do not manually execute its SQL through the D1 query API; Wrangler must track the migration as applied.
+- `WORKER_AGENT_WORKSPACE_ID`: the one workspace assigned to this runtime.
+- `LOCAL_RUNTIME_URL`: HTTPS URL for the self-hosted runtime bridge.
+- `LOCAL_RUNTIME_TOKEN`: bearer token shared with the bridge, stored only as a Worker secret.
+- `LOCAL_MODEL_ID`: exact model identifier allowed by the runtime.
 
-After deployment, verify:
+The bridge must pass its authenticated `GET /health` check and return the expected model ID before tasks can run. The Worker must be redeployed after configuration changes where required.
 
-1. `GET /health` returns success.
-2. `GET /v1/status` reports BIGFISH and online persistence.
-3. An unauthenticated `GET /v1/agent-os/status` returns 401 (the route exists and remains protected).
-4. Authenticated Agent OS status returns the new tables and reports runtime readiness accurately.
-5. Cloudflare shows the `*/5 * * * *` Cron Trigger.
+No runtime health check or successful live model-backed task was established in this verification. The local runtime requires a separate computer that remains powered on and connected; a Chromebook that is shut down or has its tab closed cannot act as an always-on inference host. Do not describe Agent OS as fully operational until the workspace scope, runtime configuration, health check, and end-to-end task execution are verified.
 
-## Local model runtime is a separate prerequisite
+## Browser execution prerequisite
 
-The Worker does not include an inference model. BIGFISH deliberately has no paid hosted-model fallback. To execute agent tasks, an operator must run the Ollama + runtime bridge stack on an always-on computer and expose it through HTTPS Cloudflare Tunnel.
+The browser execution service is a separate Playwright/Chromium service in `apps/browser-runtime`; it is not the model-inference bridge. It requires a separately operated host, HTTPS/Tunnel connectivity, server-side `BROWSER_RUNTIME_URL` and `BROWSER_RUNTIME_TOKEN`, and independently verified host-level egress isolation.
 
-Then configure these Worker secrets:
+The API currently reports browser runtime readiness from those server-side settings. No live browser-service connection or end-to-end browser task was verified in this rollout. Do not set an egress-isolation attestation unless the corresponding host network policy has actually been installed and independently checked.
 
-- `LOCAL_RUNTIME_URL`: HTTPS tunnel URL.
-- `LOCAL_RUNTIME_TOKEN`: same private bearer token configured in the runtime container.
-- `LOCAL_MODEL_ID`: exact allowlisted Ollama model ID.
+## Cost and security guardrails
 
-The real values must never be committed to Git or placed in frontend variables. A Chromebook is not a suitable always-on inference host. Until a host and tunnel are configured, Agent OS can persist schedules and tasks, but queued tasks will not execute; the status endpoint should report the runtime as not configured.
+- Do not enable a paid model provider, paid compute host, or paid browser service without checking the account plan, current pricing and explicit approval.
+- Never put runtime tokens in source control, `wrangler.toml`, Vite variables or browser storage.
+- Keep all database operations involving user-controlled input parameterized.
+- Preserve workspace/user predicates in every persistence query and job boundary.
+- Keep paused and revoked compute nodes from being reactivated by heartbeat traffic.
+- Keep browser navigation restricted to public HTTP(S) destinations and enforce host-level egress isolation.
 
 ## Release gate
 
-- Keep PR #4 open and unmerged until the latest head commit has a successful CI run.
-- Review the full D1 migration chain in CI before rollout.
-- Do not mark Agent OS fully operational until the production migration, Worker deployment, Cron Trigger, and local runtime health check are all verified.
+Agent OS is production-deployed as a control plane and scheduler, but model-backed execution remains blocked until all of the following are true:
+
+1. The intended `WORKER_AGENT_WORKSPACE_ID` is configured and confirmed.
+2. The self-hosted local runtime is reachable over HTTPS with the required credentials.
+3. The runtime health check reports the expected model as ready.
+4. An authenticated task is claimed, executed, completed and visible in D1 task events.
+5. Failure/retry behavior is verified without crossing workspace boundaries.
+
+Browser research remains a separate release gate until its service URL/token, egress isolation and live browser flow are verified.

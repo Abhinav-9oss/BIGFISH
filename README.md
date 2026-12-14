@@ -37,9 +37,9 @@ The API supports workspace bootstrap, project create/list, agent create/list/act
 
 ## Agent execution
 
-The provider-neutral agent engine and D1 task store support leases, bounded retries, cancellation and event history. A scheduled D1 dispatcher is configured to check up to three workspaces every five minutes once deployed.
+The provider-neutral agent engine and D1 task store support leases, bounded retries, cancellation and event history. The production Worker has a five-minute Cron Trigger and the scheduled dispatcher is scoped to exactly one explicitly configured workspace through `WORKER_AGENT_WORKSPACE_ID`; it fails closed if that scope is missing.
 
-Execution is deliberately **local-runtime-only** until a compatible hosted runtime provider is selected, integrated and verified. The provider-independent runtime contracts live in `packages/runtime`; they do not provision infrastructure by themselves. The scheduled worker stays disabled until the platform operator configures all three settings:
+Execution is deliberately **local-runtime-only** until a compatible hosted runtime provider is selected, integrated and verified. The provider-independent runtime contracts live in `packages/runtime`; they do not provision infrastructure by themselves. The scheduled worker stays disabled until the platform operator configures the workspace scope and all three settings:
 
 - `LOCAL_RUNTIME_URL`: HTTPS base URL for a self-hosted runtime implementing `GET /health` and `POST /v1/chat/completions`.
 - `LOCAL_RUNTIME_TOKEN`: bearer token stored as a Worker secret, never committed to source.
@@ -47,7 +47,7 @@ Execution is deliberately **local-runtime-only** until a compatible hosted runti
 
 The health response must include `{ "ready": true, "modelIds": ["..."] }`. The chat-completions response must include a non-empty assistant message and verifiable prompt/completion token usage. The runtime must enforce the requested output token limit.
 
-No external or paid model provider is used as a fallback. Until a self-hosted runtime is available and configured, tasks remain safely queued. BIGFISH's Cloudflare infrastructure still has plan-specific usage limits; this design does not promise unlimited compute or hosting.
+No external or paid model provider is used as a fallback. Production D1 migrations through `0006_compute_usage_daily.sql` and the five-minute Worker Cron Trigger are deployed, but the required workspace scope and a healthy self-hosted model runtime have not been verified in production. Until those operator-controlled settings exist and the runtime health check succeeds, tasks remain safely queued. BIGFISH's Cloudflare infrastructure still has plan-specific usage limits; this design does not promise unlimited compute or hosting.
 
 ## Chromebook runtime recovery
 
@@ -72,4 +72,4 @@ Set `VITE_API_BASE_URL` to the API origin when running the web app. Never place 
 
 ## Delivery status
 
-The platform shell, AUTHCORE verification, workspace APIs, D1 persistence, Global Chat and provider-neutral agent engine are implemented. The scheduled local-only dispatcher is implemented in the repository but requires deployment and a separately operated local runtime before it can execute model-backed tasks. Semantic memory retrieval, model evaluation/training governance, end-to-end browser tests, export/deletion workflows and production operations remain roadmap work. See `docs/architecture/roadmap.md`.
+The platform shell, AUTHCORE verification, workspace APIs, D1 persistence, Global Chat and provider-neutral agent engine are implemented. The API Worker, D1 schema through migration 0006, and five-minute Cron Trigger are deployed. Model-backed task execution is not yet production-ready: the single-workspace scope and separately operated local model runtime must be configured and live-verified. The separate browser service also requires operator-hosted infrastructure and server-side credentials before browser research can run. Semantic memory retrieval, model evaluation/training governance, end-to-end browser tests, export/deletion workflows and several production-hardening tasks remain roadmap work. See `docs/architecture/roadmap.md`.
