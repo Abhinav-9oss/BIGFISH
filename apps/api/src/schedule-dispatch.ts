@@ -31,7 +31,7 @@ export async function enqueueDueSchedules(db: D1Database, workspaceId: string): 
       // two browser tabs dispatch it concurrently with the same timestamp.
       db.prepare(
         "INSERT OR IGNORE INTO tasks (id,workspace_id,agent_id,title,input_json,priority,schedule_id) " +
-        "SELECT ?,?,?,?,?,3,? WHERE EXISTS (SELECT 1 FROM agent_schedules WHERE id=? AND status='active' AND last_run_at=?)",
+        "SELECT ?,?,?,?,?,3,? WHERE changes()=1 AND EXISTS (SELECT 1 FROM agent_schedules WHERE id=? AND status='active' AND last_run_at=?)",
       ).bind(taskId, schedule.workspace_id, schedule.agent_id, schedule.title, schedule.input_json, schedule.id, schedule.id, marker),
       db.prepare(
         "INSERT OR IGNORE INTO task_events (id,workspace_id,task_id,event_type,payload_json) " +
