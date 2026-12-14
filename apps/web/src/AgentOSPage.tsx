@@ -23,7 +23,6 @@ export function AgentOSPage({apiBase,token}:Props){
  const[refreshing,setRefreshing]=useState(false);
  const[error,setError]=useState("");
  const[nodes,setNodes]=useState<ComputeNodeSummary[]>([]);
- const[communityComputeEnabled,setCommunityComputeEnabled]=useState(false);
  const[diagnostics,setDiagnostics]=useState<Array<{name:string;ok:boolean;detail:string}>|null>(null);
  const[diagnosticsLoading,setDiagnosticsLoading]=useState(false);
  const load=useCallback(async()=>{
@@ -34,7 +33,7 @@ export function AgentOSPage({apiBase,token}:Props){
    if(!response.ok)throw new Error(body.error||"Could not load Agent OS status.");
    setData(body as Snapshot);
    const nodeResponse=await fetch(apiBase+"/v1/compute/nodes",{headers:{Authorization:"Bearer "+token}});
-   if(nodeResponse.ok){const nodeData=await nodeResponse.json() as {nodes?:ComputeNodeSummary[];communityComputeEnabled?:boolean};setNodes(nodeData.nodes??[]);setCommunityComputeEnabled(nodeData.communityComputeEnabled===true);}
+   if(nodeResponse.ok){const nodeData=await nodeResponse.json() as {nodes?:ComputeNodeSummary[]};setNodes((nodeData.nodes??[]).filter(node=>node.type==="browser"));}
   }catch(e){setError(e instanceof Error?e.message:"Could not load Agent OS status.");}
   finally{setLoading(false);setRefreshing(false);}
  },[apiBase,token]);
@@ -89,7 +88,7 @@ export function AgentOSPage({apiBase,token}:Props){
    <div><div className="eyebrow">NATIVE AGENT CONTROL PLANE</div><h2>BIGFISH Agent OS</h2><p>Manage your agent workforce, task flow, execution readiness and operational health.</p></div>
    <button className="secondary" onClick={refresh} disabled={loading||refreshing}><RefreshCw size={15}/>{refreshing?"Refreshing…":"Refresh"}</button>
   </div>
-  <div className="agent-os-intro"><div className="metric-icon"><Bot size={19}/></div><div><b>Built inside BIGFISH — no Paperclip dependency.</b><p className="agent-os-muted">The control plane is native. It uses BIGFISH authentication, workspace isolation, D1 task records and the local-only intelligence policy.</p></div></div>
+  <div className="agent-os-intro"><div className="metric-icon"><Bot size={19}/></div><div><b>Built inside BIGFISH — no Paperclip dependency.</b><p className="agent-os-muted">AI inference runs on this device in a browser worker. BIGFISH uses its API only for authentication, workspace data and task coordination — never remote model or browser compute.</p></div></div>
   {data&&<BrowserAgentRuntime apiBase={apiBase} token={token} browserRuntimeConfigured={data.browserRuntimeConfigured}/>}
   <article className="resource-card agent-os-section">
    <div className="resource-card-top"><b>Chromebook diagnostics</b><button className="secondary" onClick={()=>void runDiagnostics()} disabled={diagnosticsLoading}>{diagnosticsLoading?"Testing…":"Run device tests"}</button></div>
@@ -100,10 +99,10 @@ export function AgentOSPage({apiBase,token}:Props){
   </article>
   {error&&<div className="notice error-notice"><AlertTriangle size={15}/><span>{error}</span></div>}
   <article className="resource-card agent-os-section">
-   <div className="resource-card-top"><b>Unified compute nodes</b><span className="agent-os-status ready"><i/>{nodes.filter(node=>node.state==="online").length} online</span></div>
-   <p>Browser and owner-controlled runtimes share one authenticated node registry. Offline nodes are never treated as available capacity.</p>
+   <div className="resource-card-top"><b>This device</b><span className="agent-os-status ready"><i/>{nodes.filter(node=>node.state==="online").length} online</span></div>
+   <p>Only this browser device is eligible to execute your private tasks. No rented servers, hosted models or volunteer machines are used.</p>
    {nodes.length===0?<small>No compute nodes registered yet. Start the Chromebook browser runtime to register this device.</small>:nodes.map(node=><div className="agent-os-agent" key={node.id}><div className="metric-icon"><Activity size={15}/></div><div className="agent-os-agent-copy"><b>{node.type.toUpperCase()} NODE</b><small>{node.id.slice(0,12)} · Last seen {new Date(node.lastSeenAt).toLocaleString()}</small></div><span className={"pill "+(node.state==="online"?"pill-green":"")}>{node.state.toUpperCase()}</span></div>)}
-   <small>Community compute: {communityComputeEnabled?"enabled by operator":"disabled"} · Volunteer tasks remain blocked until explicit consent and sandbox verification.</small>
+   <small>Execution is restricted to your own browser device.</small>
   </article>
 
   {loading?<div className="panel loading-panel">Loading Agent OS…</div>:data&&<>
@@ -113,9 +112,9 @@ export function AgentOSPage({apiBase,token}:Props){
     <article className="resource-card agent-os-stat"><div className="resource-card-top"><span className="agent-os-muted">COMPLETED</span><CheckCircle2 size={17}/></div><strong>{data.tasks.succeeded}</strong><small>{data.tasks.failed} failed · {data.tasks.cancelled} cancelled</small></article>
    </div>
    <div className="resource-grid agent-os-section">
-    <article className="resource-card"><div className="resource-card-top"><b>Scheduler</b><span className={"agent-os-status "+(data.scheduler.configured?"ready":"waiting")}><i/>{data.scheduler.configured?"Configured":"Not configured"}</span></div><p>Cloudflare scheduled checks are configured for every {data.scheduler.intervalMinutes} minutes.</p><small>Scheduled checks do not guarantee inference availability.</small></article>
-    <article className="resource-card"><div className="resource-card-top"><b>Always-on runtime for scheduled tasks</b><span className={"agent-os-status "+(data.runtime.configured?"ready":"waiting")}><i/>{data.runtime.configured?"Configured":"Awaiting setup"}</span></div><p>{data.runtime.ready?"Model "+(data.runtime.modelId||"local")+" is responding.":data.runtime.configured?"The always-on runtime is configured but not healthy yet. Scheduled tasks remain queued.":"No always-on self-hosted runtime is connected. The Chromebook browser runtime above can still execute tasks while its BIGFISH tab stays open."}</p><small>Scheduled execution: local only · Paid fallback: disabled{data.runtime.lastCheckedAt?" · Checked "+new Date(data.runtime.lastCheckedAt).toLocaleString():""}</small></article>
-    <article className="resource-card"><div className="resource-card-top"><b>Recurring schedules</b><span className="agent-os-status ready"><i/>{data.schedules?.length??0} configured</span></div><p>Recurring jobs create queued tasks on their selected interval.</p><small>Cloud scheduler checks every five minutes.</small></article>
+    <article className="resource-card"><div className="resource-card-top"><b>AI execution</b><span className="agent-os-status ready"><i/>On-device only</span></div><p>Qwen3 runs inside a browser worker on this device using WebGPU when available, with a WASM fallback. No cloud model or compute runtime is used.</p><small>Private local inference · No paid-provider fallback</small></article>
+    <article className="resource-card"><div className="resource-card-top"><b>Local scheduler</b><span className="agent-os-status ready"><i/>Device controlled</span></div><p>Recurring schedules are checked by this browser while the local Agent OS runtime is active.</p><small>Schedule checks pause when this tab closes or the device sleeps.</small></article>
+    <article className="resource-card"><div className="resource-card-top"><b>Recurring schedules</b><span className="agent-os-status ready"><i/>{data.schedules?.length??0} configured</span></div><p>Recurring jobs create queued tasks on their selected interval while your local runtime is active.</p><small>Due schedules are checked locally every 30 seconds.</small></article>
     <article className="resource-card"><div className="resource-card-top"><b>Workspace governance</b><span className="agent-os-status ready"><i/>Enforced</span></div><p>Workspace-scoped access, role checks and task event history remain enforced by the API.</p><small><ShieldCheck size={12}/> No secrets are shown in this dashboard.</small></article>
    </div>
    <div className="resource-grid agent-os-section">
@@ -126,7 +125,7 @@ export function AgentOSPage({apiBase,token}:Props){
      {data.recentEvents.length===0?<div className="empty-projects"><b>No execution events yet</b><p>Task activity will appear here as work is queued and processed.</p></div>:data.recentEvents.map(event=><div className="agent-os-event" key={event.id}><div><b>{event.event_type.replaceAll("."," ").toUpperCase()}</b><small>{event.title}</small></div><small>{new Date(event.created_at).toLocaleString()}</small></div>)}
     </article>
    </div>
-   <div className="notice"><Clock3 size={15}/><span>Scheduled checks run independently and can enqueue tasks while your Chromebook is off. The browser runtime above executes tasks only while its BIGFISH tab stays open; scheduled tasks need an always-on self-hosted runtime. BIGFISH never switches to a paid provider.</span></div>
+   <div className="notice"><Clock3 size={15}/><span>All AI inference and scheduling run on your device. Keep BIGFISH open and the device awake for tasks and recurring schedules to execute. If the device is offline, work stays queued and resumes when the local runtime starts again.</span></div>
   </>}
  </section>;
 }
