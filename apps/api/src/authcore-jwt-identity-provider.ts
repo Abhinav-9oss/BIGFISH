@@ -52,7 +52,7 @@ export class AuthCoreJwtIdentityProvider implements IdentityProvider {
   constructor(
     private readonly issuer: string,
     private readonly jwksUrl: string,
-    private readonly fetcher: FetchLike = fetch,
+    private readonly fetcher: FetchLike = (input, init) => fetch(input, init),
     private readonly now: () => number = Date.now,
   ) {}
 
