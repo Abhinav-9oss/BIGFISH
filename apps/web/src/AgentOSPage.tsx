@@ -10,6 +10,7 @@ type Snapshot={
  tasks:{queued:number;running:number;succeeded:number;failed:number;cancelled:number};
  recentEvents:Event[];
  scheduler:{configured:boolean;intervalMinutes:number;executionRequiresLocalRuntime:boolean};
+ browserRuntimeConfigured:boolean;
  runtime:{configured:boolean;status:string;ready?:boolean;modelId?:string|null;availableMemoryMb?:number|null;lastCheckedAt?:string|null;lastErrorCode?:string|null;providerPolicy:string;paidFallbackEnabled:boolean};
  schedules?:Array<{id:string;title:string;status:string;interval_minutes:number;next_run_at:string}>;
 };
@@ -89,7 +90,7 @@ export function AgentOSPage({apiBase,token}:Props){
    <button className="secondary" onClick={refresh} disabled={loading||refreshing}><RefreshCw size={15}/>{refreshing?"Refreshing…":"Refresh"}</button>
   </div>
   <div className="agent-os-intro"><div className="metric-icon"><Bot size={19}/></div><div><b>Built inside BIGFISH — no Paperclip dependency.</b><p className="agent-os-muted">The control plane is native. It uses BIGFISH authentication, workspace isolation, D1 task records and the local-only intelligence policy.</p></div></div>
-  <BrowserAgentRuntime apiBase={apiBase} token={token}/>
+  {data&&<BrowserAgentRuntime apiBase={apiBase} token={token} browserRuntimeConfigured={data.browserRuntimeConfigured}/>}
   <article className="resource-card agent-os-section">
    <div className="resource-card-top"><b>Chromebook diagnostics</b><button className="secondary" onClick={()=>void runDiagnostics()} disabled={diagnosticsLoading}>{diagnosticsLoading?"Testing…":"Run device tests"}</button></div>
    <p>Checks this browser's WebGPU, WASM, local storage, service worker and live API connection. Run this on the Chromebook you want BIGFISH to use.</p>
@@ -113,7 +114,7 @@ export function AgentOSPage({apiBase,token}:Props){
    </div>
    <div className="resource-grid agent-os-section">
     <article className="resource-card"><div className="resource-card-top"><b>Scheduler</b><span className={"agent-os-status "+(data.scheduler.configured?"ready":"waiting")}><i/>{data.scheduler.configured?"Configured":"Not configured"}</span></div><p>Cloudflare scheduled checks are configured for every {data.scheduler.intervalMinutes} minutes.</p><small>Scheduled checks do not guarantee inference availability.</small></article>
-    <article className="resource-card"><div className="resource-card-top"><b>Local AI runtime</b><span className={"agent-os-status "+(data.runtime.configured?"ready":"waiting")}><i/>{data.runtime.configured?"Configured":"Awaiting setup"}</span></div><p>{data.runtime.ready?"Model "+(data.runtime.modelId||"local")+" is responding.":data.runtime.configured?"Runtime is configured but not healthy yet. Tasks remain queued.":"No local model runtime is connected. Tasks stay safely queued."}</p><small>Provider policy: local only · Paid fallback: disabled{data.runtime.lastCheckedAt?" · Checked "+new Date(data.runtime.lastCheckedAt).toLocaleString():""}</small></article>
+    <article className="resource-card"><div className="resource-card-top"><b>Always-on runtime for scheduled tasks</b><span className={"agent-os-status "+(data.runtime.configured?"ready":"waiting")}><i/>{data.runtime.configured?"Configured":"Awaiting setup"}</span></div><p>{data.runtime.ready?"Model "+(data.runtime.modelId||"local")+" is responding.":data.runtime.configured?"The always-on runtime is configured but not healthy yet. Scheduled tasks remain queued.":"No always-on self-hosted runtime is connected. The Chromebook browser runtime above can still execute tasks while its BIGFISH tab stays open."}</p><small>Scheduled execution: local only · Paid fallback: disabled{data.runtime.lastCheckedAt?" · Checked "+new Date(data.runtime.lastCheckedAt).toLocaleString():""}</small></article>
     <article className="resource-card"><div className="resource-card-top"><b>Recurring schedules</b><span className="agent-os-status ready"><i/>{data.schedules?.length??0} configured</span></div><p>Recurring jobs create queued tasks on their selected interval.</p><small>Cloud scheduler checks every five minutes.</small></article>
     <article className="resource-card"><div className="resource-card-top"><b>Workspace governance</b><span className="agent-os-status ready"><i/>Enforced</span></div><p>Workspace-scoped access, role checks and task event history remain enforced by the API.</p><small><ShieldCheck size={12}/> No secrets are shown in this dashboard.</small></article>
    </div>
@@ -125,7 +126,7 @@ export function AgentOSPage({apiBase,token}:Props){
      {data.recentEvents.length===0?<div className="empty-projects"><b>No execution events yet</b><p>Task activity will appear here as work is queued and processed.</p></div>:data.recentEvents.map(event=><div className="agent-os-event" key={event.id}><div><b>{event.event_type.replaceAll("."," ").toUpperCase()}</b><small>{event.title}</small></div><small>{new Date(event.created_at).toLocaleString()}</small></div>)}
     </article>
    </div>
-   <div className="notice"><Clock3 size={15}/><span>24/7 design note: the scheduler runs independently of your Chromebook, but actual AI execution requires an always-available self-hosted runtime. BIGFISH does not silently switch to a paid provider.</span></div>
+   <div className="notice"><Clock3 size={15}/><span>Scheduled checks run independently and can enqueue tasks while your Chromebook is off. The browser runtime above executes tasks only while its BIGFISH tab stays open; scheduled tasks need an always-on self-hosted runtime. BIGFISH never switches to a paid provider.</span></div>
   </>}
  </section>;
 }
