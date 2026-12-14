@@ -4,7 +4,7 @@
 - [x] Initialize repository and workspace structure
 - [x] Create OS-style dashboard shell
 - [x] Define shared API contracts
-- [x] Deploy Cloudflare Pages frontend and Worker API
+- [x] Deploy Cloudflare Pages frontend and control-plane Worker API
 - [x] Provision EU D1 database and initial schema
 - [x] Add GitHub CI, build, type-check and live smoke checks
 - [x] Connect frontend to live API status
@@ -21,46 +21,43 @@
 - [x] Add shared Global Chat with central D1 persistence, reporting and rate limits
 
 ## Phase 3 — Independent AI brain
-- [x] Define provider-neutral model routing contracts
-- [x] Add local/managed/external provider eligibility rules
-- [x] Add capability-aware routing and fallback selection
-- [x] Add per-request and daily cost-budget enforcement
+- [x] Define provider-neutral model and agent orchestration contracts
+- [x] Add capability-aware local model execution contracts
+- [x] Add bounded task input/output and daily execution limits
 - [x] Define agent tool grants and approval checks
-- [x] Implement Workers AI, OpenAI-compatible, Anthropic and local runtime adapter interfaces
-- [ ] Add response streaming
 - [x] Add D1 usage records, reservations and budget kill switch
-- [ ] Keep all paid provider routes disabled unless the platform owner explicitly approves a future change
+- [x] Keep all hosted/paid provider routes out of the active product execution path
+- [ ] Add response streaming to local AI Studio
+- [ ] Add local model health, cache and storage controls
 
-## Phase 4 — Local AI foundation
-- [x] Define a provider-neutral adapter interface
-- [x] Add health-checked local runtime adapter and model readiness checks
-- [x] Define a self-hosted local runtime HTTP contract
-- [ ] Select and deploy a self-hosted local inference runtime
-- [ ] Add model health, capability and resource checks at runtime deployment
-- [ ] Add local model management and versioning
+## Phase 4 — Browser-local AI foundation
+- [x] Add Qwen3 0.6B browser inference worker
+- [x] Prefer WebGPU and fall back to WASM where supported
+- [x] Add local model loading progress and error handling
+- [x] Keep prompts and inference inside the browser worker
+- [x] Add browser capability diagnostics for WebGPU, WASM and IndexedDB
+- [ ] Verify sustained model loading, memory use, speed and recovery on the target Chromebook
+- [ ] Add model cache management and user-controlled deletion
 
-## Phase 4B — Provider-independent hosted compute runtime
-- [x] Add provider-neutral runtime provider, worker, lease and checkpoint contracts
-- [x] Add deterministic capability-aware provider selection
-- [x] Enforce free-only policy, payment-method restrictions and hard cost ceilings
-- [x] Validate worker resource limits and secret-reference boundaries
-- [x] Add broker-side live capability rechecks before provisioning
-- [ ] Implement and test the first provider-specific adapter
-- [ ] Verify a genuinely compatible free hosting plan and its billing constraints
-- [ ] Deploy the first hosted worker after provider approval
-- [ ] Connect outbound authenticated worker registration, task dispatch and heartbeat
-- [ ] Verify checkpoint recovery with the hosted worker and provider restart
+## Phase 4B — Hosted compute
+- [x] Remove hosted compute from the active product scope
+- [x] Remove the Cloudflare Cron trigger for agent execution
+- [x] Remove the scheduled API worker inference handler from the deployed API entry point
+- [x] Reject native and volunteer compute-node registration
+- [x] Disable remote Playwright/Chromium browser execution
+- [ ] Remove or archive unused legacy provider-broker contracts after compatibility review
 
 ## Phase 5 — Agent execution
 - [x] Add agent registry and task persistence
 - [x] Define execution context and tool permission contracts
 - [x] Add D1 task leases, retries, cancellation and event history
-- [x] Define provider-neutral agent execution engine
-- [x] Add bounded scheduled D1 task dispatcher, gated on a configured self-hosted local runtime
-- [x] Deploy the scheduled Worker, apply D1 migrations through 0006, and configure its five-minute Cron Trigger
-- [ ] Configure the explicit single-workspace scope and self-hosted local runtime; verify model-backed task execution end to end
-- [ ] Run end-to-end task execution against the self-hosted local runtime
-- [ ] Add execution deadlines, dead-letter handling and lease renewal
+- [x] Add browser-local task claim, heartbeat, completion and failure lifecycle
+- [x] Add bounded browser-local checkpoints and interruption recovery
+- [x] Add authenticated, workspace-scoped local schedule dispatch
+- [x] Trigger due-schedule checks from the active browser runtime
+- [x] Keep queued tasks durable when no local device is online
+- [ ] Run end-to-end task execution on the target Chromebook
+- [ ] Add local execution deadlines, dead-letter handling and lease renewal tests
 - [ ] Add approval gates for consequential tool actions
 - [ ] Add execution traces and replayable task events
 
@@ -68,15 +65,15 @@
 - [x] Add workspace/user memory schema and APIs
 - [x] Add provenance and explicit-consent fields
 - [x] Document training-data governance and model lifecycle
-- [ ] Add semantic retrieval and embeddings
+- [ ] Add local semantic retrieval and embeddings
 - [ ] Add evaluation datasets and benchmark runs
-- [ ] Add consent management, experiment tracking and model registry
+- [ ] Add consent management, experiment tracking and local model registry
 - [ ] Add fine-tuning workflows only after governance and evaluation are ready
 
 ## Phase 7 — Production hardening
-- [ ] Add production monitoring for the deployed Worker, Cron Trigger, D1 health and runtime readiness
-- [ ] Add end-to-end browser tests for sign-in, project and memory flows
+- [ ] Add end-to-end browser tests for sign-in, project, memory and local inference flows
 - [ ] Add rate limits, abuse controls and workspace quotas
 - [ ] Add data export and deletion workflows
-- [ ] Add production monitoring, alerting and incident procedures
+- [ ] Add production monitoring, alerting and incident procedures for the control plane
 - [ ] Review accessibility, responsive behavior and operational documentation
+- [ ] Design a local browser integration for safe, user-permissioned web research; do not use a remote browser worker
