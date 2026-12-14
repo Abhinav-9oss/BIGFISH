@@ -9,7 +9,7 @@ type Snapshot={
  agents:{total:number;active:number;draft:number;paused:number;items:Agent[]};
  tasks:{queued:number;running:number;succeeded:number;failed:number;cancelled:number};
  recentEvents:Event[];
- scheduler:{configured:boolean;intervalMinutes:number;executionRequiresLocalRuntime:boolean};
+ scheduler:{configured:boolean;intervalSeconds:number;executionRequiresLocalRuntime:boolean};
  browserRuntimeConfigured:boolean;
  runtime:{configured:boolean;status:string;ready?:boolean;modelId?:string|null;availableMemoryMb?:number|null;lastCheckedAt?:string|null;lastErrorCode?:string|null;providerPolicy:string;paidFallbackEnabled:boolean};
  schedules?:Array<{id:string;title:string;status:string;interval_minutes:number;next_run_at:string}>;
@@ -23,7 +23,6 @@ export function AgentOSPage({apiBase,token}:Props){
  const[refreshing,setRefreshing]=useState(false);
  const[error,setError]=useState("");
  const[nodes,setNodes]=useState<ComputeNodeSummary[]>([]);
- const[communityComputeEnabled,setCommunityComputeEnabled]=useState(false);
  const[diagnostics,setDiagnostics]=useState<Array<{name:string;ok:boolean;detail:string}>|null>(null);
  const[diagnosticsLoading,setDiagnosticsLoading]=useState(false);
  const load=useCallback(async()=>{
@@ -34,7 +33,7 @@ export function AgentOSPage({apiBase,token}:Props){
    if(!response.ok)throw new Error(body.error||"Could not load Agent OS status.");
    setData(body as Snapshot);
    const nodeResponse=await fetch(apiBase+"/v1/compute/nodes",{headers:{Authorization:"Bearer "+token}});
-   if(nodeResponse.ok){const nodeData=await nodeResponse.json() as {nodes?:ComputeNodeSummary[];communityComputeEnabled?:boolean};setNodes(nodeData.nodes??[]);setCommunityComputeEnabled(nodeData.communityComputeEnabled===true);}
+   if(nodeResponse.ok){const nodeData=await nodeResponse.json() as {nodes?:ComputeNodeSummary[]};setNodes(nodeData.nodes??[]);}
   }catch(e){setError(e instanceof Error?e.message:"Could not load Agent OS status.");}
   finally{setLoading(false);setRefreshing(false);}
  },[apiBase,token]);
@@ -101,9 +100,9 @@ export function AgentOSPage({apiBase,token}:Props){
   {error&&<div className="notice error-notice"><AlertTriangle size={15}/><span>{error}</span></div>}
   <article className="resource-card agent-os-section">
    <div className="resource-card-top"><b>Unified compute nodes</b><span className="agent-os-status ready"><i/>{nodes.filter(node=>node.state==="online").length} online</span></div>
-   <p>Browser and owner-controlled runtimes share one authenticated node registry. Offline nodes are never treated as available capacity.</p>
+   <p>Authenticated browser-local devices are tracked in one workspace-scoped node registry. Offline devices are never treated as available capacity.</p>
    {nodes.length===0?<small>No compute nodes registered yet. Start the Chromebook browser runtime to register this device.</small>:nodes.map(node=><div className="agent-os-agent" key={node.id}><div className="metric-icon"><Activity size={15}/></div><div className="agent-os-agent-copy"><b>{node.type.toUpperCase()} NODE</b><small>{node.id.slice(0,12)} · Last seen {new Date(node.lastSeenAt).toLocaleString()}</small></div><span className={"pill "+(node.state==="online"?"pill-green":"")}>{node.state.toUpperCase()}</span></div>)}
-   <small>Community compute: {communityComputeEnabled?"enabled by operator":"disabled"} · Volunteer tasks remain blocked until explicit consent and sandbox verification.</small>
+   <small>Community compute: disabled by local-only execution policy. Volunteer and remote compute nodes are not accepted.</small>
   </article>
 
   {loading?<div className="panel loading-panel">Loading Agent OS…</div>:data&&<>
@@ -113,9 +112,9 @@ export function AgentOSPage({apiBase,token}:Props){
     <article className="resource-card agent-os-stat"><div className="resource-card-top"><span className="agent-os-muted">COMPLETED</span><CheckCircle2 size={17}/></div><strong>{data.tasks.succeeded}</strong><small>{data.tasks.failed} failed · {data.tasks.cancelled} cancelled</small></article>
    </div>
    <div className="resource-grid agent-os-section">
-    <article className="resource-card"><div className="resource-card-top"><b>Scheduler</b><span className={"agent-os-status "+(data.scheduler.configured?"ready":"waiting")}><i/>{data.scheduler.configured?"Configured":"Not configured"}</span></div><p>Cloudflare scheduled checks are configured for every {data.scheduler.intervalMinutes} minutes.</p><small>Scheduled checks do not guarantee inference availability.</small></article>
+    <article className="resource-card"><div className="resource-card-top"><b>Browser-local schedule checks</b><span className={"agent-os-status "+(data.scheduler.configured?"ready":"waiting")}><i/>{data.scheduler.configured?"Available":"Unavailable"}</span></div><p>The active BIGFISH browser runtime checks for due recurring schedules every {data.scheduler.intervalSeconds} seconds.</p><small>Checks pause when the app is closed or the device sleeps; due tasks remain queued in D1.</small></article>
     <article className="resource-card"><div className="resource-card-top"><b>Always-on runtime for scheduled tasks</b><span className={"agent-os-status "+(data.runtime.configured?"ready":"waiting")}><i/>{data.runtime.configured?"Configured":"Awaiting setup"}</span></div><p>{data.runtime.ready?"Model "+(data.runtime.modelId||"local")+" is responding.":data.runtime.configured?"The always-on runtime is configured but not healthy yet. Scheduled tasks remain queued.":"No always-on self-hosted runtime is connected. The Chromebook browser runtime above can still execute tasks while its BIGFISH tab stays open."}</p><small>Scheduled execution: local only · Paid fallback: disabled{data.runtime.lastCheckedAt?" · Checked "+new Date(data.runtime.lastCheckedAt).toLocaleString():""}</small></article>
-    <article className="resource-card"><div className="resource-card-top"><b>Recurring schedules</b><span className="agent-os-status ready"><i/>{data.schedules?.length??0} configured</span></div><p>Recurring jobs create queued tasks on their selected interval.</p><small>Cloud scheduler checks every five minutes.</small></article>
+    <article className="resource-card"><div className="resource-card-top"><b>Recurring schedules</b><span className="agent-os-status ready"><i/>{data.schedules?.length??0} configured</span></div><p>Recurring jobs create queued tasks on their selected interval when the browser runtime is active.</p><small>Due schedules are checked every {data.scheduler.intervalSeconds} seconds.</small></article>
     <article className="resource-card"><div className="resource-card-top"><b>Workspace governance</b><span className="agent-os-status ready"><i/>Enforced</span></div><p>Workspace-scoped access, role checks and task event history remain enforced by the API.</p><small><ShieldCheck size={12}/> No secrets are shown in this dashboard.</small></article>
    </div>
    <div className="resource-grid agent-os-section">
@@ -126,7 +125,7 @@ export function AgentOSPage({apiBase,token}:Props){
      {data.recentEvents.length===0?<div className="empty-projects"><b>No execution events yet</b><p>Task activity will appear here as work is queued and processed.</p></div>:data.recentEvents.map(event=><div className="agent-os-event" key={event.id}><div><b>{event.event_type.replaceAll("."," ").toUpperCase()}</b><small>{event.title}</small></div><small>{new Date(event.created_at).toLocaleString()}</small></div>)}
     </article>
    </div>
-   <div className="notice"><Clock3 size={15}/><span>Scheduled checks run independently and can enqueue tasks while your Chromebook is off. The browser runtime above executes tasks only while its BIGFISH tab stays open; scheduled tasks need an always-on self-hosted runtime. BIGFISH never switches to a paid provider.</span></div>
+   <div className="notice"><Clock3 size={15}/><span>Recurring schedules are checked by the active browser runtime every {data.scheduler.intervalSeconds} seconds. If BIGFISH is closed or the device sleeps, schedule checks pause; due tasks remain queued in D1 until a browser runtime resumes. BIGFISH never switches to a paid provider.</span></div>
   </>}
  </section>;
 }
