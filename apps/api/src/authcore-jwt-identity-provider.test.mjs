@@ -7,7 +7,7 @@ const toBase64Url = (bytes) => Buffer.from(bytes).toString("base64url");
 const encodeJson = (value) => toBase64Url(encoder.encode(JSON.stringify(value)));
 const now = 1_800_000_000_000;
 
-async function fixture({ claims = {}, header = {}, signWithOtherKey = false, responseStatus = 200, jwkUse = "sig" } = {}) {
+async function fixture({ claims = {}, header = {}, signWithOtherKey = false, responseStatus = 200, jwkUse = "sig", jwkKeyOps } = {}) {
   const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const other = signWithOtherKey
     ? await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])
@@ -31,9 +31,9 @@ async function fixture({ claims = {}, header = {}, signWithOtherKey = false, res
   const token = signingInput + "." + toBase64Url(new Uint8Array(signature));
   const url = "https://jwks.example.test/" + kid;
   const fetcher = async () => new Response(JSON.stringify({
-    keys: [{ ...jwk, kid, alg: "EdDSA", use: jwkUse }],
+    keys: [{ ...jwk, kid, alg: "EdDSA", use: jwkUse, ...(jwkKeyOps ? { key_ops: jwkKeyOps } : {}) }],
   }), { status: responseStatus, headers: { "Content-Type": "application/json" } });
-  return { token, url, fetcher };
+  return { token, url, fetcher, jwk, kid };
 }
 
 test("verifies an Ed25519 AUTHCORE token and returns normalized identity", async () => {
@@ -116,4 +116,45 @@ test("rejects configuration gaps and missing required identity claims", async ()
   const missingEmail = await fixture({ claims: { email: "" } });
   assert.deepEqual(await new AuthCoreJwtIdentityProvider("https://auth.example.test", missingEmail.url, missingEmail.fetcher, () => now)
     .verifyAccessToken(missingEmail.token), { verified: false, reason: "email_missing_or_invalid" });
+});
+
+
+test("refreshes a cached JWKS once when the signing key ID is unknown", async () => {
+  const value = await fixture();
+  let calls = 0;
+  const fetcher = async () => {
+    calls += 1;
+    if (calls === 1) {
+      return new Response(JSON.stringify({
+        keys: [{ ...value.jwk, kid: "previous-key", alg: "EdDSA", use: "sig" }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return value.fetcher();
+  };
+  const provider = new AuthCoreJwtIdentityProvider(
+    "https://auth.example.test", value.url, fetcher, () => now,
+  );
+  const result = await provider.verifyAccessToken(value.token);
+  assert.equal(result.verified, true);
+  assert.equal(calls, 2);
+});
+
+test("rejects a JWKS key whose key operations do not permit verification", async () => {
+  const value = await fixture({ jwkKeyOps: ["encrypt"] });
+  const result = await new AuthCoreJwtIdentityProvider(
+    "https://auth.example.test", value.url, value.fetcher, () => now,
+  ).verifyAccessToken(value.token);
+  assert.deepEqual(result, { verified: false, reason: "signing_key_not_found" });
+});
+
+test("rejects malformed JWKS documents without accepting an unverified token", async () => {
+  const value = await fixture();
+  const provider = new AuthCoreJwtIdentityProvider(
+    "https://auth.example.test", value.url,
+    async () => new Response(JSON.stringify({ keys: "not-an-array" }), { status: 200 }),
+    () => now,
+  );
+  assert.deepEqual(await provider.verifyAccessToken(value.token), {
+    verified: false, reason: "jwks_invalid",
+  });
 });
