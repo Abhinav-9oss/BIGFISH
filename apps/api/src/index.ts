@@ -875,19 +875,12 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     if (!/^[a-z0-9-]{12,80}$/i.test(nodeId) || nodeType !== "browser") {
       return json({ error: "LOCAL_ONLY_BROWSER_NODE_REQUIRED" }, 400, corsOrigin);
     }
-    if (nodeType === "volunteer" && env.COMMUNITY_COMPUTE_ENABLED !== "true") {
-      return json({ error: "COMMUNITY_COMPUTE_DISABLED" }, 403, corsOrigin);
-    }
-    if (nodeType === "volunteer" && body.volunteerConsent !== true) {
-      return json({ error: "VOLUNTEER_CONSENT_REQUIRED" }, 400, corsOrigin);
-    }
     const raw = body.capabilities && typeof body.capabilities === "object" && !Array.isArray(body.capabilities)
       ? body.capabilities as Record<string, unknown> : {};
-    const allowedClasses = ["private_local","volunteer_safe","public_batch"];
+    const allowedClasses = ["private_local"];
     let taskClasses = Array.isArray(raw.taskClasses)
       ? raw.taskClasses.filter((value): value is string => typeof value === "string" && allowedClasses.includes(value)).slice(0,3)
       : [];
-    if (nodeType === "volunteer") taskClasses = taskClasses.filter((value) => value !== "private_local");
     const modelIds = Array.isArray(raw.modelIds)
       ? raw.modelIds.filter((value): value is string => typeof value === "string" && /^[a-z0-9._:/-]{1,120}$/i.test(value)).slice(0,10)
       : [];
@@ -901,7 +894,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
     try {
       await env.DB.prepare(
         "INSERT INTO compute_nodes (id,workspace_id,owner_id,node_type,status,capabilities_json,volunteer_consent,sandbox_verified,last_seen_at) VALUES (?,?,?,?, 'online',?,?,0,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET status='online',capabilities_json=excluded.capabilities_json,volunteer_consent=excluded.volunteer_consent,last_seen_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE compute_nodes.workspace_id=excluded.workspace_id AND compute_nodes.owner_id=excluded.owner_id AND compute_nodes.status!='revoked'",
-      ).bind(nodeId,session.membership.workspace_id,session.membership.id,nodeType,JSON.stringify(capabilities),nodeType === "volunteer" ? 1 : 0).run();
+      ).bind(nodeId,session.membership.workspace_id,session.membership.id,nodeType,JSON.stringify(capabilities),0).run();
       const saved = await env.DB.prepare(
         "SELECT id,node_type,status FROM compute_nodes WHERE id=? AND workspace_id=? AND owner_id=? LIMIT 1",
       ).bind(nodeId,session.membership.workspace_id,session.membership.id).first<{id:string;node_type:string;status:string}>();
@@ -911,7 +904,7 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       // enroll again under a freshly generated identifier.
       if (saved.status === "revoked") return json({ error: "COMPUTE_NODE_REVOKED" }, 403, corsOrigin);
       if (saved.status !== "online") return json({ error: "COMPUTE_NODE_NOT_ACTIVE" }, 409, corsOrigin);
-      return json({ nodeId, state: "online", volunteerEnabled: nodeType === "volunteer" && env.COMMUNITY_COMPUTE_ENABLED === "true", sandboxVerified: false }, 201, corsOrigin);
+      return json({ nodeId, state: "online", volunteerEnabled: false, sandboxVerified: false }, 201, corsOrigin);
     } catch { return json({ error: "COMPUTE_NODE_REGISTER_FAILED" }, 503, corsOrigin); }
   }
 
