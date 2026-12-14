@@ -1,5 +1,5 @@
 import {useEffect,useState,type FormEvent,type ReactNode} from "react";
-import {Activity,ArrowUpRight,Bot,BrainCircuit,CheckCircle2,Clock3,Cpu,Database,LockKeyhole,Network,Plus,ShieldCheck,Sparkles,Trash2} from "lucide-react";
+import {Activity,ArrowUpRight,Bot,Clock3,Cpu,Database,LockKeyhole,Network,Plus,ShieldCheck,Sparkles,Trash2} from "lucide-react";
 
 type Agent={id:string;name:string;description:string;role:string;status:string;manager_agent_id?:string|null;allow_delegation?:number;allow_scheduling?:number;max_concurrency?:number};
 type Task={id:string;agent_id?:string|null;title:string;status:string;priority:number;attempt_count:number;max_attempts:number;last_error:string|null;parent_task_id?:string|null;delegated_by_agent_id?:string|null;delegation_depth?:number;schedule_id?:string|null;created_at:string};
