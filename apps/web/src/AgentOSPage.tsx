@@ -90,7 +90,7 @@ export function AgentOSPage({apiBase,token}:Props){
    <button className="secondary" onClick={refresh} disabled={loading||refreshing}><RefreshCw size={15}/>{refreshing?"Refreshing…":"Refresh"}</button>
   </div>
   <div className="agent-os-intro"><div className="metric-icon"><Bot size={19}/></div><div><b>Built inside BIGFISH — no Paperclip dependency.</b><p className="agent-os-muted">The control plane is native. It uses BIGFISH authentication, workspace isolation, D1 task records and the local-only intelligence policy.</p></div></div>
-  <BrowserAgentRuntime apiBase={apiBase} token={token} browserRuntimeConfigured={data?.browserRuntimeConfigured===true}/>
+  {data&&<BrowserAgentRuntime apiBase={apiBase} token={token} browserRuntimeConfigured={data.browserRuntimeConfigured}/>}
   <article className="resource-card agent-os-section">
    <div className="resource-card-top"><b>Chromebook diagnostics</b><button className="secondary" onClick={()=>void runDiagnostics()} disabled={diagnosticsLoading}>{diagnosticsLoading?"Testing…":"Run device tests"}</button></div>
    <p>Checks this browser's WebGPU, WASM, local storage, service worker and live API connection. Run this on the Chromebook you want BIGFISH to use.</p>
