@@ -223,8 +223,12 @@ async function fetchHandler(request: Request, env: Env): Promise<Response> {
       const keyCount = await createAuthCoreIdentityAdapter(env).checkAvailability();
       if (keyCount < 1) return json({ ok: false, service: "authcore-verifier", jwks: "no_signing_keys", keys: 0 }, 503, corsOrigin);
       return json({ ok: true, service: "authcore-verifier", jwks: "available", keys: keyCount }, 200, corsOrigin);
-    } catch {
-      return json({ ok: false, service: "authcore-verifier", jwks: "unavailable" }, 503, corsOrigin);
+    } catch (error) {
+      const reason = error instanceof Error &&
+        ["auth_config_missing", "jwks_unavailable", "jwks_invalid"].includes(error.message)
+        ? error.message
+        : "verifier_unavailable";
+      return json({ ok: false, service: "authcore-verifier", jwks: "unavailable", reason }, 503, corsOrigin);
     }
   }
 
