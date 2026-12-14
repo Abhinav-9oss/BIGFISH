@@ -34,7 +34,7 @@ function fakeD1(dueRows = []) {
           schedule.next_run_at = "2026-12-14 11:00:00";
           updated = 1;
         }
-        const [taskId, , , , , , insertScheduleId, , insertMarker] = insertTask.values;
+        const [taskId, , , , , , insertScheduleId, insertMarker] = insertTask.values;
         let inserted = 0;
         if (schedule?.status === "active" && schedule.last_run_at === insertMarker && insertScheduleId === scheduleId && !tasks.has(taskId)) {
           tasks.add(taskId);
