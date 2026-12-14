@@ -39,6 +39,8 @@ export function AIStudioPage({ apiBase, token }: Props) {
   const runtimeEnabledRef = useRef(false);
   const activeClaimRef = useRef<BrowserClaim | null>(null);
   const resolveRuntimeRef = useRef<(() => void) | null>(null);
+  const nodeIdRef = useRef<string | null>(null);
+  const nodeHeartbeatRef = useRef<number | null>(null);
   const [runtimeActive, setRuntimeActive] = useState(false);
   const [runtimeStatus, setRuntimeStatus] = useState("Load the model to enable the task runner.");
   const [completedTasks, setCompletedTasks] = useState(0);
@@ -56,8 +58,13 @@ export function AIStudioPage({ apiBase, token }: Props) {
   useEffect(() => () => {
     runtimeEnabledRef.current = false;
     resolveRuntimeRef.current?.();
+    if (nodeHeartbeatRef.current !== null) window.clearInterval(nodeHeartbeatRef.current);
+    const nodeId = nodeIdRef.current;
+    if (nodeId) void fetch(apiBase + "/v1/compute/nodes/" + encodeURIComponent(nodeId) + "/pause", {
+      method: "POST", headers: { Authorization: "Bearer " + token }, keepalive: true,
+    }).catch(() => undefined);
     workerRef.current?.terminate();
-  }, []);
+  }, [apiBase, token]);
 
   const completeClaim = async (claim: BrowserClaim, raw: string) => {
     const parsed = parseAgentOutput(raw);
@@ -146,10 +153,34 @@ export function AIStudioPage({ apiBase, token }: Props) {
 
   const startTaskRunner = async () => {
     if (!loaded || !workerRef.current || runtimeEnabledRef.current) return;
-    runtimeEnabledRef.current=true; setRuntimeActive(true); setRuntimeStatus("Connected · checking D1 for queued work…");
+    runtimeEnabledRef.current=true; setRuntimeActive(true); setRuntimeStatus("Registering this browser as a private local worker…");
+    const nodeId = crypto.randomUUID();
+    nodeIdRef.current = nodeId;
+    try {
+      const registration = await fetch(apiBase + "/v1/compute/nodes/register", {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ nodeId, nodeType: "browser", capabilities: {
+          taskClasses: ["private_local"], modelIds: [LOCAL_MODEL_ID], webgpu: webGpuAvailable, wasm: true, concurrency: 1,
+        } }),
+      });
+      const registrationBody = await registration.json().catch(() => ({}));
+      if (!registration.ok) throw new Error(typeof registrationBody.error === "string" ? registrationBody.error : "COMPUTE_NODE_REGISTER_FAILED");
+      setRuntimeStatus("Worker registered · checking D1 for queued work…");
+      nodeHeartbeatRef.current = window.setInterval(() => {
+        void fetch(apiBase + "/v1/compute/nodes/" + encodeURIComponent(nodeId) + "/heartbeat", {
+          method: "POST", headers: { Authorization: "Bearer " + token },
+        }).then(response => {
+          if (!response.ok) { runtimeEnabledRef.current = false; setRuntimeStatus("Browser worker lost its active registration."); }
+        }).catch(() => { runtimeEnabledRef.current = false; setRuntimeStatus("Browser worker heartbeat failed."); });
+      }, 60000);
+    } catch (error) {
+      runtimeEnabledRef.current = false; setRuntimeActive(false); nodeIdRef.current = null;
+      setRuntimeStatus(error instanceof Error ? error.message : "COMPUTE_NODE_REGISTER_FAILED");
+      return;
+    }
     while (runtimeEnabledRef.current) {
       try {
-        const response=await fetch(apiBase+"/v1/agent-os/runtime/claim",{method:"POST",headers:{Authorization:"Bearer "+token}});
+        const response=await fetch(apiBase+"/v1/agent-os/runtime/claim",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({nodeId})});
         const body=await response.json().catch(()=>({}));
         if (!response.ok) throw new Error(response.status===403 ? "Only workspace owners or admins can run the browser task worker." : (body.error||"TASK_CLAIM_FAILED"));
         const claim=body.claim as BrowserClaim|null;
@@ -180,6 +211,14 @@ export function AIStudioPage({ apiBase, token }: Props) {
       }
     }
     setRuntimeActive(false);
+    if (nodeHeartbeatRef.current !== null) { window.clearInterval(nodeHeartbeatRef.current); nodeHeartbeatRef.current = null; }
+    if (nodeIdRef.current) {
+      const registeredNodeId = nodeIdRef.current;
+      await fetch(apiBase + "/v1/compute/nodes/" + encodeURIComponent(registeredNodeId) + "/pause", {
+        method: "POST", headers: { Authorization: "Bearer " + token },
+      }).catch(() => undefined);
+      nodeIdRef.current = null;
+    }
     if (!activeClaimRef.current) setRuntimeStatus("Task runner stopped.");
   };
 
