@@ -6,6 +6,19 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+async function waitForRuntimePort(child, getStdout, getStderr) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (child.exitCode !== null) throw new Error("Browser runtime exited before readiness: " + getStderr());
+    const line = getStdout().split("\n").find((value) => value.includes('"event":"bigfish.browser_runtime.started"'));
+    if (line) {
+      const event = JSON.parse(line);
+      if (Number.isInteger(event.port) && event.port > 0) return event.port;
+    }
+    await delay(50);
+  }
+  throw new Error("Browser runtime did not announce its bound port: " + getStderr());
+}
+
 test("Playwright runtime authenticates, isolates sessions, inspects pages and blocks private targets", async () => {
   const token = "test-browser-runtime-token-with-more-than-32-characters";
   let postRequests = 0;
@@ -38,20 +51,13 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
   const fixtureAddress = fixture.address();
   assert.ok(fixtureAddress && typeof fixtureAddress === "object");
 
-  const probe = createServer();
-  probe.listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const address = probe.address();
-  assert.ok(address && typeof address === "object");
-  const port = address.port;
-  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
-
   const runtimeFile = fileURLToPath(new URL("./server.mjs", import.meta.url));
   let childStderr = "";
+  let childStdout = "";
   const child = spawn(process.execPath, [runtimeFile], {
     env: {
       ...process.env,
-      PORT: String(port),
+      PORT: "0",
       BROWSER_RUNTIME_TOKEN: token,
       NODE_ENV: "test",
       BROWSER_RUNTIME_TEST_ALLOW_NO_SANDBOX: "1",
@@ -59,10 +65,13 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
       BROWSER_MAX_SESSIONS: "1",
       BROWSER_SESSION_TTL_MS: "60000",
     },
-    stdio: ["ignore", "ignore", "pipe"],
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => { childStdout += chunk; });
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => { childStderr += chunk; });
+  const port = await waitForRuntimePort(child, () => childStdout, () => childStderr);
   const baseUrl = `http://127.0.0.1:${port}`;
   const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
   const post = (path, body = {}) => fetch(baseUrl + path, { method: "POST", headers, body: JSON.stringify(body) });
@@ -198,30 +207,26 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
 
 test("browser sessions have a hard lifetime even when idle access renews the TTL", async () => {
   const token = "test-hard-lifetime-token-with-more-than-32-characters";
-  const probe = createServer();
-  probe.listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const address = probe.address();
-  assert.ok(address && typeof address === "object");
-  const port = address.port;
-  await new Promise((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
-
   const runtimeFile = fileURLToPath(new URL("./server.mjs", import.meta.url));
   let childStderr = "";
+  let childStdout = "";
   const child = spawn(process.execPath, [runtimeFile], {
     env: {
       ...process.env,
-      PORT: String(port),
+      PORT: "0",
       BROWSER_RUNTIME_TOKEN: token,
       NODE_ENV: "test",
       BROWSER_RUNTIME_TEST_ALLOW_NO_SANDBOX: "1",
       BROWSER_SESSION_TTL_MS: "60000",
       BROWSER_SESSION_MAX_LIFETIME_MS: "1500",
     },
-    stdio: ["ignore", "ignore", "pipe"],
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => { childStdout += chunk; });
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => { childStderr += chunk; });
+  const port = await waitForRuntimePort(child, () => childStdout, () => childStderr);
   const baseUrl = `http://127.0.0.1:${port}`;
   const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
 
