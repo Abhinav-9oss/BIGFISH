@@ -71,12 +71,13 @@ test("Playwright runtime authenticates, isolates sessions, inspects pages and bl
   child.stdout.on("data", (chunk) => { childStdout += chunk; });
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => { childStderr += chunk; });
-  const port = await waitForRuntimePort(child, () => childStdout, () => childStderr);
-  const baseUrl = `http://127.0.0.1:${port}`;
+  let baseUrl = "";
   const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
   const post = (path, body = {}) => fetch(baseUrl + path, { method: "POST", headers, body: JSON.stringify(body) });
 
   try {
+    const port = await waitForRuntimePort(child, () => childStdout, () => childStderr);
+    baseUrl = `http://127.0.0.1:${port}`;
     let ready = false;
     for (let attempt = 0; attempt < 100; attempt += 1) {
       if (child.exitCode !== null) throw new Error("Browser runtime exited before readiness: " + childStderr);
@@ -226,11 +227,12 @@ test("browser sessions have a hard lifetime even when idle access renews the TTL
   child.stdout.on("data", (chunk) => { childStdout += chunk; });
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => { childStderr += chunk; });
-  const port = await waitForRuntimePort(child, () => childStdout, () => childStderr);
-  const baseUrl = `http://127.0.0.1:${port}`;
+  let baseUrl = "";
   const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
 
   try {
+    const port = await waitForRuntimePort(child, () => childStdout, () => childStderr);
+    baseUrl = `http://127.0.0.1:${port}`;
     let ready = false;
     for (let attempt = 0; attempt < 100; attempt += 1) {
       if (child.exitCode !== null) throw new Error("Browser runtime exited before readiness: " + childStderr);
